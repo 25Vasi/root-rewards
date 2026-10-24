@@ -1375,13 +1375,11 @@ function ListingGrid({
                     disabled={isAdded}
                     className={`min-h-11 px-4 text-base ${isAdded ? "bg-emerald-600 hover:bg-emerald-600" : ""}`}
                   >
-                    {isAdded
-                      ? t("marketplace.added")
-                      : isRental
-                        ? "Request to rent"
-                        : qtyInCart > 0
-                          ? t("marketplace.addmore")
-                          : t("marketplace.add")}
+                    {isRental
+                      ? "Request to rent"
+                      : qtyInCart > 0 || isAdded
+                        ? t("marketplace.addmore")
+                        : t("marketplace.add")}
                   </Button>
                 )}
               </div>
