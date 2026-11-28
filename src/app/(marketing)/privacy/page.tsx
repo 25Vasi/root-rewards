@@ -109,7 +109,7 @@ export default function PrivacyPage() {
               Dashboard → Settings
             </Link>{" "}
             (account marked inactive; records retained for legal reasons).
-            Request full deletion at cvasi.crisan@gmail.com. For questions, use{" "}
+            Request full deletion at paarolimited@gmail.com. For questions, use{" "}
             <Link
               href="/feedback"
               className="font-medium text-primary underline-offset-2 hover:underline"
@@ -127,10 +127,10 @@ export default function PrivacyPage() {
           <p className="mt-2 text-muted-foreground">
             Contact{" "}
             <a
-              href="mailto:cvasi.crisan@gmail.com"
+              href="mailto:paarolimited@gmail.com"
               className="font-medium text-primary underline-offset-2 hover:underline"
             >
-              cvasi.crisan@gmail.com
+              paarolimited@gmail.com
             </a>
             . Related:{" "}
             <Link
