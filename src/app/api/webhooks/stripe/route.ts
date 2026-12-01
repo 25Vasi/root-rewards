@@ -19,8 +19,11 @@ export const dynamic = "force-dynamic";
 /**
  * Stripe webhooks — production order confirmation & subscription lifecycle.
  *
- * Dashboard endpoint:
+ * Dashboard endpoint (canonical):
  *   https://www.forestbuddies.com/api/webhooks/stripe
+ *
+ * Legacy alias (same handler):
+ *   https://www.forestbuddies.com/api/stripe/webhook
  *
  * Env (signing secrets — must match the Stripe Dashboard endpoint that posts here):
  *   STRIPE_WEBHOOK_SECRET — primary (often Test while soft-launching)
@@ -114,7 +117,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  // Idempotent: duplicate deliveries → 200, never 400.
+  // Idempotent gate — still run checkout fulfill on duplicates so a prior
+  // partial failure (e.g. Resend down after mark) can complete email send.
   let isNew = true;
   try {
     isNew = markEventProcessed(event.id);
@@ -125,11 +129,10 @@ export async function POST(request: Request) {
     });
   }
   if (!isNew) {
-    console.info("[stripe] webhook duplicate event acknowledged", {
+    console.info("[stripe] webhook duplicate event — re-running safe handlers", {
       id: event.id,
       type: event.type,
     });
-    return NextResponse.json({ received: true, duplicate: true });
   }
 
   try {
@@ -163,7 +166,9 @@ export async function POST(request: Request) {
           kind: order?.kind ?? null,
           amount: order?.amountTotalCents ?? null,
           alreadyExisted: Boolean(existing),
+          duplicateEvent: !isNew,
           emailMode: order?.confirmationEmailMode ?? null,
+          emailId: order?.confirmationEmailId ?? null,
           causes: order?.causeSelection ?? null,
           causeGifts: order?.causeGifts ?? null,
         });
@@ -177,6 +182,8 @@ export async function POST(request: Request) {
           sessionId: session.id,
           orderNumber: order?.orderNumber ?? null,
           alreadyExisted: Boolean(existing),
+          duplicateEvent: !isNew,
+          emailMode: order?.confirmationEmailMode ?? null,
         });
         break;
       }

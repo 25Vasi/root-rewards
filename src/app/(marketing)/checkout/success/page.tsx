@@ -276,9 +276,14 @@ function CheckoutSuccessInner() {
         <p className="mt-2 text-xs font-medium text-emerald-800">
           {order.fulfilledBy === "demo"
             ? "Demo order — no card was charged · confirmation email queued"
-            : source === "store"
-              ? "Confirmed by Stripe webhook · email sent"
-              : "Confirmed securely with Stripe · email sent"}
+            : order.confirmationEmailMode === "live" ||
+                order.confirmationEmailMode === "demo"
+              ? source === "store"
+                ? "Confirmed by Stripe webhook · email sent"
+                : "Confirmed securely with Stripe · email sent"
+              : source === "store"
+                ? "Confirmed by Stripe webhook · confirmation email pending"
+                : "Confirmed securely with Stripe · confirmation email pending"}
         </p>
       </div>
 
