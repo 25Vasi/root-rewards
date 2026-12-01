@@ -49,6 +49,10 @@ export function isCauseOnlyOrder(order: ConfirmedOrder): boolean {
 
 /** Hire-only or hire + cause gifts (no dropship goods lines). */
 export function isHireFulfillmentOrder(order: ConfirmedOrder): boolean {
+  // Lea Valley hire-pay sessions use the listing title as the line name
+  // (not the word "hire") — metadata is the reliable signal.
+  if (order.hireRequestId) return true;
+
   const nonCause = order.lineItems.filter(
     (li) => !isCauseGiftLineItemName(li.name)
   );

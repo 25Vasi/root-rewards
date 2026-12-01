@@ -47,6 +47,14 @@ function kindOf(session: Stripe.Checkout.Session): OrderKind {
   return "marketplace_order";
 }
 
+function confirmationEmailAlreadySent(order: ConfirmedOrder): boolean {
+  return (
+    Boolean(order.confirmationEmailId) ||
+    order.confirmationEmailMode === "live" ||
+    order.confirmationEmailMode === "demo"
+  );
+}
+
 async function loadLineItems(
   session: Stripe.Checkout.Session
 ): Promise<ConfirmedOrder["lineItems"]> {
@@ -74,6 +82,70 @@ async function loadLineItems(
 }
 
 /**
+ * Send Resend confirmation when missing. Retries after prior "skipped"/errors.
+ * Idempotent once live/demo id is stored.
+ */
+async function ensureConfirmationEmail(
+  order: ConfirmedOrder
+): Promise<ConfirmedOrder> {
+  if (!order.customerEmail) {
+    console.warn("[email] confirmation skipped — no customer email", {
+      sessionId: order.sessionId,
+      kind: order.kind,
+    });
+    return order;
+  }
+
+  if (confirmationEmailAlreadySent(order)) {
+    return order;
+  }
+
+  try {
+    if (order.kind === "marketplace_order") {
+      const mail = await sendOrderConfirmationEmail(order);
+      if (!mail.ok) {
+        console.warn("[email] order confirmation send failed", {
+          sessionId: order.sessionId,
+          hireRequestId: order.hireRequestId ?? null,
+          error: mail.error,
+        });
+      }
+      return (
+        updateConfirmedOrder(order.sessionId, {
+          confirmationEmailId: mail.ok ? mail.id : null,
+          confirmationEmailMode: mail.ok ? mail.mode : "skipped",
+        }) ?? order
+      );
+    }
+
+    if (order.kind === "impact_member") {
+      const mail = await sendMembershipSuccessEmail({
+        to: order.customerEmail,
+        name: order.customerName,
+      });
+      if (!mail.ok) {
+        console.warn("[email] membership success send failed", mail.error);
+      }
+      return (
+        updateConfirmedOrder(order.sessionId, {
+          confirmationEmailId: mail.ok ? mail.id : null,
+          confirmationEmailMode: mail.ok ? mail.mode : "skipped",
+        }) ?? order
+      );
+    }
+  } catch (err) {
+    console.warn("[email] confirmation mail error", err);
+    return (
+      updateConfirmedOrder(order.sessionId, {
+        confirmationEmailMode: "skipped",
+      }) ?? order
+    );
+  }
+
+  return order;
+}
+
+/**
  * Idempotent order confirmation from a paid Checkout Session.
  * Safe to call from webhook and success page (whichever arrives first wins).
  */
@@ -89,7 +161,10 @@ export async function fulfillCheckoutSession(
   }
 
   const existing = getOrderBySessionId(session.id);
-  if (existing) return existing;
+  if (existing) {
+    // Prior save may have skipped Resend (hire pay bug, missing EMAIL_FROM, etc.).
+    return ensureConfirmationEmail(existing);
+  }
 
   const meta = session.metadata ?? {};
   const lineItems = await loadLineItems(session);
@@ -147,51 +222,7 @@ export async function fulfillCheckoutSession(
   };
 
   const saved = saveConfirmedOrder(order);
-
-  // First fulfillment only (idempotent — duplicates return early above).
-  // Order already stored / email already attempted → still success (webhook returns 200).
-  if (!saved.customerEmail) return saved;
-
-  if (saved.confirmationEmailId || saved.confirmationEmailMode) {
-    return saved;
-  }
-
-  try {
-    if (saved.kind === "marketplace_order" && !saved.hireRequestId) {
-      const mail = await sendOrderConfirmationEmail(saved);
-      return (
-        updateConfirmedOrder(saved.sessionId, {
-          confirmationEmailId: mail.ok ? mail.id : null,
-          confirmationEmailMode: mail.ok ? mail.mode : "skipped",
-        }) ?? saved
-      );
-    }
-
-    if (saved.kind === "impact_member") {
-      const mail = await sendMembershipSuccessEmail({
-        to: saved.customerEmail,
-        name: saved.customerName,
-      });
-      if (!mail.ok) {
-        console.warn("[email] membership success send failed", mail.error);
-      }
-      return (
-        updateConfirmedOrder(saved.sessionId, {
-          confirmationEmailId: mail.ok ? mail.id : null,
-          confirmationEmailMode: mail.ok ? mail.mode : "skipped",
-        }) ?? saved
-      );
-    }
-  } catch (err) {
-    console.warn("[email] confirmation mail error", err);
-    return (
-      updateConfirmedOrder(saved.sessionId, {
-        confirmationEmailMode: "skipped",
-      }) ?? saved
-    );
-  }
-
-  return saved;
+  return ensureConfirmationEmail(saved);
 }
 
 export async function retrieveAndFulfillSession(
@@ -199,7 +230,9 @@ export async function retrieveAndFulfillSession(
   fulfilledBy: ConfirmedOrder["fulfilledBy"]
 ): Promise<ConfirmedOrder | null> {
   const existing = getOrderBySessionId(sessionId);
-  if (existing) return existing;
+  if (existing) {
+    return ensureConfirmationEmail(existing);
+  }
 
   const stripe = getStripe();
   const session = await stripe.checkout.sessions.retrieve(sessionId, {
