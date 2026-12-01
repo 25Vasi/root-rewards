@@ -286,6 +286,8 @@ export type ConfirmedOrderClient = {
   fulfilledAt: string;
   fulfilledBy: "webhook" | "success_page" | "demo";
   status: string;
+  confirmationEmailId?: string | null;
+  confirmationEmailMode?: "live" | "demo" | "skipped" | null;
   hireRequestId?: string | null;
   hireSellerSharePounds?: number | null;
   hirePartnerPotPounds?: number | null;
