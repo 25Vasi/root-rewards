@@ -20,8 +20,8 @@ import { validateMessage } from "@/lib/validation";
 const WELCOME =
   "Hi, I’m Sprout — your friendly Forest Buddies helper. Ask about orders, returns, causes, memberships, or affiliates. (Mock answers for now — Grok can join later.)";
 
-/** Keep sticky checkout / place-order clear of the chat FAB */
-const HIDE_FAB_PREFIXES = ["/checkout"];
+/** Keep sticky cart / checkout bars clear of the chat FAB under 768px */
+const HIDE_FAB_PREFIXES = ["/checkout", "/cart"];
 
 export function SupportChat() {
   const pathname = usePathname();
@@ -112,19 +112,19 @@ export function SupportChat() {
 
   return (
     <>
-      {/* Floating help button */}
+      {/* Floating help button — inset for safe-area; stays clear of page chrome */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="fixed right-4 bottom-4 z-[55] flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition hover:scale-105 hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 sm:right-6 sm:bottom-6"
+        className="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-[55] flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition hover:scale-105 hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 sm:right-6 sm:bottom-6 sm:size-14"
         aria-label={open ? "Close support chat" : "Open support chat"}
       >
-        {open ? <X className="size-6" /> : <MessageCircle className="size-6" />}
+        {open ? <X className="size-5 sm:size-6" /> : <MessageCircle className="size-5 sm:size-6" />}
       </button>
 
       {open && (
         <div
-          className="fixed right-4 bottom-20 z-[55] flex w-[min(100vw-2rem,24rem)] flex-col overflow-hidden rounded-3xl border border-border bg-cream shadow-2xl sm:right-6 sm:bottom-24"
+          className="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(4.5rem,calc(env(safe-area-inset-bottom)+3.5rem))] z-[55] flex w-[min(100vw-2rem,24rem)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-3xl border border-border bg-cream shadow-2xl sm:right-6 sm:bottom-24"
           role="dialog"
           aria-label="Customer support chat"
         >

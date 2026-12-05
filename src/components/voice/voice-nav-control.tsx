@@ -287,13 +287,13 @@ export function VoiceNavControl({
   }
 
   return (
-    <div className={cn("relative shrink-0", className)} ref={rootRef}>
+    <div className={cn("relative isolate shrink-0", className)} ref={rootRef}>
       <Button
         type="button"
         variant="ghost"
         size="sm"
         className={cn(
-          "min-h-11 min-w-11 shrink-0 p-0",
+          "relative z-10 min-h-11 min-w-11 shrink-0 p-0",
           listening && "bg-red-600 text-white hover:bg-red-600/90"
         )}
         aria-pressed={listening}
@@ -311,7 +311,14 @@ export function VoiceNavControl({
         <Mic className={cn("size-4", listening && "animate-pulse")} />
       </Button>
       {(panelOpen || listening) && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-[min(19rem,calc(100vw-1.5rem))] rounded-2xl border border-emerald-200 bg-cream p-3 shadow-lg">
+        <div
+          className={cn(
+            // Keep the panel fully on-canvas under 768px (mic sits near the right edge)
+            "z-50 mt-2 rounded-2xl border border-emerald-200 bg-cream p-3 shadow-lg",
+            "absolute top-full right-0 w-[min(19rem,calc(100dvw-1.5rem))]",
+            "max-md:fixed max-md:top-14 max-md:right-3 max-md:left-3 max-md:mt-1 max-md:w-auto max-md:max-w-none sm:max-md:top-16"
+          )}
+        >
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800/80">
               Site voice help

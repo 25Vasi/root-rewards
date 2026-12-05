@@ -103,9 +103,10 @@ function CartButton({ className }: { className?: string }) {
 
 /**
  * Header layout (V2-clear pattern):
- * - < lg: brand (full name) · mic · cart · Sign in/Account · menu
- * - lg+: brand · primary nav (full labels, never clipped) · language · mic · cart · auth
- * - Get started / language / chat stay out of the mobile top bar when crowded
+ * - < md (768): brand · mic · cart · Account? · menu
+ *   Sign in / Get started / language / chat stay in the drawer — no icon overlap
+ * - md–lg: brand · mic · cart · Sign in/Account · menu (Get started still in drawer)
+ * - lg+: brand · primary nav · language · mic · chat · cart · auth
  */
 export function SiteHeader() {
   const { user } = useAuth();
@@ -129,29 +130,29 @@ export function SiteHeader() {
   }, [menuOpen]);
 
   return (
-    <header className="sticky top-0 z-50 box-border w-full max-w-[100dvw] border-b border-border bg-cream shadow-[0_1px_0_0_rgba(27,67,50,0.06)]">
+    <header className="sticky top-0 z-50 box-border w-full max-w-[100dvw] overflow-x-clip border-b border-border bg-cream shadow-[0_1px_0_0_rgba(27,67,50,0.06)]">
       <div
         className={cn(
           // Full canvas width (not 100vw) so scrollbar isn’t counted; CTA stays inside
-          "box-border mx-auto flex h-14 w-full max-w-full min-w-0 items-center gap-1.5 sm:h-16 sm:gap-2",
-          "pl-3 sm:pl-4 lg:pl-5",
+          "box-border mx-auto flex h-14 w-full max-w-full min-w-0 items-center gap-1 sm:h-16 sm:gap-1.5 md:gap-2",
+          "pl-2.5 sm:pl-4 lg:pl-5",
           // Keep last control inside the canvas (scrollbar / safe-area)
-          "pr-[max(1.25rem,env(safe-area-inset-right,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))]"
+          "pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:pr-[max(1.5rem,env(safe-area-inset-right,0px))]"
         )}
       >
         {/* Left: logo + nav — shrinks first */}
         <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-1.5">
           <Link
             href="/"
-            className="group flex shrink-0 items-center gap-1.5 font-heading font-semibold text-primary transition-opacity hover:opacity-90 sm:gap-2"
+            className="group flex min-w-0 shrink items-center gap-1.5 font-heading font-semibold text-primary transition-opacity hover:opacity-90 sm:gap-2"
             aria-label="Forest Buddies® home"
           >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-transform duration-200 group-hover:scale-105">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-transform duration-200 group-hover:scale-105 sm:size-9">
               <Leaf className="size-4 sm:size-5" aria-hidden />
             </span>
             <BrandMark
-              compactOnNarrow={false}
-              className="whitespace-nowrap text-sm leading-none tracking-tight sm:text-base"
+              compactOnNarrow
+              className="min-w-0 whitespace-nowrap text-[0.8125rem] leading-none tracking-tight sm:text-base"
             />
           </Link>
 
@@ -226,38 +227,28 @@ export function SiteHeader() {
           )}
         </div>
 
-        {/* Mobile / tablet (< lg / <1024): mic · cart · Sign in/Account · menu */}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1 lg:hidden">
-          <VoiceNavControl variant="icon" className={TAP} />
+        {/*
+          < md: brand · mic · cart · Account? · menu — auth CTAs only in drawer
+          md–lg: + Sign in (Get started stays in drawer so mic/cart never collide)
+        */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-2 lg:hidden">
+          <VoiceNavControl variant="icon" />
           <CartButton />
           {user ? (
             <AccountMenu />
           ) : (
-            <>
-              <Button
-                nativeButton={false}
-                render={<Link href={loginHref} />}
-                size="sm"
-                variant="outline"
-                className={cn(
-                  "inline-flex shrink-0 items-center overflow-visible px-2.5 text-xs whitespace-nowrap sm:px-3 sm:text-sm",
-                  TAP
-                )}
-              >
-                Sign in
-              </Button>
-              <Button
-                nativeButton={false}
-                render={<Link href={registerHref} />}
-                size="sm"
-                className={cn(
-                  "inline-flex shrink-0 items-center overflow-visible px-2 text-xs whitespace-nowrap sm:px-2.5 sm:text-sm",
-                  TAP
-                )}
-              >
-                Get started
-              </Button>
-            </>
+            <Button
+              nativeButton={false}
+              render={<Link href={loginHref} />}
+              size="sm"
+              variant="outline"
+              className={cn(
+                "hidden shrink-0 items-center overflow-visible px-2.5 text-xs whitespace-nowrap md:inline-flex md:text-sm",
+                TAP
+              )}
+            >
+              Sign in
+            </Button>
           )}
 
           <Sheet open={menuOpen} onOpenChange={setMenuOpen}>

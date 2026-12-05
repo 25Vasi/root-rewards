@@ -158,7 +158,7 @@ export function AbandonedCartRecovery() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex justify-center p-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:justify-end sm:p-0"
+      className="pointer-events-none fixed inset-x-0 bottom-[max(4.25rem,calc(env(safe-area-inset-bottom)+3.25rem))] z-[60] flex justify-center p-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:justify-end sm:p-0"
       role="dialog"
       aria-label="Cart reminder"
       aria-labelledby="abandoned-cart-title"

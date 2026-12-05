@@ -486,7 +486,7 @@ export default function MarketplaceClient() {
   void lang; // keep i18n subscription active
 
   return (
-    <div className="mx-auto max-w-6xl px-3 py-8 sm:px-6 sm:py-12">
+    <div className="mx-auto max-w-6xl px-3 py-8 pb-24 sm:px-6 sm:py-12 sm:pb-12">
       <div className="mb-6 sm:mb-8">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <MarketplaceBrandBadge />
@@ -1067,8 +1067,8 @@ function ListingFilters({
         </div>
       )}
 
-      <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-2 md:grid-cols-4 lg:flex lg:flex-wrap lg:items-end">
-        <div className="col-span-2 sm:col-span-1 lg:min-w-[11rem] lg:flex-1">
+      <div className="grid w-full grid-cols-1 gap-3 min-[400px]:grid-cols-2 md:grid-cols-4 lg:flex lg:flex-wrap lg:items-end">
+        <div className="min-[400px]:col-span-2 md:col-span-1 lg:min-w-[11rem] lg:flex-1">
           <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
             {categoryLabel}
           </label>
@@ -1112,7 +1112,7 @@ function ListingFilters({
           />
         </div>
 
-        <div className="col-span-2 md:col-span-1 lg:min-w-[10rem]">
+        <div className="min-[400px]:col-span-2 md:col-span-1 lg:min-w-[10rem]">
           <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
             {ecoLabel}:{" "}
             <span className="font-mono tabular-nums">{minEcoScore}</span>
@@ -1130,13 +1130,13 @@ function ListingFilters({
       </div>
 
       {(showBestDeals || activeFilterCount > 0) && (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           {showBestDeals && (
             <>
               <button
                 type="button"
                 onClick={onBestDealsToggle}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-sm font-medium transition-colors sm:w-auto sm:justify-start sm:py-1.5 ${
                   bestDealsOnly
                     ? "border-gold bg-gold/20 text-primary"
                     : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1148,7 +1148,7 @@ function ListingFilters({
                   ({bestDealCount})
                 </span>
               </button>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground sm:max-w-xs">
                 Compared with Amazon where we have live partner pricing.
               </p>
             </>
@@ -1158,7 +1158,7 @@ function ListingFilters({
               variant="ghost"
               size="sm"
               onClick={onClearFilters}
-              className="gap-1"
+              className="min-h-11 w-full gap-1 sm:w-auto"
             >
               <X className="size-4" /> Clear filters ({activeFilterCount})
             </Button>
@@ -1349,7 +1349,7 @@ function ListingGrid({
                 )}
             </CardContent>
 
-            <CardFooter className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t px-4 pt-4 sm:px-6">
+            <CardFooter className="mt-auto flex flex-col gap-3 border-t px-4 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-6">
               {isService ? (
                 <span className="text-sm font-medium text-muted-foreground">
                   Details to book
@@ -1359,11 +1359,11 @@ function ListingGrid({
                   {formatListingPrice(product.price, product.priceNote)}
                 </span>
               )}
-              <div className="flex flex-wrap gap-2">
+              <div className="grid w-full grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">
                 <Button
                   size="sm"
                   variant={showAddToCart ? "outline" : "default"}
-                  className="min-h-11"
+                  className="min-h-11 w-full sm:w-auto"
                   onClick={() => onDetail(product)}
                 >
                   Details
@@ -1373,7 +1373,7 @@ function ListingGrid({
                     size="sm"
                     onClick={() => onAdd(product)}
                     disabled={isAdded}
-                    className={`min-h-11 px-4 text-base ${isAdded ? "bg-emerald-600 hover:bg-emerald-600" : ""}`}
+                    className={`min-h-11 w-full px-4 text-base sm:w-auto ${isAdded ? "bg-emerald-600 hover:bg-emerald-600" : ""}`}
                   >
                     {isRental
                       ? "Request to rent"
