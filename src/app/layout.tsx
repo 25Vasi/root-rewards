@@ -49,8 +49,8 @@ export default function RootLayout({
     >
       <body className="flex min-h-full flex-col overflow-x-hidden font-sans">
         <I18nProvider>
-          <CartProvider>
-            <AuthProvider>
+          <AuthProvider>
+            <CartProvider>
               <MembershipProvider>
                 <SellerProvider>
                   <ModerationProvider>
@@ -58,8 +58,8 @@ export default function RootLayout({
                   </ModerationProvider>
                 </SellerProvider>
               </MembershipProvider>
-            </AuthProvider>
-          </CartProvider>
+            </CartProvider>
+          </AuthProvider>
         </I18nProvider>
       </body>
     </html>

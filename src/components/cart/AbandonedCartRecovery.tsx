@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/auth-context";
 import { useCart } from "@/contexts/cart-context";
 import {
   clearAbandonedFlag,
@@ -36,6 +37,7 @@ const HIDE_ON = [
  */
 export function AbandonedCartRecovery() {
   const { cart, hydrated, totalItems, totalPrice } = useCart();
+  const { user, loading: authLoading } = useAuth();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
@@ -51,24 +53,36 @@ export function AbandonedCartRecovery() {
   const evaluatedRef = useRef(false);
   const cartRef = useRef(cart);
   cartRef.current = cart;
+  const ownerId = user?.uid ?? null;
+  const ownerRef = useRef(ownerId);
+  ownerRef.current = ownerId;
 
   const hiddenRoute = HIDE_ON.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
 
+  // Re-check when the signed-in identity changes (stale guest flags must not stick)
+  useEffect(() => {
+    evaluatedRef.current = false;
+    setOpen(false);
+  }, [ownerId]);
+
   // Evaluate once after cart hydrates — not on every navigation / cart tweak
   useEffect(() => {
-    if (!hydrated || evaluatedRef.current || hiddenRoute) return;
+    if (!hydrated || authLoading || evaluatedRef.current || hiddenRoute) return;
 
     const t = window.setTimeout(() => {
       const state = loadAbandonedCart();
       const items = cartRef.current;
-      // Never auto-open when the live cart is empty
+      const currentOwner = ownerRef.current;
+      // Never auto-open when the live cart is empty or flag is for someone else
       if (
         items.length === 0 ||
-        !shouldShowAbandonedReminder(items.length, state)
+        !shouldShowAbandonedReminder(items.length, state, currentOwner)
       ) {
-        if (items.length === 0) clearAbandonedFlag();
+        if (items.length === 0 || state.ownerId !== currentOwner) {
+          clearAbandonedFlag();
+        }
         evaluatedRef.current = true;
         return;
       }
@@ -85,21 +99,21 @@ export function AbandonedCartRecovery() {
     }, 1200);
 
     return () => window.clearTimeout(t);
-  }, [hydrated, hiddenRoute]);
+  }, [hydrated, authLoading, hiddenRoute, ownerId]);
 
   // Flag only when leaving the document (close / navigate away), not tab blur
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || authLoading) return;
 
     const onPageHide = () => {
       const items = cartRef.current;
-      if (items.length > 0) flagAbandonedCart(items);
+      if (items.length > 0) flagAbandonedCart(items, ownerRef.current);
       else clearAbandonedFlag();
     };
 
     window.addEventListener("pagehide", onPageHide);
     return () => window.removeEventListener("pagehide", onPageHide);
-  }, [hydrated]);
+  }, [hydrated, authLoading, ownerId]);
 
   // Clear abandon state when cart is emptied (after hydrate)
   useEffect(() => {

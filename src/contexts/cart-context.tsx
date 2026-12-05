@@ -1,13 +1,31 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
+import { useAuth } from "@/contexts/auth-context";
+import { clearAbandonedFlagIfNotOwned } from "@/lib/abandoned-cart";
+import {
+  clearGuestCartStorage,
+  loadCartForOwner,
+  markGuestCartSession,
+  mergeCartItems,
+  saveCartForOwner,
+  type CartOwnerId,
+} from "@/lib/cart-storage";
 import { recordCartAction } from "@/lib/impact-storage";
 import type { CartItem, Product } from "@/types";
 
 interface CartContextValue {
   cart: CartItem[];
-  /** True after the first localStorage read — avoid treating empty as “no cart”. */
+  /** True after auth-aware storage read — avoid treating empty as “no cart”. */
   hydrated: boolean;
   addToCart: (product: Product, quantity?: number) => void;
   removeFromCart: (productId: string) => void;
@@ -19,34 +37,57 @@ interface CartContextValue {
 
 const CartContext = createContext<CartContextValue | undefined>(undefined);
 
-const CART_STORAGE_KEY = "forest-buddies-cart";
-
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const { user, loading: authLoading } = useAuth();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const ownerId: CartOwnerId = user?.uid ?? null;
+  /** `undefined` until the first auth-aware load finishes. */
+  const loadedOwnerRef = useRef<CartOwnerId | undefined>(undefined);
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
 
-  // Load from localStorage on mount
+  // Auth-aware hydrate / identity switch — never apply storage before Firebase settles
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(CART_STORAGE_KEY);
-      if (stored) {
-        setCart(JSON.parse(stored));
-      }
-    } catch {
-      // ignore parse errors
+    if (authLoading) return;
+
+    const previousOwner = loadedOwnerRef.current;
+    const nextOwner = ownerId;
+    let nextItems: CartItem[];
+
+    if (previousOwner === undefined) {
+      nextItems = loadCartForOwner(nextOwner);
+    } else if (previousOwner === nextOwner) {
+      return;
+    } else if (!previousOwner && nextOwner) {
+      // Sign-in: fold the guest session cart into the user cart once
+      const guestItems = cartRef.current;
+      const userItems = loadCartForOwner(nextOwner);
+      nextItems = mergeCartItems(userItems, guestItems);
+      clearGuestCartStorage();
+      saveCartForOwner(nextOwner, nextItems);
+    } else if (previousOwner && !nextOwner) {
+      // Sign-out: never leave the signed-in cart visible as a guest cart
+      markGuestCartSession();
+      clearGuestCartStorage();
+      nextItems = [];
+    } else {
+      // Account switch (uid A → uid B)
+      nextItems = loadCartForOwner(nextOwner);
     }
+
+    loadedOwnerRef.current = nextOwner;
+    clearAbandonedFlagIfNotOwned(nextOwner);
+    setCart(nextItems);
     setHydrated(true);
-  }, []);
+  }, [authLoading, ownerId]);
 
   // Persist only after hydration so the initial [] state never wipes storage
   useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
-    } catch {
-      // ignore write errors (private mode etc.)
-    }
-  }, [cart, hydrated]);
+    if (!hydrated || authLoading) return;
+    if (loadedOwnerRef.current !== ownerId) return;
+    saveCartForOwner(ownerId, cart);
+  }, [cart, hydrated, authLoading, ownerId]);
 
   const addToCart = useCallback((product: Product, quantity = 1) => {
     const qty = Math.max(1, Math.min(99, Math.floor(quantity)));
