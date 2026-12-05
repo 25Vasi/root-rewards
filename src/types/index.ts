@@ -23,6 +23,10 @@ export interface UserProfile {
   /** When the account was soft-deactivated (ISO) */
   deactivatedAt?: string;
   createdAt?: string;
+  /** Resend (or demo) id from welcome email — set once send succeeds */
+  welcomeEmailId?: string | null;
+  /** live/demo = sent; skipped = failed/missing config (retryable) */
+  welcomeEmailMode?: "live" | "demo" | "skipped" | null;
 }
 
 export type SellerStatus =

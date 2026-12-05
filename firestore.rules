@@ -54,7 +54,9 @@ service cloud.firestore {
         'accountStatus',
         'deactivatedAt',
         'createdAt',
-        'updatedAt'
+        'updatedAt',
+        'welcomeEmailId',
+        'welcomeEmailMode'
       ]);
     }
 
@@ -70,8 +72,18 @@ service cloud.firestore {
           'stripeSubscriptionId',
           'accountStatus',
           'deactivatedAt',
-          'updatedAt'
+          'updatedAt',
+          'welcomeEmailId',
+          'welcomeEmailMode'
         ]);
+    }
+
+    function optionalWelcomeEmailMode() {
+      return !( 'welcomeEmailMode' in request.resource.data )
+        || request.resource.data.welcomeEmailMode == null
+        || (request.resource.data.welcomeEmailMode is string
+            && request.resource.data.welcomeEmailMode in
+              ['live', 'demo', 'skipped']);
     }
 
     function userFieldsValid() {
@@ -85,7 +97,9 @@ service cloud.firestore {
         && optionalNullableString('accountStatus', 32)
         && optionalIsoString('deactivatedAt')
         && optionalIsoString('createdAt')
-        && optionalIsoString('updatedAt');
+        && optionalIsoString('updatedAt')
+        && optionalNullableString('welcomeEmailId', 128)
+        && optionalWelcomeEmailMode();
     }
 
     match /users/{userId} {
