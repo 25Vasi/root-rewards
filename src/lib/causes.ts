@@ -1,3 +1,5 @@
+import { CART_GIFTS_KEY } from "@/lib/cart-storage";
+
 export type CauseId =
   | "trees"
   | "ocean"
@@ -264,8 +266,6 @@ export function formatGiftImpactSummary(gifts: CauseGiftAmounts): string | null 
 
   return `${money} ${impactPhrase}`;
 }
-
-const CART_GIFTS_KEY = "forest-buddies-cart-cause-gifts";
 
 export function saveCartCauseGifts(gifts: CauseGiftAmounts) {
   if (typeof window === "undefined") return;

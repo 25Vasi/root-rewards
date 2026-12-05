@@ -859,7 +859,8 @@ export default function MarketplaceClient() {
       )}
 
       <div className="mt-12 rounded-2xl border border-border bg-secondary/30 p-6 text-center text-sm text-muted-foreground">
-        Your cart is saved on this device.
+        Signed-in carts stay with your account on this device. Guest carts only
+        last for this browser session.
       </div>
 
       {hireRequestProduct && (

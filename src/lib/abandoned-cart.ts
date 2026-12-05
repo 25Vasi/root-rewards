@@ -24,6 +24,8 @@ export interface AbandonedCartState {
   /** True when the shopper left with items still in the cart */
   flagged: boolean;
   flaggedAt: string | null;
+  /** Firebase uid when flagged while signed in; null for guest carts */
+  ownerId: string | null;
   itemCount: number;
   previewNames: string[];
   totalPrice: number;
@@ -36,6 +38,7 @@ function emptyState(): AbandonedCartState {
   return {
     flagged: false,
     flaggedAt: null,
+    ownerId: null,
     itemCount: 0,
     previewNames: [],
     totalPrice: 0,
@@ -60,9 +63,14 @@ export function loadAbandonedCart(): AbandonedCartState {
     const raw = localStorage.getItem(ABANDONED_CART_KEY);
     if (!raw) return emptyState();
     const parsed = JSON.parse(raw) as Partial<AbandonedCartState>;
+    const ownerId =
+      typeof parsed.ownerId === "string" && parsed.ownerId.trim()
+        ? parsed.ownerId
+        : null;
     return {
       ...emptyState(),
       ...parsed,
+      ownerId,
       mockEmails: Array.isArray(parsed.mockEmails) ? parsed.mockEmails : [],
       previewNames: Array.isArray(parsed.previewNames)
         ? parsed.previewNames
@@ -110,7 +118,10 @@ function markShownThisSession() {
  * Call when the shopper truly leaves the page (pagehide / unload)
  * with a non-empty cart — not on brief tab switches.
  */
-export function flagAbandonedCart(cart: CartItem[]) {
+export function flagAbandonedCart(
+  cart: CartItem[],
+  ownerId: string | null = null
+) {
   if (cart.length === 0) {
     clearAbandonedFlag();
     return;
@@ -121,6 +132,7 @@ export function flagAbandonedCart(cart: CartItem[]) {
     saveAbandonedCart({
       ...prev,
       ...cartSnapshot(cart),
+      ownerId,
       flagged: false,
     });
     return;
@@ -128,6 +140,7 @@ export function flagAbandonedCart(cart: CartItem[]) {
   saveAbandonedCart({
     ...prev,
     ...cartSnapshot(cart),
+    ownerId,
     flagged: true,
     flaggedAt: new Date().toISOString(),
   });
@@ -139,10 +152,20 @@ export function clearAbandonedFlag() {
     ...prev,
     flagged: false,
     flaggedAt: null,
+    ownerId: null,
     itemCount: 0,
     previewNames: [],
     totalPrice: 0,
   });
+}
+
+/** Drop abandon state that belongs to a different shopper (or stale guest). */
+export function clearAbandonedFlagIfNotOwned(ownerId: string | null) {
+  const state = loadAbandonedCart();
+  if (!state.flagged && state.itemCount === 0) return;
+  if (state.ownerId !== ownerId) {
+    clearAbandonedFlag();
+  }
 }
 
 export function dismissAbandonedReminder() {
@@ -214,14 +237,17 @@ export function sendMockAbandonedEmail(opts: {
 
 /**
  * Show only when: cart has items, shopper left long enough ago,
- * not dismissed recently, and not already shown this session.
+ * not dismissed recently, not already shown this session,
+ * and the abandon flag belongs to the current cart owner.
  */
 export function shouldShowAbandonedReminder(
   cartLength: number,
-  state: AbandonedCartState = loadAbandonedCart()
+  state: AbandonedCartState = loadAbandonedCart(),
+  ownerId: string | null = null
 ): boolean {
   if (cartLength <= 0) return false;
   if (!state.flagged || !state.flaggedAt) return false;
+  if (state.ownerId !== ownerId) return false;
   if (shownThisSession()) return false;
   if (inCooldown(state.dismissedAt, DISMISS_COOLDOWN_MS)) return false;
   if (inCooldown(state.lastShownAt, RESHOW_COOLDOWN_MS)) return false;
