@@ -13,8 +13,81 @@ import {
 import type { User } from "firebase/auth";
 
 import { getFirebaseApp } from "./config";
+import { requestWelcomeEmail } from "@/lib/email/client";
 import type { UserProfile } from "@/types";
 import { clampString } from "@/lib/validation";
+
+function welcomeEmailAlreadySent(profile: UserProfile): boolean {
+  return (
+    Boolean(profile.welcomeEmailId) ||
+    profile.welcomeEmailMode === "live" ||
+    profile.welcomeEmailMode === "demo"
+  );
+}
+
+/** Persist Resend welcome status (mirrors order confirmationEmail* fields). */
+export async function markWelcomeEmailStatus(
+  uid: string,
+  status: {
+    welcomeEmailId?: string | null;
+    welcomeEmailMode: "live" | "demo" | "skipped";
+  }
+): Promise<void> {
+  const db = getFirebaseFirestore();
+  if (!db) return;
+  await setDoc(
+    doc(db, "users", uid),
+    {
+      welcomeEmailId: status.welcomeEmailId ?? null,
+      welcomeEmailMode: status.welcomeEmailMode,
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+}
+
+/**
+ * Send Resend welcome when missing. Retries after prior skipped/errors.
+ * Idempotent once live/demo is stored on the profile.
+ */
+export async function ensureWelcomeEmail(
+  profile: UserProfile
+): Promise<UserProfile> {
+  if (!profile.email) return profile;
+  if (welcomeEmailAlreadySent(profile)) return profile;
+
+  const mail = await requestWelcomeEmail({
+    email: profile.email,
+    name: profile.displayName,
+    userId: profile.uid,
+  });
+
+  const nextMode: "live" | "demo" | "skipped" = mail.ok
+    ? mail.mode === "live"
+      ? "live"
+      : "demo"
+    : "skipped";
+  const nextId = mail.ok ? mail.id ?? null : null;
+
+  try {
+    await markWelcomeEmailStatus(profile.uid, {
+      welcomeEmailId: nextId,
+      welcomeEmailMode: nextMode,
+    });
+  } catch (err) {
+    console.warn("[email] welcome status write failed", err);
+  }
+
+  if (!mail.ok) {
+    console.warn("[email] welcome send failed", mail.error);
+  }
+
+  return {
+    ...profile,
+    welcomeEmailId: nextId,
+    welcomeEmailMode: nextMode,
+  };
+}
 
 function generateAffiliateCode(uid: string): string {
   return uid.replace(/-/g, "").slice(0, 8).toUpperCase();
@@ -83,6 +156,8 @@ export async function upsertUserProfile(profile: UserProfile) {
       accountStatus: profile.accountStatus ?? "active",
       createdAt: profile.createdAt ?? now,
       updatedAt: now,
+      welcomeEmailId: profile.welcomeEmailId ?? null,
+      welcomeEmailMode: profile.welcomeEmailMode ?? null,
     });
     return;
   }
@@ -165,7 +240,15 @@ export async function ensureUserProfile(user: User): Promise<UserProfile | null>
   if (!db) return null;
 
   const existing = await getUserProfile(user.uid);
-  if (existing) return existing;
+  if (existing) {
+    // Retry welcome if Dec+ signups missed Resend (client abort / EMAIL_FROM).
+    try {
+      return await ensureWelcomeEmail(existing);
+    } catch (err) {
+      console.warn("[email] welcome ensure failed", err);
+      return existing;
+    }
+  }
 
   const profile: UserProfile = {
     uid: user.uid,
@@ -175,37 +258,19 @@ export async function ensureUserProfile(user: User): Promise<UserProfile | null>
     role: "customer",
     affiliateCode: generateAffiliateCode(user.uid),
     createdAt: new Date().toISOString(),
+    welcomeEmailId: null,
+    welcomeEmailMode: null,
   };
 
   await upsertUserProfile(profile);
 
-  // Welcome email once on first profile create (not on later logins). Fire-and-forget.
-  if (profile.email) {
-    const key = `fb-welcome-sent:${profile.uid}`;
-    try {
-      if (typeof window !== "undefined" && !localStorage.getItem(key)) {
-        void fetch("/api/email/welcome", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: profile.email,
-            name: profile.displayName,
-            userId: profile.uid,
-          }),
-        })
-          .then(async (res) => {
-            if (res.ok) localStorage.setItem(key, "1");
-          })
-          .catch((err) => {
-            console.warn("[email] welcome request failed", err);
-          });
-      }
-    } catch {
-      // ignore — never block sign-up
-    }
+  // Await Resend welcome on first create (keepalive survives auth redirect).
+  try {
+    return await ensureWelcomeEmail(profile);
+  } catch (err) {
+    console.warn("[email] welcome ensure failed", err);
+    return profile;
   }
-
-  return profile;
 }
 
 export async function listProducts() {

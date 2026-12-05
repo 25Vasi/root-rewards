@@ -4,11 +4,19 @@ export async function requestWelcomeEmail(opts: {
   email: string;
   name?: string | null;
   userId?: string | null;
-}): Promise<{ ok: boolean; mode?: string; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  mode?: "live" | "demo";
+  id?: string;
+  skipped?: boolean;
+  error?: string;
+}> {
   try {
     const res = await fetch("/api/email/welcome", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      // Survive immediate post-signup client navigations (auth redirect).
+      keepalive: true,
       body: JSON.stringify({
         email: opts.email,
         name: opts.name ?? undefined,
@@ -17,11 +25,20 @@ export async function requestWelcomeEmail(opts: {
     });
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
-      mode?: string;
+      mode?: "live" | "demo";
+      id?: string;
+      skipped?: boolean;
       error?: string;
     };
-    if (!res.ok) return { ok: false, error: data.error ?? "Welcome email failed." };
-    return { ok: true, mode: data.mode };
+    if (!res.ok) {
+      return { ok: false, error: data.error ?? "Welcome email failed." };
+    }
+    return {
+      ok: true,
+      mode: data.mode,
+      id: data.id,
+      skipped: data.skipped,
+    };
   } catch {
     return { ok: false, error: "Welcome email failed." };
   }

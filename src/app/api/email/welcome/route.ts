@@ -4,8 +4,10 @@ import { sendWelcomeEmail } from "@/lib/email/messages";
 import { isEmailConfigured } from "@/lib/email/config";
 import { validateEmail, validateName } from "@/lib/validation";
 
+/** Resend needs Node (not Edge). Default in Next 15 App Router is nodejs. */
 export const runtime = "nodejs";
 
+/** Soft dedupe within one warm instance. Durable dedupe is welcomeEmail* on the user profile. */
 const welcomed = new Set<string>();
 
 export async function POST(request: Request) {
@@ -42,7 +44,7 @@ export async function POST(request: Request) {
   });
 
   if (!result.ok) {
-    // Do not mark as welcomed — allow a later retry. Caller must not block sign-up.
+    // Do not mark as welcomed — client retries via ensureWelcomeEmail.
     console.error("[email] welcome send failed", result.error);
     return NextResponse.json({ error: result.error }, { status: 502 });
   }
