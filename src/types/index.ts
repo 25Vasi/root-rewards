@@ -23,9 +23,9 @@ export interface UserProfile {
   /** When the account was soft-deactivated (ISO) */
   deactivatedAt?: string;
   createdAt?: string;
-  /** Resend (or demo) id from welcome email — set once send succeeds */
+  /** Resend (or demo) id from welcome email — required for durable “already sent” */
   welcomeEmailId?: string | null;
-  /** live/demo = sent; skipped = failed/missing config (retryable) */
+  /** live/demo = sent (with id); skipped = failed/missing config (retryable) */
   welcomeEmailMode?: "live" | "demo" | "skipped" | null;
 }
 

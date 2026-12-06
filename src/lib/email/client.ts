@@ -3,7 +3,7 @@
 export async function requestWelcomeEmail(opts: {
   email: string;
   name?: string | null;
-  userId?: string | null;
+  userId: string;
 }): Promise<{
   ok: boolean;
   mode?: "live" | "demo";
@@ -20,7 +20,8 @@ export async function requestWelcomeEmail(opts: {
       body: JSON.stringify({
         email: opts.email,
         name: opts.name ?? undefined,
-        userId: opts.userId ?? undefined,
+        // Required — API soft-dedupes by uid only (recreated accounts share email).
+        userId: opts.userId,
       }),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -31,6 +32,11 @@ export async function requestWelcomeEmail(opts: {
       error?: string;
     };
     if (!res.ok) {
+      console.warn("[email] welcome request failed", {
+        userId: opts.userId,
+        status: res.status,
+        error: data.error,
+      });
       return { ok: false, error: data.error ?? "Welcome email failed." };
     }
     return {
@@ -39,7 +45,11 @@ export async function requestWelcomeEmail(opts: {
       id: data.id,
       skipped: data.skipped,
     };
-  } catch {
+  } catch (err) {
+    console.warn("[email] welcome request error", {
+      userId: opts.userId,
+      error: err instanceof Error ? err.message : "network",
+    });
     return { ok: false, error: "Welcome email failed." };
   }
 }
