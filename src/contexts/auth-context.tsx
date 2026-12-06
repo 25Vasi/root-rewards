@@ -16,6 +16,7 @@ import {
   setDeactivatedNotice,
 } from "@/lib/account-storage";
 import {
+  changeUserPassword,
   registerWithEmail,
   signInWithEmail,
   signInWithGoogle,
@@ -53,6 +54,11 @@ interface AuthContextValue {
     displayName: string;
     photoURL?: string | null;
   }) => Promise<UserProfile>;
+  /** Reauthenticate and update password for email/password accounts. */
+  changePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -181,6 +187,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
   }, [user, profile?.displayName]);
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!user) {
+        throw new Error("You must be signed in to change your password.");
+      }
+      await changeUserPassword(currentPassword, newPassword);
+    },
+    [user]
+  );
+
   const updateProfileDetails = useCallback(
     async (input: { displayName: string; photoURL?: string | null }) => {
       if (!user) {
@@ -272,6 +288,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       deactivateAccount,
       updateProfileDetails,
+      changePassword,
     }),
     [
       user,
@@ -284,6 +301,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       deactivateAccount,
       updateProfileDetails,
+      changePassword,
     ]
   );
 

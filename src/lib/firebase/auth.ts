@@ -2,13 +2,16 @@
 
 import {
   Auth,
+  EmailAuthProvider,
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   getAuth,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
   updateProfile,
   User,
 } from "firebase/auth";
@@ -46,6 +49,28 @@ export async function signOutUser() {
   const auth = getFirebaseAuth();
   if (!auth) return;
   await signOut(auth);
+}
+
+/**
+ * Reauthenticate with the current password, then set a new one.
+ * Requires an email/password account (not Google-only).
+ */
+export async function changeUserPassword(
+  currentPassword: string,
+  newPassword: string
+) {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!auth || !user) {
+    throw new Error("You must be signed in to change your password.");
+  }
+  if (!user.email) {
+    throw new Error("This account has no email address to verify.");
+  }
+
+  const credential = EmailAuthProvider.credential(user.email, currentPassword);
+  await reauthenticateWithCredential(user, credential);
+  await updatePassword(user, newPassword);
 }
 
 /** Updates Firebase Auth display name / photo URL when Auth is configured. */

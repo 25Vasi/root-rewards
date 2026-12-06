@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { AccountDeactivateControls } from "@/components/settings/account-deactivate-controls";
+import { ChangePasswordForm } from "@/components/settings/change-password-form";
 import { ProfileSettingsForm } from "@/components/settings/profile-settings-form";
 import { useAppToast } from "@/components/ui/app-toast";
 import { Badge } from "@/components/ui/badge";
@@ -359,18 +360,13 @@ function AccountSettingsPageInner() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 px-4 text-sm sm:px-6">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-border/70 bg-card p-4">
-                  <p className="font-medium text-foreground">Password</p>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Change password from your email provider for now. In-app
-                    reset is on the roadmap.
-                  </p>
-                </div>
+              <div className="grid gap-3 lg:grid-cols-2">
+                <ChangePasswordForm />
                 <div className="rounded-xl border border-border/70 bg-card p-4">
                   <p className="font-medium text-foreground">Sign-in method</p>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    {user.providerData?.[0]?.providerId === "google.com"
+                    {user.providerData?.some((p) => p.providerId === "google.com") &&
+                    !user.providerData?.some((p) => p.providerId === "password")
                       ? "Google"
                       : "Email & password"}{" "}
                     · Two-factor authentication coming soon.
