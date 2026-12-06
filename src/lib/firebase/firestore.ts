@@ -17,6 +17,9 @@ import { requestWelcomeEmail } from "@/lib/email/client";
 import type { UserProfile } from "@/types";
 import { clampString } from "@/lib/validation";
 
+/** Client-side in-flight guard — register + AuthProvider + profile ensure overlap. */
+const welcomeInflightByUid = new Set<string>();
+
 function welcomeEmailAlreadySent(profile: UserProfile): boolean {
   // Require a provider/demo id. Mode alone is not enough — soft API skips used to
   // durable-mark live/demo with a null id and permanently block real sends
@@ -25,6 +28,18 @@ function welcomeEmailAlreadySent(profile: UserProfile): boolean {
   return (
     profile.welcomeEmailMode === "live" || profile.welcomeEmailMode === "demo"
   );
+}
+
+function profileFromAuthUser(user: User): UserProfile {
+  return {
+    uid: user.uid,
+    email: user.email,
+    displayName: user.displayName,
+    photoURL: user.photoURL,
+    role: "customer",
+    welcomeEmailId: null,
+    welcomeEmailMode: null,
+  };
 }
 
 /** Persist Resend welcome status (mirrors order confirmationEmail* fields). */
@@ -64,67 +79,125 @@ export async function ensureWelcomeEmail(
     });
     return profile;
   }
-  if (welcomeEmailAlreadySent(profile)) return profile;
-
-  const mail = await requestWelcomeEmail({
-    email: profile.email,
-    name: profile.displayName,
-    userId: profile.uid,
-  });
-
-  // In-memory soft dedupe only — leave profile unchanged so a later login can
-  // still send if this instance's Set was a false comfort (no id / no send).
-  if (mail.ok && mail.skipped) {
-    console.info("[email] welcome soft-skipped (no durable mark)", {
+  if (welcomeEmailAlreadySent(profile)) {
+    console.info("[email] welcome already sent (durable)", {
       uid: profile.uid,
-      email: profile.email,
+      mode: profile.welcomeEmailMode,
+      id: profile.welcomeEmailId,
+    });
+    return profile;
+  }
+  if (welcomeInflightByUid.has(profile.uid)) {
+    console.info("[email] welcome ensure already in flight", {
+      uid: profile.uid,
     });
     return profile;
   }
 
-  if (mail.ok && mail.id && (mail.mode === "live" || mail.mode === "demo")) {
-    try {
-      await markWelcomeEmailStatus(profile.uid, {
-        welcomeEmailId: mail.id,
-        welcomeEmailMode: mail.mode,
-      });
-      console.info("[email] welcome send succeeded", {
+  welcomeInflightByUid.add(profile.uid);
+  try {
+    const mail = await requestWelcomeEmail({
+      email: profile.email,
+      name: profile.displayName,
+      userId: profile.uid,
+    });
+
+    // In-memory soft dedupe only — leave profile unchanged so a later login can
+    // still send if this instance's Set was a false comfort (no id / no send).
+    if (mail.ok && mail.skipped) {
+      console.info("[email] welcome soft-skipped (no durable mark)", {
         uid: profile.uid,
         email: profile.email,
-        mode: mail.mode,
-        id: mail.id,
+      });
+      return profile;
+    }
+
+    if (mail.ok && mail.id && (mail.mode === "live" || mail.mode === "demo")) {
+      try {
+        await markWelcomeEmailStatus(profile.uid, {
+          welcomeEmailId: mail.id,
+          welcomeEmailMode: mail.mode,
+        });
+        console.info("[email] welcome send succeeded", {
+          uid: profile.uid,
+          email: profile.email,
+          mode: mail.mode,
+          id: mail.id,
+        });
+      } catch (err) {
+        console.warn("[email] welcome status write failed", err);
+      }
+      return {
+        ...profile,
+        welcomeEmailId: mail.id,
+        welcomeEmailMode: mail.mode,
+      };
+    }
+
+    // Failed or ok-without-id — mark skipped so we retry on next ensure.
+    try {
+      await markWelcomeEmailStatus(profile.uid, {
+        welcomeEmailId: null,
+        welcomeEmailMode: "skipped",
       });
     } catch (err) {
       console.warn("[email] welcome status write failed", err);
     }
+
+    console.warn("[email] welcome send failed", {
+      uid: profile.uid,
+      email: profile.email,
+      error: mail.error ?? "missing send id",
+    });
+
     return {
       ...profile,
-      welcomeEmailId: mail.id,
-      welcomeEmailMode: mail.mode,
-    };
-  }
-
-  // Failed or ok-without-id — mark skipped so we retry on next ensure.
-  try {
-    await markWelcomeEmailStatus(profile.uid, {
       welcomeEmailId: null,
       welcomeEmailMode: "skipped",
+    };
+  } finally {
+    welcomeInflightByUid.delete(profile.uid);
+  }
+}
+
+/**
+ * Welcome for a Firebase Auth user — does not require a successful Firestore
+ * profile write. Used from register/Google and AuthProvider timeout fallback.
+ */
+export async function ensureWelcomeEmailForAuthUser(
+  user: User
+): Promise<UserProfile | null> {
+  if (!user.email) {
+    console.warn("[email] welcome skipped — auth user has no email", {
+      uid: user.uid,
     });
-  } catch (err) {
-    console.warn("[email] welcome status write failed", err);
+    return null;
   }
 
-  console.warn("[email] welcome send failed", {
-    uid: profile.uid,
-    email: profile.email,
-    error: mail.error ?? "missing send id",
+  console.info("[email] welcome ensure for auth user", {
+    uid: user.uid,
+    email: user.email,
   });
 
-  return {
-    ...profile,
-    welcomeEmailId: null,
-    welcomeEmailMode: "skipped",
+  let profile: UserProfile | null = null;
+  try {
+    profile = await getUserProfile(user.uid);
+  } catch (err) {
+    console.warn(
+      "[email] welcome profile read failed; continuing with auth fields",
+      err
+    );
+  }
+
+  const resolved: UserProfile = {
+    ...(profile ?? profileFromAuthUser(user)),
+    // Auth email wins when Firestore profile is missing/empty.
+    email: profile?.email || user.email,
+    displayName: profile?.displayName ?? user.displayName,
+    photoURL: profile?.photoURL ?? user.photoURL,
   };
+
+  return ensureWelcomeEmail(resolved);
 }
 
 function generateAffiliateCode(uid: string): string {
@@ -275,35 +348,46 @@ export async function deactivateUserProfile(uid: string): Promise<UserProfile | 
 /**
  * Creates a Firestore profile on first sign-in (email or Google).
  *
- * Welcome email runs in the background so AuthProvider's 4s Promise.race can
- * finish profile bootstrap without racing Resend latency (which previously
- * caused intermittent missed sends when the race timed out mid-send).
+ * Welcome email is NOT gated on a successful profile write — Firestore
+ * permission/network failures previously prevented /api/email/welcome from
+ * ever being called. Send runs in the background so AuthProvider's 4s
+ * Promise.race can finish bootstrap without awaiting Resend.
  * New uids always start with null welcomeEmail* — recreations are not blocked
  * by a prior account's durable flags or email-keyed soft dedupe.
  */
 export async function ensureUserProfile(user: User): Promise<UserProfile | null> {
   const db = getFirebaseFirestore();
-  if (!db) return null;
+  if (!db) {
+    console.warn(
+      "[auth] Firestore unavailable during profile ensure — still attempting welcome"
+    );
+    void ensureWelcomeEmailForAuthUser(user).catch((err) => {
+      console.warn("[email] welcome ensure failed", err);
+    });
+    return null;
+  }
 
-  let profile: UserProfile;
+  let profile: UserProfile = profileFromAuthUser(user);
 
-  const existing = await getUserProfile(user.uid);
-  if (existing) {
-    profile = existing;
-  } else {
-    profile = {
-      uid: user.uid,
-      email: user.email,
-      displayName: user.displayName,
-      photoURL: user.photoURL,
-      role: "customer",
-      affiliateCode: generateAffiliateCode(user.uid),
-      createdAt: new Date().toISOString(),
-      // Fresh profile for this uid — prior deleted accounts used a different uid.
-      welcomeEmailId: null,
-      welcomeEmailMode: null,
-    };
-    await upsertUserProfile(profile);
+  try {
+    const existing = await getUserProfile(user.uid);
+    if (existing) {
+      profile = existing;
+    } else {
+      profile = {
+        ...profileFromAuthUser(user),
+        affiliateCode: generateAffiliateCode(user.uid),
+        createdAt: new Date().toISOString(),
+      };
+      await upsertUserProfile(profile);
+    }
+  } catch (err) {
+    // Profile write/read failed — still attempt welcome with Auth fields.
+    console.warn(
+      "[auth] ensureUserProfile Firestore failed; welcome will still run",
+      err
+    );
+    profile = profileFromAuthUser(user);
   }
 
   // Fire-and-forget: keepalive fetch + durable retry on later logins.

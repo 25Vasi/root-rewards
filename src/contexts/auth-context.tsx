@@ -28,6 +28,7 @@ import {
 import {
   deactivateUserProfile,
   ensureUserProfile,
+  ensureWelcomeEmailForAuthUser,
   upsertUserProfile,
 } from "@/lib/firebase/firestore";
 import {
@@ -98,16 +99,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // Never block the signed-in session on a hung Firestore write.
       let data: UserProfile | null = null;
+      let profileTimedOut = false;
       try {
         data = await Promise.race([
           ensureUserProfile(nextUser),
           new Promise<null>((resolve) =>
-            window.setTimeout(() => resolve(null), 4000)
+            window.setTimeout(() => {
+              profileTimedOut = true;
+              resolve(null);
+            }, 4000)
           ),
         ]);
       } catch (err) {
         console.warn("[auth] ensureUserProfile failed", err);
         data = null;
+      }
+
+      // If profile ensure timed out or returned null, still attempt welcome.
+      // ensureUserProfile may still be running; in-flight + API soft dedupe
+      // prevent duplicate Resend sends. Previously a 4s race left welcome
+      // stuck behind a hung Firestore getDoc/setDoc with no fallback.
+      if (!data || profileTimedOut) {
+        console.info("[auth] profile ensure incomplete — welcome fallback", {
+          uid: nextUser.uid,
+          timedOut: profileTimedOut,
+          hasProfile: Boolean(data),
+        });
+        void ensureWelcomeEmailForAuthUser(nextUser).catch((err) => {
+          console.warn("[email] welcome auth fallback failed", err);
+        });
       }
 
       const overrides = getProfileOverrides(nextUser.uid);
@@ -155,11 +175,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const register = useCallback(async (email: string, password: string) => {
-    await registerWithEmail(email, password);
+    const cred = await registerWithEmail(email, password);
+    // Fire welcome immediately on signup — do not wait for AuthProvider's
+    // onAuthStateChanged → ensureUserProfile chain (redirect race + Firestore).
+    console.info("[auth] register succeeded — triggering welcome", {
+      uid: cred.user.uid,
+      email: cred.user.email,
+    });
+    void ensureWelcomeEmailForAuthUser(cred.user).catch((err) => {
+      console.warn("[email] welcome after register failed", err);
+    });
   }, []);
 
   const signInGoogle = useCallback(async () => {
-    await signInWithGoogle();
+    const cred = await signInWithGoogle();
+    // New and returning Google users: ensureWelcomeEmail skips when durable
+    // welcomeEmailId is already set; new uids always attempt send.
+    console.info("[auth] Google sign-in succeeded — ensuring welcome", {
+      uid: cred.user.uid,
+      email: cred.user.email,
+    });
+    void ensureWelcomeEmailForAuthUser(cred.user).catch((err) => {
+      console.warn("[email] welcome after Google sign-in failed", err);
+    });
   }, []);
 
   const signOut = useCallback(async () => {

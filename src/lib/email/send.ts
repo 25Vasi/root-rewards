@@ -63,7 +63,20 @@ export async function sendTransactionalEmail(opts: {
   }
 
   // Demo path when Resend is not configured (local / preview without keys).
+  // Never silently "succeed" in production — that durable-marks welcome as demo
+  // with no inbox delivery and blocks later live retries once an id is stored.
   if (!hasResendApiKey()) {
+    if (process.env.VERCEL_ENV === "production") {
+      console.error(
+        "[email] RESEND_API_KEY missing in production — refusing send",
+        { kind: opts.kind, to }
+      );
+      return {
+        ok: false,
+        error:
+          "RESEND_API_KEY is not configured in production. Set a re_… key in Vercel.",
+      };
+    }
     const id = logDemoEmail({
       to,
       subject: opts.subject,
