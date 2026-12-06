@@ -19,6 +19,8 @@ export function getAuthErrorMessage(error: unknown): string {
     case "auth/wrong-password":
     case "auth/invalid-credential":
       return "Invalid email or password.";
+    case "auth/missing-email":
+      return "Please enter a valid email address.";
     case "auth/requires-recent-login":
       return "For security, sign out and sign back in, then try changing your password again.";
     case "auth/too-many-requests":

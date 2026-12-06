@@ -8,6 +8,7 @@ import {
   getAuth,
   onAuthStateChanged,
   reauthenticateWithCredential,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -71,6 +72,13 @@ export async function changeUserPassword(
   const credential = EmailAuthProvider.credential(user.email, currentPassword);
   await reauthenticateWithCredential(user, credential);
   await updatePassword(user, newPassword);
+}
+
+/** Sends a Firebase Auth password-reset email for the given address. */
+export async function sendPasswordReset(email: string) {
+  const auth = getFirebaseAuth();
+  if (!auth) throw new Error("Firebase Auth is not configured");
+  await sendPasswordResetEmail(auth, email);
 }
 
 /** Updates Firebase Auth display name / photo URL when Auth is configured. */

@@ -18,6 +18,7 @@ import {
 import {
   changeUserPassword,
   registerWithEmail,
+  sendPasswordReset,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,
@@ -59,6 +60,8 @@ interface AuthContextValue {
     currentPassword: string,
     newPassword: string
   ) => Promise<void>;
+  /** Send a Firebase Auth password-reset email. */
+  sendPasswordReset: (email: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -197,6 +200,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
+  const resetPassword = useCallback(async (email: string) => {
+    await sendPasswordReset(email);
+  }, []);
+
   const updateProfileDetails = useCallback(
     async (input: { displayName: string; photoURL?: string | null }) => {
       if (!user) {
@@ -289,6 +296,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       deactivateAccount,
       updateProfileDetails,
       changePassword,
+      sendPasswordReset: resetPassword,
     }),
     [
       user,
@@ -302,6 +310,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       deactivateAccount,
       updateProfileDetails,
       changePassword,
+      resetPassword,
     ]
   );
 
