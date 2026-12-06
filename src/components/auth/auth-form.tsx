@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
 
+import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -28,6 +29,7 @@ import { consumeRateLimit } from "@/lib/rate-limit";
 import { validateEmail, validatePassword } from "@/lib/validation";
 
 type AuthMode = "login" | "register";
+type LoginPanel = "sign-in" | "forgot";
 
 function GoogleIcon({ className }: { className?: string }) {
   return (
@@ -68,6 +70,7 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
     useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [loginPanel, setLoginPanel] = useState<LoginPanel>("sign-in");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -249,6 +252,18 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
 
   const isLogin = mode === "login";
 
+  if (isLogin && loginPanel === "forgot" && !user && !redirecting && !stuck) {
+    return (
+      <ForgotPasswordForm
+        initialEmail={email}
+        onBack={() => {
+          setLoginPanel("sign-in");
+          setError(null);
+        }}
+      />
+    );
+  }
+
   if (stuck && !user) {
     return (
       <Card className="w-full max-w-md border-border/80 shadow-lg">
@@ -391,6 +406,21 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
               onChange={(e) => setPassword(e.target.value)}
               className="flex h-11 w-full rounded-lg border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
+            {isLogin ? (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  className="min-h-11 text-sm font-medium text-primary underline-offset-2 hover:underline sm:min-h-0"
+                  onClick={() => {
+                    setError(null);
+                    setInfo(null);
+                    setLoginPanel("forgot");
+                  }}
+                >
+                  Forgot password?
+                </button>
+              </div>
+            ) : null}
           </div>
           <p className="text-xs text-muted-foreground">
             Sign-in attempts are rate-limited in this browser (demo). By
