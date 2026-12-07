@@ -89,12 +89,12 @@ export async function sendTransactionalEmail(opts: {
   const from = getEmailFrom();
   if (!from) {
     console.error(
-      "[email] RESEND_FROM_EMAIL / EMAIL_FROM missing — refusing to send. Set RESEND_FROM_EMAIL to e.g. Forest Buddies <noreply@forestbuddies.com>"
+      "[email] EMAIL_FROM is missing — refusing to send. Set EMAIL_FROM to e.g. Forest Buddies <noreply@forestbuddies.com> (RESEND_FROM_EMAIL is optional fallback)."
     );
     return {
       ok: false,
       error:
-        "RESEND_FROM_EMAIL is not configured (EMAIL_FROM fallback also empty). Set RESEND_FROM_EMAIL to Forest Buddies <noreply@forestbuddies.com>.",
+        "EMAIL_FROM is not configured (RESEND_FROM_EMAIL fallback also empty). Set EMAIL_FROM to Forest Buddies <noreply@forestbuddies.com>.",
     };
   }
 

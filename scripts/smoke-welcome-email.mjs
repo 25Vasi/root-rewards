@@ -32,14 +32,51 @@ function resolveSendMode({ hasResendApiKey, hasFrom, vercelEnv }) {
   if (!hasFrom) {
     return {
       ok: false,
-      error: "RESEND_FROM_EMAIL is missing (EMAIL_FROM fallback also empty).",
+      error: "EMAIL_FROM is missing (RESEND_FROM_EMAIL fallback also empty).",
     };
   }
   return { ok: true, mode: "live", id: "re_test" };
 }
 
-function resolveFrom({ resendFromEmail, emailFrom }) {
-  return resendFromEmail || emailFrom || null;
+/** Primary EMAIL_FROM, fallback RESEND_FROM_EMAIL — mirrors getEmailFrom. */
+function resolveFrom({ emailFrom, resendFromEmail }) {
+  return emailFrom || resendFromEmail || null;
+}
+
+function extractEmailAddress(fromOrTo) {
+  const trimmed = String(fromOrTo ?? "").trim();
+  const angle = trimmed.match(/<([^>]+)>/);
+  return (angle?.[1] ?? trimmed).trim().toLowerCase();
+}
+
+function isTestOrPersonalFromAddress(from) {
+  const addr = extractEmailAddress(from);
+  if (!addr.includes("@")) return true;
+  const domain = addr.slice(addr.lastIndexOf("@") + 1);
+  return (
+    domain === "resend.dev" ||
+    domain === "gmail.com" ||
+    domain === "googlemail.com"
+  );
+}
+
+/** Recipient is always the signup email — never From / admin / env override. */
+function resolveWelcomeRecipient(signupEmail, env = {}, vercelEnv = "production") {
+  const forbidden = [
+    "WELCOME_EMAIL_TO",
+    "WELCOME_EMAIL_FORCE_TO",
+    "EMAIL_TO",
+    "RESEND_TO",
+    "FORCE_EMAIL_TO",
+  ];
+  for (const key of forbidden) {
+    if (env[key]?.trim() && vercelEnv === "production") {
+      return { ok: false, error: key };
+    }
+  }
+  const to = String(signupEmail ?? "").trim().toLowerCase();
+  if (!to.includes("@")) return { ok: false, error: "email" };
+  return { ok: true, to };
 }
 
 // --- durable skip ---
@@ -81,19 +118,57 @@ assert.notEqual(
   "recreated account must not share soft-dedupe key"
 );
 
-// --- from address preference ---
+// --- from address preference: EMAIL_FROM primary ---
 assert.equal(
   resolveFrom({
-    resendFromEmail: "Forest Buddies <noreply@forestbuddies.com>",
-    emailFrom: "old@example.com",
+    emailFrom: "Forest Buddies <noreply@forestbuddies.com>",
+    resendFromEmail: "other@example.com",
   }),
   "Forest Buddies <noreply@forestbuddies.com>"
 );
 assert.equal(
-  resolveFrom({ resendFromEmail: null, emailFrom: "legacy@forestbuddies.com" }),
+  resolveFrom({
+    emailFrom: null,
+    resendFromEmail: "legacy@forestbuddies.com",
+  }),
   "legacy@forestbuddies.com"
 );
-assert.equal(resolveFrom({ resendFromEmail: null, emailFrom: null }), null);
+assert.equal(resolveFrom({ emailFrom: null, resendFromEmail: null }), null);
+
+// --- personal/test From must be detected (Resend owner-only delivery) ---
+assert.equal(
+  isTestOrPersonalFromAddress("cvasi.crisan@gmail.com"),
+  true,
+  "gmail From is test/personal"
+);
+assert.equal(
+  isTestOrPersonalFromAddress("Forest Buddies <onboarding@resend.dev>"),
+  true
+);
+assert.equal(
+  isTestOrPersonalFromAddress("Forest Buddies <noreply@forestbuddies.com>"),
+  false
+);
+
+// --- recipient is signup email only ---
+assert.equal(
+  resolveWelcomeRecipient("new.user@example.com").to,
+  "new.user@example.com"
+);
+assert.equal(
+  resolveWelcomeRecipient("new.user@example.com", {
+    WELCOME_EMAIL_TO: "cvasi.crisan@gmail.com",
+  }).ok,
+  false,
+  "env override must not pin welcome to admin inbox in production"
+);
+assert.equal(
+  resolveWelcomeRecipient("new.user@example.com", {
+    WELCOME_EMAIL_TO: "cvasi.crisan@gmail.com",
+  }, "development").ok,
+  true,
+  "non-production may still send (override ignored for recipient resolution)"
+);
 
 // --- production must not silent-demo ---
 const prodMissing = resolveSendMode({
@@ -110,7 +185,7 @@ const prodMissingFrom = resolveSendMode({
   vercelEnv: "production",
 });
 assert.equal(prodMissingFrom.ok, false);
-assert.match(prodMissingFrom.error, /RESEND_FROM_EMAIL/);
+assert.match(prodMissingFrom.error, /EMAIL_FROM/);
 
 const localMissing = resolveSendMode({
   hasResendApiKey: false,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import {
+  getEmailFromSource,
   hasEmailFrom,
   hasResendApiKey,
   isEmailConfigured,
@@ -25,13 +26,10 @@ export async function GET() {
     configured,
     hasResendApiKey: hasKey,
     hasEmailFrom: hasFrom,
-    hasResendFromEmail,
     hasEmailFromEnv,
-    fromSource: hasResendFromEmail
-      ? "RESEND_FROM_EMAIL"
-      : hasEmailFromEnv
-        ? "EMAIL_FROM"
-        : null,
+    hasResendFromEmail,
+    // Prefer EMAIL_FROM; RESEND_FROM_EMAIL is fallback only.
+    fromSource: getEmailFromSource(),
     provider: "resend",
     mode,
   });
