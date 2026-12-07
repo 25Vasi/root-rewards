@@ -20,8 +20,16 @@ import {
 import type { UserProfile } from "@/types";
 import { clampString } from "@/lib/validation";
 
-/** Client-side in-flight guard — register + AuthProvider + profile ensure overlap. */
-const welcomeInflightByUid = new Set<string>();
+/**
+ * Shared in-flight welcome sends by uid.
+ * Concurrent callers (register + onAuthStateChanged + ensureUserProfile) must
+ * await the SAME promise — a Set-based early return previously made register()
+ * resolve before fetch started/finished, then AuthForm navigated away.
+ */
+const welcomeInflightByUid = new Map<string, Promise<UserProfile>>();
+
+/** How long we wait on Firestore before sending welcome from Auth fields alone. */
+const WELCOME_PROFILE_PEEK_MS = 1500;
 
 function welcomeEmailAlreadySent(profile: UserProfile): boolean {
   // First-time only: durable success needs id + live/demo, or sentAt.
@@ -43,6 +51,26 @@ function profileFromAuthUser(user: User): UserProfile {
     welcomeEmailMode: null,
     welcomeEmailSentAt: null,
   };
+}
+
+/** Bounded profile read — never hang signup/welcome on Firestore. */
+async function peekUserProfileForWelcome(
+  uid: string
+): Promise<UserProfile | null> {
+  try {
+    return await Promise.race([
+      getUserProfile(uid),
+      new Promise<null>((resolve) => {
+        window.setTimeout(() => resolve(null), WELCOME_PROFILE_PEEK_MS);
+      }),
+    ]);
+  } catch (err) {
+    console.warn(
+      "[email] welcome profile peek failed; continuing with auth fields",
+      err
+    );
+    return null;
+  }
 }
 
 /** Persist Resend welcome status (mirrors order confirmationEmail* fields). */
@@ -105,20 +133,21 @@ export async function ensureWelcomeEmail(
     );
     return profile;
   }
-  if (welcomeInflightByUid.has(profile.uid)) {
+
+  const inflight = welcomeInflightByUid.get(profile.uid);
+  if (inflight) {
     console.info(
-      `[welcome-email] skipped ${JSON.stringify({
-        reason: "inflight",
+      `[welcome-email] awaiting-inflight ${JSON.stringify({
         userId: profile.uid,
+        signupMethod,
       })}`
     );
-    return profile;
+    return inflight;
   }
 
-  welcomeInflightByUid.add(profile.uid);
-  try {
+  const sendPromise = (async (): Promise<UserProfile> => {
     const mail = await requestWelcomeEmail({
-      email: profile.email,
+      email: profile.email!,
       name: profile.displayName,
       userId: profile.uid,
       signupMethod,
@@ -131,6 +160,7 @@ export async function ensureWelcomeEmail(
         `[welcome-email] skipped ${JSON.stringify({
           reason: "warm_instance_soft_dedupe",
           userId: profile.uid,
+          to: profile.email,
         })}`
       );
       return profile;
@@ -138,15 +168,14 @@ export async function ensureWelcomeEmail(
 
     if (mail.ok && mail.id && (mail.mode === "live" || mail.mode === "demo")) {
       const sentAt = new Date().toISOString();
-      try {
-        await markWelcomeEmailStatus(profile.uid, {
-          welcomeEmailId: mail.id,
-          welcomeEmailMode: mail.mode,
-          welcomeEmailSentAt: sentAt,
-        });
-      } catch (err) {
+      // Don't let a hung Firestore status write stall signup after Resend ok.
+      void markWelcomeEmailStatus(profile.uid, {
+        welcomeEmailId: mail.id,
+        welcomeEmailMode: mail.mode,
+        welcomeEmailSentAt: sentAt,
+      }).catch((err) => {
         console.warn("[email] welcome status write failed", err);
-      }
+      });
       return {
         ...profile,
         welcomeEmailId: mail.id,
@@ -156,15 +185,13 @@ export async function ensureWelcomeEmail(
     }
 
     // Failed or ok-without-id — mark skipped so we retry on next ensure.
-    try {
-      await markWelcomeEmailStatus(profile.uid, {
-        welcomeEmailId: null,
-        welcomeEmailMode: "skipped",
-        welcomeEmailSentAt: null,
-      });
-    } catch (err) {
+    void markWelcomeEmailStatus(profile.uid, {
+      welcomeEmailId: null,
+      welcomeEmailMode: "skipped",
+      welcomeEmailSentAt: null,
+    }).catch((err) => {
       console.warn("[email] welcome status write failed", err);
-    }
+    });
 
     return {
       ...profile,
@@ -172,15 +199,19 @@ export async function ensureWelcomeEmail(
       welcomeEmailMode: "skipped",
       welcomeEmailSentAt: null,
     };
-  } finally {
+  })().finally(() => {
     welcomeInflightByUid.delete(profile.uid);
-  }
+  });
+
+  welcomeInflightByUid.set(profile.uid, sendPromise);
+  return sendPromise;
 }
 
 /**
- * Welcome for a Firebase Auth user — does not require a successful Firestore
- * profile write. Used from register/Google and AuthProvider timeout fallback.
- * Always awaited by callers (never fire-and-forget).
+ * Welcome for a Firebase Auth user.
+ * Does NOT require Firestore. A bounded peek only checks durable already-sent;
+ * if Firestore is slow/down we still POST /api/email/welcome with Auth email.
+ * Always awaited by register / Google (never fire-and-forget).
  */
 export async function ensureWelcomeEmailForAuthUser(
   user: User,
@@ -196,20 +227,22 @@ export async function ensureWelcomeEmailForAuthUser(
     return null;
   }
 
-  let profile: UserProfile | null = null;
-  try {
-    profile = await getUserProfile(user.uid);
-  } catch (err) {
-    console.warn(
-      "[email] welcome profile read failed; continuing with auth fields",
-      err
-    );
-  }
+  console.info(
+    `[welcome-email] auth-user-trigger ${JSON.stringify({
+      userId: user.uid,
+      to: user.email,
+      signupMethod,
+    })}`
+  );
+
+  // Bounded peek for durable dedupe only — never block the Resend POST on
+  // hung getDoc (that previously meant zero Vercel /api/email/welcome logs).
+  const profile = await peekUserProfileForWelcome(user.uid);
 
   const resolved: UserProfile = {
     ...(profile ?? profileFromAuthUser(user)),
-    // Auth email wins when Firestore profile is missing/empty.
-    email: profile?.email || user.email,
+    // Auth signup email always wins as Resend `to`.
+    email: user.email,
     displayName: profile?.displayName ?? user.displayName,
     photoURL: profile?.photoURL ?? user.photoURL,
   };
@@ -366,20 +399,24 @@ export async function deactivateUserProfile(uid: string): Promise<UserProfile | 
 /**
  * Creates a Firestore profile on first sign-in (email or Google).
  *
- * Welcome email is NOT gated on a successful profile write — Firestore
- * permission/network failures previously prevented /api/email/welcome from
- * ever being called. Send is awaited (Vercel kills fire-and-forget).
- * New uids always start with null welcomeEmail* — recreations are not blocked
- * by a prior account's durable flags or email-keyed soft dedupe.
+ * Welcome starts IMMEDIATELY from Auth fields (in parallel with Firestore).
+ * Previously welcome ran only after getDoc/setDoc — a hung Firestore left
+ * register() / bootstrap never reaching fetch("/api/email/welcome").
+ * Shared inflight promise collapses overlap with AuthProvider.register.
  */
 export async function ensureUserProfile(user: User): Promise<UserProfile | null> {
+  // Kick welcome first — does not wait on Firestore profile writes.
+  const welcomePromise = user.email
+    ? ensureWelcomeEmailForAuthUser(user, "auth_bootstrap")
+    : Promise.resolve(null);
+
   const db = getFirebaseFirestore();
   if (!db) {
     console.warn(
       "[auth] Firestore unavailable during profile ensure — still attempting welcome"
     );
     try {
-      await ensureWelcomeEmailForAuthUser(user, "auth_bootstrap");
+      await welcomePromise;
     } catch (err) {
       console.warn("[email] welcome ensure failed", err);
     }
@@ -411,17 +448,24 @@ export async function ensureUserProfile(user: User): Promise<UserProfile | null>
       );
     }
   } catch (err) {
-    // Profile write/read failed — still attempt welcome with Auth fields.
     console.warn(
-      "[auth] ensureUserProfile Firestore failed; welcome will still run",
+      "[auth] ensureUserProfile Firestore failed; welcome still runs in parallel",
       err
     );
     profile = profileFromAuthUser(user);
   }
 
-  // Await server send — first-time only (durable dedupe skips returning users).
   try {
-    profile = await ensureWelcomeEmail(profile, "auth_bootstrap");
+    const welcomed = await welcomePromise;
+    if (welcomed) {
+      profile = {
+        ...profile,
+        welcomeEmailId: welcomed.welcomeEmailId ?? profile.welcomeEmailId,
+        welcomeEmailMode: welcomed.welcomeEmailMode ?? profile.welcomeEmailMode,
+        welcomeEmailSentAt:
+          welcomed.welcomeEmailSentAt ?? profile.welcomeEmailSentAt,
+      };
+    }
   } catch (err) {
     console.warn("[email] welcome ensure failed", err);
   }

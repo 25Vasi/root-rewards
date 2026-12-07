@@ -214,4 +214,44 @@ function welcomeBodyValid(body) {
 assert.equal(welcomeBodyValid({ email: "a@b.com" }).ok, false);
 assert.equal(welcomeBodyValid({ email: "a@b.com", userId: "u1" }).ok, true);
 
+// --- inflight callers must await the same promise (not early-return skip) ---
+async function simulateSharedInflight() {
+  const inflight = new Map();
+  let starts = 0;
+  let finishes = 0;
+
+  function ensure(uid) {
+    const existing = inflight.get(uid);
+    if (existing) return existing;
+    starts += 1;
+    const p = (async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      finishes += 1;
+      return { uid, ok: true };
+    })().finally(() => inflight.delete(uid));
+    inflight.set(uid, p);
+    return p;
+  }
+
+  const [a, b] = await Promise.all([ensure("u1"), ensure("u1")]);
+  assert.equal(starts, 1, "only one send should start");
+  assert.equal(finishes, 1, "only one send should finish");
+  assert.equal(a.uid, "u1");
+  assert.equal(b.uid, "u1");
+}
+
+await simulateSharedInflight();
+
+// Auth email is always Resend `to` (not Firestore email / admin).
+function resolveAuthRecipient(authEmail, firestoreEmail) {
+  return String(authEmail || firestoreEmail || "")
+    .trim()
+    .toLowerCase();
+}
+assert.equal(
+  resolveAuthRecipient("new.user@example.com", "old@example.com"),
+  "new.user@example.com",
+  "Auth signup email wins as Resend to"
+);
+
 console.log("smoke-welcome-email: ok");

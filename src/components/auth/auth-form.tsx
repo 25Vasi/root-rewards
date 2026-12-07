@@ -109,11 +109,15 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
     router.replace(dest);
   }
 
-  // Signed-in user: leave this page (never stay on the waiter).
+  // Already signed-in visitor (e.g. hit /login with a session): leave this page.
+  // During an active submit, handleSubmit/handleGoogleSignIn own navigation
+  // AFTER awaiting register/signInGoogle (which await welcome). Auto-redirect
+  // here previously raced ahead and aborted the welcome POST before Vercel.
   useEffect(() => {
     if (loading) return;
     if (!user) return;
     if (stuck) return;
+    if (submitting || authAttemptedRef.current) return;
     if (consumeDeactivatedNotice()) {
       setInfo(
         "Your account is deactivated. Sign-in is blocked while it stays inactive. Contact support if you need help restoring access — we keep records for legal reasons."
@@ -124,19 +128,23 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
     }
     goToDestination(returnTarget);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate once when user is ready
-  }, [loading, user, returnTarget, stuck]);
+  }, [loading, user, returnTarget, stuck, submitting]);
 
-  // 4s: signed-in but still here → force /dashboard
+  // 4s: signed-in but still here → force /dashboard (not during active submit/
+  // welcome await — that path navigates itself after the Resend route returns).
   useEffect(() => {
     if (!user) return;
+    if (submitting) return;
+    if (authAttemptedRef.current && !navigatedRef.current) return;
     const id = window.setTimeout(() => {
       goToDestination(DEFAULT_AUTH_REDIRECT);
     }, 4000);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, submitting]);
 
-  // 8s: auth attempt started, still signed out → stop forever-wait
+  // 12s: auth attempt started, still signed out → stop forever-wait
+  // (welcome await can add a few seconds on top of Auth).
   useEffect(() => {
     if (user) return;
     if (!authAttemptedRef.current && !submitting && !redirecting) return;
@@ -147,7 +155,7 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
       setSubmitting(false);
       setStuck(true);
       setError("Couldn’t finish sign-in. Please try again.");
-    }, 8000);
+    }, 12000);
     return () => window.clearTimeout(id);
   }, [user, submitting, redirecting]);
 
