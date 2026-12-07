@@ -19,23 +19,25 @@ export async function requestWelcomeEmail(opts: {
   error?: string;
 }> {
   const signupMethod = opts.signupMethod ?? "auth_bootstrap";
+  const to = opts.email.trim().toLowerCase();
   console.info(
     `[welcome-email] client-request ${JSON.stringify({
       userId: opts.userId,
-      emailDomain: opts.email.includes("@")
-        ? opts.email.split("@")[1]?.toLowerCase()
-        : null,
+      to,
+      emailDomain: to.includes("@") ? to.split("@")[1] ?? null : null,
       signupMethod,
     })}`
   );
   try {
+    // Awaited by register/Google before router.replace. keepalive is only a
+    // belt-and-suspenders for unexpected soft navigations — do not rely on it
+    // alone (prior fire-and-forget + redirect never reached Vercel).
     const res = await fetch("/api/email/welcome", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      // Survive immediate post-signup client navigations (auth redirect).
       keepalive: true,
       body: JSON.stringify({
-        email: opts.email,
+        email: to,
         name: opts.name ?? undefined,
         // Required — API soft-dedupes by uid only (recreated accounts share email).
         userId: opts.userId,
@@ -53,6 +55,7 @@ export async function requestWelcomeEmail(opts: {
       console.warn(
         `[welcome-email] client-failed ${JSON.stringify({
           userId: opts.userId,
+          to,
           status: res.status,
           message: data.error ?? null,
         })}`
@@ -62,6 +65,7 @@ export async function requestWelcomeEmail(opts: {
     console.info(
       `[welcome-email] client-complete ${JSON.stringify({
         userId: opts.userId,
+        to,
         mode: data.mode ?? null,
         id: data.id ?? null,
         skipped: data.skipped === true,

@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    console.warn("[email] welcome attempt rejected — invalid JSON");
+    console.warn("[email] welcome rejected — invalid JSON");
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
 
@@ -38,10 +38,19 @@ export async function POST(request: Request) {
     userId?: string;
     signupMethod?: string;
   };
+
+  // Loud entry log so Vercel shows the route was hit even before validation.
+  console.info("[email] welcome received", {
+    hasEmail: Boolean(raw.email),
+    hasUserId: Boolean(raw.userId),
+    signupMethod: String(raw.signupMethod ?? "") || null,
+  });
+
   const emailResult = validateEmail(String(raw.email ?? ""));
   if (!emailResult.ok) {
-    console.warn("[email] welcome attempt rejected — invalid email", {
+    console.warn("[email] welcome rejected — invalid email", {
       userId: String(raw.userId ?? "").trim() || null,
+      to: String(raw.email ?? "").trim() || null,
       error: emailResult.error,
     });
     return NextResponse.json({ error: emailResult.error }, { status: 400 });
@@ -49,7 +58,7 @@ export async function POST(request: Request) {
 
   const userId = String(raw.userId ?? "").trim();
   if (!userId) {
-    console.warn("[email] welcome attempt rejected — missing userId", {
+    console.warn("[email] welcome rejected — missing userId", {
       to: emailResult.value,
     });
     return NextResponse.json(
@@ -68,6 +77,11 @@ export async function POST(request: Request) {
   const dedupeKey = userId.toLowerCase();
   // Signup email from the client body — never ADMIN_EMAIL / env override.
   const to = emailResult.value;
+  console.info("[email] welcome dispatch", {
+    userId: dedupeKey,
+    to,
+    signupMethod,
+  });
 
   if (welcomedByUid.has(dedupeKey)) {
     logWelcomeSkipped("warm_instance_soft_dedupe", {
