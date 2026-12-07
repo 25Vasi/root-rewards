@@ -11,6 +11,10 @@ export async function requestWelcomeEmail(opts: {
   skipped?: boolean;
   error?: string;
 }> {
+  console.info("[email] welcome request starting", {
+    userId: opts.userId,
+    email: opts.email,
+  });
   try {
     const res = await fetch("/api/email/welcome", {
       method: "POST",
@@ -39,6 +43,12 @@ export async function requestWelcomeEmail(opts: {
       });
       return { ok: false, error: data.error ?? "Welcome email failed." };
     }
+    console.info("[email] welcome request completed", {
+      userId: opts.userId,
+      mode: data.mode,
+      id: data.id,
+      skipped: data.skipped === true,
+    });
     return {
       ok: true,
       mode: data.mode,
