@@ -2,6 +2,13 @@ import "server-only";
 
 import { Resend } from "resend";
 
+import {
+  extractEmailAddress,
+  getEmailFrom,
+  getEmailFromSource,
+  hasResendApiKey,
+  isTestOrPersonalFromAddress,
+} from "@/lib/email/config";
 import { welcomeEmailHtml } from "@/lib/email/templates";
 
 export type WelcomeEmailResult =
@@ -16,38 +23,82 @@ export type WelcomeSignupMethod =
   | "auth_bootstrap"
   | "debug";
 
+/**
+ * Env keys that must NEVER redirect welcome mail away from the signup user.
+ * Refuse these in production so a leftover test fixture cannot pin delivery
+ * to a single inbox (historically the Resend account owner / admin Gmail).
+ */
+const FORBIDDEN_RECIPIENT_OVERRIDE_ENVS = [
+  "WELCOME_EMAIL_TO",
+  "WELCOME_EMAIL_FORCE_TO",
+  "EMAIL_TO",
+  "RESEND_TO",
+  "FORCE_EMAIL_TO",
+] as const;
+
 function emailDomain(email: string): string {
   const at = email.lastIndexOf("@");
   return at >= 0 ? email.slice(at + 1).toLowerCase() : "unknown";
 }
 
 function logLine(
-  event: "start" | "config" | "sent" | "failed" | "skipped",
+  event: "attempt" | "succeeded" | "failed" | "skipped" | "config",
   payload: Record<string, unknown>
 ): void {
-  // Single-line JSON for Vercel log filters: [welcome-email] start|config|…
-  console.info(
-    `[welcome-email] ${event} ${JSON.stringify(payload)}`
-  );
+  // Filterable in Vercel: [email] welcome attempt|succeeded|failed|…
+  console.info(`[email] welcome ${event}`, payload);
 }
 
-/** Primary: RESEND_FROM_EMAIL. Fallback: EMAIL_FROM (already used product-wide). */
+/** Primary: EMAIL_FROM. Fallback: RESEND_FROM_EMAIL. */
 export function resolveWelcomeFromAddress(): string | null {
-  const primary = process.env.RESEND_FROM_EMAIL?.trim();
-  if (primary) return primary;
-  const fallback = process.env.EMAIL_FROM?.trim();
-  return fallback || null;
+  return getEmailFrom();
 }
 
-function hasResendKey(): boolean {
-  const key = process.env.RESEND_API_KEY?.trim();
-  return Boolean(key && key.startsWith("re_"));
+function forbiddenRecipientOverride(): string | null {
+  for (const key of FORBIDDEN_RECIPIENT_OVERRIDE_ENVS) {
+    const value = process.env[key]?.trim();
+    if (value) return key;
+  }
+  return null;
+}
+
+/**
+ * Resolve the Resend `to` address for a welcome.
+ * Always the signup email from the request — never admin, never From,
+ * never an env override fixture.
+ */
+export function resolveWelcomeRecipient(signupEmail: string): {
+  ok: true;
+  to: string;
+} | {
+  ok: false;
+  error: string;
+  status: number;
+} {
+  const overrideEnv = forbiddenRecipientOverride();
+  if (overrideEnv && process.env.VERCEL_ENV === "production") {
+    return {
+      ok: false,
+      error: `${overrideEnv} must not be set in production — welcome emails go to the new user's signup address only.`,
+      status: 503,
+    };
+  }
+
+  const to = signupEmail.trim().toLowerCase();
+  if (!to || !to.includes("@")) {
+    return { ok: false, error: "Invalid recipient email.", status: 400 };
+  }
+
+  return { ok: true, to };
 }
 
 /**
  * Server-only welcome send via Resend SDK.
  * Never throws into signup — callers always get a result object.
  * Checks Resend `{ data, error }` (SDK often does not throw on API errors).
+ *
+ * Recipient is always `opts.to` (the new user's signup email). There is no
+ * hardcoded admin / test inbox path.
  */
 export async function sendWelcomeEmail(opts: {
   to: string;
@@ -55,42 +106,48 @@ export async function sendWelcomeEmail(opts: {
   userId: string;
   signupMethod: WelcomeSignupMethod;
 }): Promise<WelcomeEmailResult> {
-  const to = opts.to.trim().toLowerCase();
   const userId = opts.userId.trim();
+  const recipient = resolveWelcomeRecipient(opts.to);
 
-  logLine("start", {
+  if (!recipient.ok) {
+    logLine("failed", {
+      userId: userId || null,
+      to: opts.to.trim().toLowerCase() || null,
+      signupMethod: opts.signupMethod,
+      error: recipient.error,
+      status: recipient.status,
+    });
+    return {
+      ok: false,
+      error: recipient.error,
+      status: recipient.status,
+    };
+  }
+
+  const { to } = recipient;
+
+  logLine("attempt", {
     userId: userId || null,
-    emailDomain: to.includes("@") ? emailDomain(to) : null,
+    to,
+    emailDomain: emailDomain(to),
     signupMethod: opts.signupMethod,
-    VERCEL_ENV: process.env.VERCEL_ENV ?? null,
-    VERCEL_URL: process.env.VERCEL_URL ?? null,
+    vercelEnv: process.env.VERCEL_ENV ?? null,
   });
 
-  const keyPresent = hasResendKey();
+  const keyPresent = hasResendApiKey();
   const from = resolveWelcomeFromAddress();
+  const fromSource = getEmailFromSource();
   logLine("config", {
     resendApiKeyPresent: keyPresent,
+    fromSource,
     fromAddress: from,
-    fromSource: process.env.RESEND_FROM_EMAIL?.trim()
-      ? "RESEND_FROM_EMAIL"
-      : process.env.EMAIL_FROM?.trim()
-        ? "EMAIL_FROM"
-        : null,
+    fromIsTestOrPersonal: from ? isTestOrPersonalFromAddress(from) : null,
   });
-
-  if (!to || !to.includes("@")) {
-    logLine("failed", {
-      name: "ValidationError",
-      message: "Invalid recipient email.",
-      status: 400,
-    });
-    return { ok: false, error: "Invalid recipient email.", status: 400 };
-  }
 
   if (!userId) {
     logLine("failed", {
-      name: "ValidationError",
-      message: "userId is required.",
+      to,
+      error: "userId is required.",
       status: 400,
     });
     return { ok: false, error: "userId is required.", status: 400 };
@@ -99,36 +156,53 @@ export async function sendWelcomeEmail(opts: {
   if (!keyPresent) {
     const message =
       "RESEND_API_KEY is missing or invalid. Set a re_… key in Vercel.";
-    console.error(`[welcome-email] config ${JSON.stringify({
-      loud: true,
-      missing: "RESEND_API_KEY",
-      message,
-    })}`);
     if (process.env.VERCEL_ENV === "production") {
       logLine("failed", {
-        name: "ConfigError",
-        message,
+        to,
+        userId,
+        error: message,
         status: 503,
       });
       return { ok: false, error: message, status: 503 };
     }
     // Non-production: demo id so local signup can complete without Resend.
     const id = `demo_${Date.now().toString(36)}`;
-    logLine("sent", { mode: "demo", id, userId, emailDomain: emailDomain(to) });
+    logLine("succeeded", {
+      mode: "demo",
+      id,
+      userId,
+      to,
+      emailDomain: emailDomain(to),
+    });
     return { ok: true, mode: "demo", id };
   }
 
   if (!from) {
     const message =
-      "RESEND_FROM_EMAIL is missing (EMAIL_FROM fallback also empty). Set RESEND_FROM_EMAIL to a verified domain address, e.g. Forest Buddies <noreply@forestbuddies.com>.";
-    console.error(`[welcome-email] config ${JSON.stringify({
-      loud: true,
-      missing: "RESEND_FROM_EMAIL",
-      message,
-    })}`);
+      "EMAIL_FROM is missing (RESEND_FROM_EMAIL fallback also empty). Set EMAIL_FROM to a verified domain address, e.g. Forest Buddies <noreply@forestbuddies.com>.";
     logLine("failed", {
-      name: "ConfigError",
-      message,
+      to,
+      userId,
+      error: message,
+      status: 503,
+    });
+    return { ok: false, error: message, status: 503 };
+  }
+
+  // Personal Gmail / resend.dev From → Resend only delivers to the account
+  // owner. Refuse in production so we never silently "succeed" only for that
+  // one inbox while other signups get 403s (or look like a hardcoded to).
+  if (
+    process.env.VERCEL_ENV === "production" &&
+    isTestOrPersonalFromAddress(from)
+  ) {
+    const message =
+      `EMAIL_FROM (${extractEmailAddress(from)}) is a personal/test sender. Resend will only deliver to the account owner inbox. Set EMAIL_FROM to a verified domain address such as Forest Buddies <noreply@forestbuddies.com>.`;
+    logLine("failed", {
+      to,
+      userId,
+      fromAddress: from,
+      error: message,
       status: 503,
     });
     return { ok: false, error: message, status: 503 };
@@ -137,6 +211,7 @@ export async function sendWelcomeEmail(opts: {
   try {
     const resend = new Resend(process.env.RESEND_API_KEY!.trim());
     const content = welcomeEmailHtml({ name: opts.name });
+    // Recipient is always the signup email — never ADMIN_EMAIL / From / env override.
     const { data, error } = await resend.emails.send({
       from,
       to: [to],
@@ -147,40 +222,62 @@ export async function sendWelcomeEmail(opts: {
     });
 
     if (error || !data?.id) {
+      const message =
+        error?.message ?? "Email provider rejected the message.";
+      const status =
+        (error as { statusCode?: number } | null)?.statusCode ?? 502;
+      const ownerOnly =
+        /only send testing emails to your own email address/i.test(message);
       logLine("failed", {
+        to,
+        userId,
         name: error?.name ?? "ResendError",
-        message: error?.message ?? "Email provider rejected the message.",
-        status: (error as { statusCode?: number } | null)?.statusCode ?? 502,
+        error: message,
+        status,
+        ownerOnlyRestriction: ownerOnly,
+        hint: ownerOnly
+          ? "Set EMAIL_FROM to a verified domain (noreply@forestbuddies.com). Do not rewrite `to` to the account owner."
+          : undefined,
       });
       return {
         ok: false,
-        error: error?.message ?? "Email provider rejected the message.",
-        status: (error as { statusCode?: number } | null)?.statusCode ?? 502,
+        error: ownerOnly
+          ? `${message} Fix: use a verified-domain EMAIL_FROM; keep sending to the signup user (${to}), not the Resend account owner.`
+          : message,
+        status,
       };
     }
 
-    logLine("sent", {
+    logLine("succeeded", {
       mode: "live",
       id: data.id,
       userId,
+      to,
       emailDomain: emailDomain(to),
     });
     return { ok: true, mode: "live", id: data.id };
   } catch (err) {
     // Never throw into signup — surface as failed result.
+    const message =
+      err instanceof Error ? err.message : "Email send failed.";
     logLine("failed", {
+      to,
+      userId,
       name: err instanceof Error ? err.name : "Error",
-      message: err instanceof Error ? err.message : "Email send failed.",
+      error: message,
       status: 500,
     });
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Email send failed.",
+      error: message,
       status: 500,
     };
   }
 }
 
-export function logWelcomeSkipped(reason: string, extra?: Record<string, unknown>) {
+export function logWelcomeSkipped(
+  reason: string,
+  extra?: Record<string, unknown>
+) {
   logLine("skipped", { reason, ...extra });
 }
