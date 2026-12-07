@@ -56,7 +56,8 @@ service cloud.firestore {
         'createdAt',
         'updatedAt',
         'welcomeEmailId',
-        'welcomeEmailMode'
+        'welcomeEmailMode',
+        'welcomeEmailSentAt'
       ]);
     }
 
@@ -74,7 +75,8 @@ service cloud.firestore {
           'deactivatedAt',
           'updatedAt',
           'welcomeEmailId',
-          'welcomeEmailMode'
+          'welcomeEmailMode',
+          'welcomeEmailSentAt'
         ]);
     }
 
@@ -99,7 +101,8 @@ service cloud.firestore {
         && optionalIsoString('createdAt')
         && optionalIsoString('updatedAt')
         && optionalNullableString('welcomeEmailId', 128)
-        && optionalWelcomeEmailMode();
+        && optionalWelcomeEmailMode()
+        && optionalIsoString('welcomeEmailSentAt');
     }
 
     match /users/{userId} {

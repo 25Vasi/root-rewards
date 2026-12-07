@@ -1,6 +1,6 @@
 "use client";
 
-import { User } from "firebase/auth";
+import { getAdditionalUserInfo, User } from "firebase/auth";
 import {
   createContext,
   useCallback,
@@ -119,15 +119,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // ensureUserProfile may still be running; in-flight + API soft dedupe
       // prevent duplicate Resend sends. Previously a 4s race left welcome
       // stuck behind a hung Firestore getDoc/setDoc with no fallback.
+      // Await the server route — Vercel kills fire-and-forget work.
       if (!data || profileTimedOut) {
         console.info("[auth] profile ensure incomplete — welcome fallback", {
           uid: nextUser.uid,
           timedOut: profileTimedOut,
           hasProfile: Boolean(data),
         });
-        void ensureWelcomeEmailForAuthUser(nextUser).catch((err) => {
+        try {
+          await ensureWelcomeEmailForAuthUser(nextUser, "auth_bootstrap");
+        } catch (err) {
           console.warn("[email] welcome auth fallback failed", err);
-        });
+        }
       }
 
       const overrides = getProfileOverrides(nextUser.uid);
@@ -176,28 +179,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const register = useCallback(async (email: string, password: string) => {
     const cred = await registerWithEmail(email, password);
-    // Fire welcome immediately on signup — do not wait for AuthProvider's
-    // onAuthStateChanged → ensureUserProfile chain (redirect race + Firestore).
-    console.info("[auth] register succeeded — triggering welcome", {
-      uid: cred.user.uid,
-      email: cred.user.email,
-    });
-    void ensureWelcomeEmailForAuthUser(cred.user).catch((err) => {
+    const emailDomain = cred.user.email?.includes("@")
+      ? cred.user.email.split("@")[1]?.toLowerCase()
+      : null;
+    console.info(
+      `[signup] created ${JSON.stringify({
+        userId: cred.user.uid,
+        emailDomain,
+        signupMethod: "email_password",
+        VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV ?? null,
+      })}`
+    );
+    // Await welcome after Auth user exists — no fire-and-forget on Vercel.
+    // Never let Resend failure block signup completion.
+    try {
+      await ensureWelcomeEmailForAuthUser(cred.user, "email_password");
+    } catch (err) {
       console.warn("[email] welcome after register failed", err);
-    });
+    }
   }, []);
 
   const signInGoogle = useCallback(async () => {
     const cred = await signInWithGoogle();
-    // New and returning Google users: ensureWelcomeEmail skips when durable
-    // welcomeEmailId is already set; new uids always attempt send.
-    console.info("[auth] Google sign-in succeeded — ensuring welcome", {
-      uid: cred.user.uid,
-      email: cred.user.email,
-    });
-    void ensureWelcomeEmailForAuthUser(cred.user).catch((err) => {
+    const info = getAdditionalUserInfo(cred);
+    const isNewUser = info?.isNewUser === true;
+    const emailDomain = cred.user.email?.includes("@")
+      ? cred.user.email.split("@")[1]?.toLowerCase()
+      : null;
+    if (isNewUser) {
+      console.info(
+        `[signup] created ${JSON.stringify({
+          userId: cred.user.uid,
+          emailDomain,
+          signupMethod: "google",
+          VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV ?? null,
+        })}`
+      );
+    }
+    // First-time Google only for the creation log; ensure still runs for
+    // returning users missing durable welcome (dedupe skips when already sent).
+    try {
+      await ensureWelcomeEmailForAuthUser(cred.user, "google");
+    } catch (err) {
       console.warn("[email] welcome after Google sign-in failed", err);
-    });
+    }
   }, []);
 
   const signOut = useCallback(async () => {
