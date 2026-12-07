@@ -27,6 +27,8 @@ export interface UserProfile {
   welcomeEmailId?: string | null;
   /** live/demo = sent (with id); skipped = failed/missing config (retryable) */
   welcomeEmailMode?: "live" | "demo" | "skipped" | null;
+  /** ISO timestamp when welcome was successfully sent (dedupe / audit) */
+  welcomeEmailSentAt?: string | null;
 }
 
 export type SellerStatus =

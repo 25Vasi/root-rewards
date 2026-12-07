@@ -1,9 +1,16 @@
 /** Browser helpers for transactional email APIs. */
 
+export type WelcomeSignupMethodClient =
+  | "email_password"
+  | "google"
+  | "auth_bootstrap"
+  | "debug";
+
 export async function requestWelcomeEmail(opts: {
   email: string;
   name?: string | null;
   userId: string;
+  signupMethod?: WelcomeSignupMethodClient;
 }): Promise<{
   ok: boolean;
   mode?: "live" | "demo";
@@ -11,10 +18,16 @@ export async function requestWelcomeEmail(opts: {
   skipped?: boolean;
   error?: string;
 }> {
-  console.info("[email] welcome request starting", {
-    userId: opts.userId,
-    email: opts.email,
-  });
+  const signupMethod = opts.signupMethod ?? "auth_bootstrap";
+  console.info(
+    `[welcome-email] client-request ${JSON.stringify({
+      userId: opts.userId,
+      emailDomain: opts.email.includes("@")
+        ? opts.email.split("@")[1]?.toLowerCase()
+        : null,
+      signupMethod,
+    })}`
+  );
   try {
     const res = await fetch("/api/email/welcome", {
       method: "POST",
@@ -26,6 +39,7 @@ export async function requestWelcomeEmail(opts: {
         name: opts.name ?? undefined,
         // Required — API soft-dedupes by uid only (recreated accounts share email).
         userId: opts.userId,
+        signupMethod,
       }),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -36,19 +50,23 @@ export async function requestWelcomeEmail(opts: {
       error?: string;
     };
     if (!res.ok) {
-      console.warn("[email] welcome request failed", {
-        userId: opts.userId,
-        status: res.status,
-        error: data.error,
-      });
+      console.warn(
+        `[welcome-email] client-failed ${JSON.stringify({
+          userId: opts.userId,
+          status: res.status,
+          message: data.error ?? null,
+        })}`
+      );
       return { ok: false, error: data.error ?? "Welcome email failed." };
     }
-    console.info("[email] welcome request completed", {
-      userId: opts.userId,
-      mode: data.mode,
-      id: data.id,
-      skipped: data.skipped === true,
-    });
+    console.info(
+      `[welcome-email] client-complete ${JSON.stringify({
+        userId: opts.userId,
+        mode: data.mode ?? null,
+        id: data.id ?? null,
+        skipped: data.skipped === true,
+      })}`
+    );
     return {
       ok: true,
       mode: data.mode,
@@ -56,10 +74,12 @@ export async function requestWelcomeEmail(opts: {
       skipped: data.skipped,
     };
   } catch (err) {
-    console.warn("[email] welcome request error", {
-      userId: opts.userId,
-      error: err instanceof Error ? err.message : "network",
-    });
+    console.warn(
+      `[welcome-email] client-error ${JSON.stringify({
+        userId: opts.userId,
+        message: err instanceof Error ? err.message : "network",
+      })}`
+    );
     return { ok: false, error: "Welcome email failed." };
   }
 }

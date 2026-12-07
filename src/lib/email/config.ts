@@ -9,20 +9,23 @@ export function hasResendApiKey(): boolean {
 }
 
 /**
- * Production From address — EMAIL_FROM only.
+ * Production From address.
+ * Primary: RESEND_FROM_EMAIL (verified domain).
+ * Fallback: EMAIL_FROM (already used by other transactional mail).
  * Expected: Forest Buddies <noreply@forestbuddies.com>
- * No Gmail / resend.dev fallbacks.
  */
 export function getEmailFrom(): string | null {
-  const from = process.env.EMAIL_FROM?.trim();
-  return from || null;
+  const primary = process.env.RESEND_FROM_EMAIL?.trim();
+  if (primary) return primary;
+  const fallback = process.env.EMAIL_FROM?.trim();
+  return fallback || null;
 }
 
 export function hasEmailFrom(): boolean {
   return Boolean(getEmailFrom());
 }
 
-/** Live sends require both API key and EMAIL_FROM. */
+/** Live sends require API key + RESEND_FROM_EMAIL (or EMAIL_FROM fallback). */
 export function isEmailConfigured(): boolean {
   return hasResendApiKey() && hasEmailFrom();
 }

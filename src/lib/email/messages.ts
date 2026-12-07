@@ -9,6 +9,7 @@ import {
 } from "@/lib/causes";
 import { getAppUrlForEmail, type EmailSendResult } from "@/lib/email/config";
 import { sendTransactionalEmail } from "@/lib/email/send";
+import { sendWelcomeEmail as sendWelcomeEmailCore } from "@/lib/email/sendWelcomeEmail";
 import { leaValleyHirePricePounds } from "@/lib/lea-valley-guest";
 import {
   abandonedCartEmailHtml,
@@ -16,7 +17,6 @@ import {
   hireRequestDecisionEmailHtml,
   membershipSuccessEmailHtml,
   orderConfirmationEmailHtml,
-  welcomeEmailHtml,
 } from "@/lib/email/templates";
 import type { ConfirmedOrder } from "@/lib/stripe/orders";
 
@@ -91,18 +91,28 @@ function causeGiftLinesForEmail(order: ConfirmedOrder): string[] {
   );
 }
 
+/**
+ * Compatibility wrapper — signup / welcome route should import
+ * `@/lib/email/sendWelcomeEmail` directly.
+ */
 export async function sendWelcomeEmail(opts: {
   to: string;
   name?: string | null;
+  userId?: string;
 }): Promise<EmailSendResult> {
-  const content = welcomeEmailHtml({ name: opts.name });
-  return sendTransactionalEmail({
+  const result = await sendWelcomeEmailCore({
     to: opts.to,
-    subject: content.subject,
-    html: content.html,
-    text: content.text,
-    kind: "welcome",
+    name: opts.name,
+    userId: opts.userId?.trim() || "unknown",
+    signupMethod: "auth_bootstrap",
   });
+  if (!result.ok) {
+    return { ok: false, error: result.error };
+  }
+  if ("skipped" in result) {
+    return { ok: false, error: result.reason };
+  }
+  return { ok: true, mode: result.mode, id: result.id };
 }
 
 export async function sendMembershipSuccessEmail(opts: {
