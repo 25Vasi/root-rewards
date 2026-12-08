@@ -22,6 +22,8 @@ export type StoredShopApplication = {
   status: "pending" | "approved";
   autoApproved: false;
   appliedAt: string;
+  reviewedAt?: string;
+  approvalEmailSentAt?: string;
   listings: StoredShopListing[];
 };
 
@@ -108,6 +110,9 @@ function toStored(
   const status = restString(fields, "status") === "approved" ? "approved" : "pending";
   if (restString(fields, "status") !== "pending" && status !== "approved") return null;
   const sellerType = restString(fields, "sellerType");
+  const reviewedAt = restString(fields, "reviewedAt") || undefined;
+  const approvalEmailSentAt =
+    restString(fields, "approvalEmailSentAt") || undefined;
   return {
     id,
     shopName,
@@ -118,6 +123,8 @@ function toStored(
     status,
     autoApproved: false,
     appliedAt: restString(fields, "appliedAt") || new Date().toISOString(),
+    reviewedAt,
+    approvalEmailSentAt,
     listings: restListings(fields),
   };
 }
@@ -210,19 +217,26 @@ export async function createStoredShopApplication(input: {
   return created;
 }
 
-async function readStoredShopApplication(
+export async function readStoredShopApplication(
   id: string
 ): Promise<StoredShopApplication | null> {
+  const clean = id
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  if (!clean || DEMO_SHOP_IDS.has(clean)) return null;
   const base = firestoreBase();
   if (!base) return null;
   const url = base.replace(
     "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(id)}?key=`
+    `/shopApplications/${encodeURIComponent(clean)}?key=`
   );
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) return null;
   const body = (await res.json()) as { fields?: Record<string, RestField> };
-  return toStored(id, body.fields);
+  return toStored(clean, body.fields);
 }
 
 const STUDIO_TEE_ID = "studio-product-forest-buddies-organic-tee";
@@ -260,29 +274,42 @@ async function replaceStudioProductDetails(
   await patchStudioTee("servicesOffered", servicesOffered);
 }
 
+export type ApproveShopApplicationResult = {
+  ok: boolean;
+  id: string;
+  alreadyApproved: boolean;
+  approvalEmailSent: boolean;
+  email: string;
+  shopName: string;
+  sellerType: "business" | "individual";
+};
+
 /** Set one application to approved. Does not touch the existing shops. */
-export async function approveStoredShopApplication(id: string): Promise<boolean> {
+export async function approveStoredShopApplication(
+  id: string
+): Promise<ApproveShopApplicationResult | null> {
   const clean = id
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
-  if (!clean || DEMO_SHOP_IDS.has(clean)) return false;
-  const base = firestoreBase();
-  if (!base) return false;
-  const docUrl = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(clean)}?key=`
-  );
-  const existing = await fetch(docUrl, { cache: "no-store" });
-  if (!existing.ok) return false;
-  const current = (await existing.json()) as {
-    fields?: Record<string, RestField>;
+  if (!clean || DEMO_SHOP_IDS.has(clean)) return null;
+  const existing = await readStoredShopApplication(clean);
+  if (!existing) return null;
+  const basePayload = {
+    id: clean,
+    email: existing.email,
+    shopName: existing.shopName,
+    sellerType: existing.sellerType,
+    approvalEmailSent: Boolean(existing.approvalEmailSentAt),
   };
-  const status = restString(current.fields, "status");
-  if (status === "approved") return true;
-  if (status !== "pending") return false;
+  if (existing.status === "approved") {
+    return { ...basePayload, ok: true, alreadyApproved: true };
+  }
+  if (existing.status !== "pending") return null;
+  const base = firestoreBase();
+  if (!base) return null;
   const url = base.replace(
     "/shopApplications?key=",
     `/shopApplications/${encodeURIComponent(clean)}?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedAt&key=`
@@ -300,6 +327,47 @@ export async function approveStoredShopApplication(id: string): Promise<boolean>
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
     console.error("[shop-applications] approve failed", res.status, detail);
+    return null;
+  }
+  return { ...basePayload, ok: true, alreadyApproved: false };
+}
+
+/** Durable dedupe flag after the approval email succeeds. */
+export async function markSellerApprovalEmailSent(
+  id: string
+): Promise<boolean> {
+  const clean = id
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  if (!clean || DEMO_SHOP_IDS.has(clean)) return false;
+  const existing = await readStoredShopApplication(clean);
+  if (!existing || existing.status !== "approved") return false;
+  if (existing.approvalEmailSentAt) return true;
+  const base = firestoreBase();
+  if (!base) return false;
+  const url = base.replace(
+    "/shopApplications?key=",
+    `/shopApplications/${encodeURIComponent(clean)}?updateMask.fieldPaths=approvalEmailSentAt&key=`
+  );
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fields: {
+        approvalEmailSentAt: { stringValue: new Date().toISOString() },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    console.error(
+      "[shop-applications] mark approval email failed",
+      res.status,
+      detail
+    );
     return false;
   }
   return true;

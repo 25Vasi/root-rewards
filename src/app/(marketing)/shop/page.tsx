@@ -139,7 +139,7 @@ export default function ShopsIndexPage() {
           Meet makers with a story
         </h1>
         <p className="mt-4 max-w-2xl text-base text-muted-foreground sm:text-lg">
-          Approved shops with live listings — goods, services, and hire.
+          Approved shops with at least one listing — goods, services, and hire.
         </p>
 
         {shops.length > 0 && (

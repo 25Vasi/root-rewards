@@ -216,3 +216,87 @@ export async function requestSellerApplicationEmail(opts: {
     return { ok: false, error: "Seller application email failed." };
   }
 }
+
+/** Admin-only: approval email after shop application is approved. */
+export async function requestSellerApprovedEmail(opts: {
+  email: string;
+  name?: string | null;
+  shopName: string;
+  applicationId?: string | null;
+  adminEmail: string;
+}): Promise<{
+  ok: boolean;
+  mode?: "live" | "demo" | "skipped";
+  id?: string;
+  skipped?: boolean;
+  error?: string;
+}> {
+  const to = opts.email.trim().toLowerCase();
+  const adminEmail = opts.adminEmail.trim().toLowerCase();
+  console.info(
+    `[seller-approved-email] client-request ${JSON.stringify({
+      to,
+      shopName: opts.shopName,
+      applicationId: opts.applicationId ?? null,
+    })}`
+  );
+  try {
+    const res = await fetch("/api/email/seller-approved", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-admin-email": adminEmail,
+      },
+      keepalive: true,
+      body: JSON.stringify({
+        email: to,
+        name: opts.name ?? undefined,
+        shopName: opts.shopName,
+        applicationId: opts.applicationId ?? undefined,
+        adminEmail,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      mode?: "live" | "demo" | "skipped";
+      id?: string;
+      skipped?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      console.warn(
+        `[seller-approved-email] client-failed ${JSON.stringify({
+          to,
+          status: res.status,
+          message: data.error ?? null,
+        })}`
+      );
+      return {
+        ok: false,
+        error: data.error ?? "Seller approval email failed.",
+      };
+    }
+    console.info(
+      `[seller-approved-email] client-complete ${JSON.stringify({
+        to,
+        mode: data.mode ?? null,
+        id: data.id ?? null,
+        skipped: data.skipped === true,
+      })}`
+    );
+    return {
+      ok: true,
+      mode: data.mode,
+      id: data.id,
+      skipped: data.skipped,
+    };
+  } catch (err) {
+    console.warn(
+      `[seller-approved-email] client-error ${JSON.stringify({
+        to,
+        message: err instanceof Error ? err.message : "network",
+      })}`
+    );
+    return { ok: false, error: "Seller approval email failed." };
+  }
+}

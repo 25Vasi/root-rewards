@@ -33,7 +33,13 @@ export function SellerShopsStrip() {
       setShops(local);
       void loadApprovedStudioShop()
         .then((studio) => {
-          if (!studio || local.some((shop) => isForestBuddiesStudio(shop))) return;
+          if (
+            !studio ||
+            (studio.products?.length ?? 0) === 0 ||
+            local.some((shop) => isForestBuddiesStudio(shop))
+          ) {
+            return;
+          }
           setShops(
             [...local, studio].sort((a, b) =>
               shopLabel(a).localeCompare(shopLabel(b))
@@ -68,7 +74,7 @@ export function SellerShopsStrip() {
             <h2 className="font-heading text-lg font-semibold">Eco brand shops</h2>
           </div>
           <p className="mt-1 text-sm text-emerald-800/80">
-            Approved shops with live listings — goods, services, and hire.
+            Approved shops with at least one listing — goods, services, and hire.
           </p>
         </div>
         <Button

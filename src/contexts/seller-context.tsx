@@ -16,6 +16,7 @@ import {
   deleteAdminCatalogProduct,
   saveSellerFirstPartyListing,
 } from "@/lib/admin-catalog-products";
+import { watchShopApplications } from "@/lib/admin-seller-shops";
 import { saveNewLeaValleyHireListing } from "@/lib/lea-valley-hire-listings";
 import { isLeaValleySeller } from "@/lib/lea-valley-guest";
 import {
@@ -556,6 +557,39 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("forest-buddies-sellers-updated", onCustom);
     };
   }, [refreshSellers]);
+
+  // Pending sellers: adopt Firestore approval so seller UI flips to Approved
+  // after admin approve (same device or another browser).
+  useEffect(() => {
+    if (!user?.uid || !seller || seller.status !== "pending") return;
+    const uid = user.uid;
+    const email = (user.email ?? seller.email ?? "").trim().toLowerCase();
+    const slug = (seller.slug || slugifyShopName(seller.shopName)).toLowerCase();
+    const shop = seller.shopName.trim().toLowerCase();
+    return watchShopApplications((rows) => {
+      const match = rows.find((row) => {
+        if (row.status !== "approved") return false;
+        const rowEmail = (row.email ?? "").trim().toLowerCase();
+        const rowName = row.shopName.trim().toLowerCase();
+        return (
+          row.id === slug ||
+          (Boolean(email) && rowEmail === email) ||
+          (Boolean(shop) && rowName === shop)
+        );
+      });
+      if (!match) return;
+      storageSetSellerAccountStatus(uid, "approved");
+      refreshSellers();
+    });
+  }, [
+    user?.uid,
+    user?.email,
+    seller?.status,
+    seller?.slug,
+    seller?.shopName,
+    seller?.email,
+    refreshSellers,
+  ]);
 
   const persistCurrent = useCallback(
     (next: SellerProfile | null) => {
