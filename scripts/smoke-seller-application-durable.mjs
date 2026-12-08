@@ -405,7 +405,7 @@ function cancelPendingFlow({
   function classify(status, detail, hadAuth) {
     const text = detail || "";
     if (
-      /API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_SERVICE_BLOCKED|SERVICE_BLOCKED/i.test(
+      /API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_SERVICE_BLOCKED|SERVICE_BLOCKED|API_KEY_INVALID|Requests from referer|Requests from referrer|Requests from this IP|API key not valid|API key.*blocked|blocked.*API key/i.test(
         text
       )
     ) {
@@ -425,6 +425,14 @@ function cancelPendingFlow({
   );
   assert.equal(
     classify(403, "SERVICE_BLOCKED", true),
+    "api_key_restricted"
+  );
+  assert.equal(
+    classify(
+      403,
+      'Requests from referer <empty> are blocked.","status":"PERMISSION_DENIED"',
+      true
+    ),
     "api_key_restricted"
   );
   assert.equal(classify(403, "PERMISSION_DENIED", false), "missing_auth");

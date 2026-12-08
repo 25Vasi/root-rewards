@@ -1,0 +1,290 @@
+/**
+ * Firestore rules tests for shopApplications — exact app create payload.
+ *
+ * Run via: npm run test:rules
+ * (firebase emulators:exec --only firestore)
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from "@firebase/rules-unit-testing";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const rules = readFileSync(join(root, "firestore.rules"), "utf8");
+
+const PROJECT_ID = "forest-buddies-rules-test";
+const OWNER_UID = "AbCdefGHIjklMNOpqrsTUVwx1234";
+const OWNER_UID_DOC = OWNER_UID.toLowerCase();
+const OTHER_UID = "otherUserUid000000000000001";
+const ADMIN_EMAIL = "cvasi.crisan@gmail.com";
+
+/**
+ * Exact field set written by createStoredShopApplicationDetailed REST create
+ * (before this fix may omit uid; after fix includes uid).
+ */
+function appCreatePayload(overrides = {}) {
+  return {
+    shopName: "Moss & Thread",
+    sellerType: "individual",
+    companyName: "Moss & Thread",
+    servicesOffered: "Repair & Upcycling, Other: ceramic mending",
+    email: "seller@example.com",
+    slug: "moss-thread",
+    status: "pending",
+    autoApproved: false,
+    appliedAt: "2026-12-08T15:54:00.000Z",
+    ...overrides,
+  };
+}
+
+let testEnv;
+
+describe("shopApplications rules", function () {
+  this.timeout(60_000);
+
+  before(async () => {
+    testEnv = await initializeTestEnvironment({
+      projectId: PROJECT_ID,
+      firestore: { rules, host: "127.0.0.1", port: 8080 },
+    });
+  });
+
+  after(async () => {
+    await testEnv?.cleanup();
+  });
+
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+  });
+
+  function ownerDb() {
+    return testEnv
+      .authenticatedContext(OWNER_UID, { email: "seller@example.com" })
+      .firestore();
+  }
+
+  function otherDb() {
+    return testEnv
+      .authenticatedContext(OTHER_UID, { email: "other@example.com" })
+      .firestore();
+  }
+
+  function adminDb() {
+    return testEnv
+      .authenticatedContext("adminUid000000000000000001", {
+        email: ADMIN_EMAIL,
+      })
+      .firestore();
+  }
+
+  function unauthDb() {
+    return testEnv.unauthenticatedContext().firestore();
+  }
+
+  async function seedPending(extra = {}) {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .collection("shopApplications")
+        .doc(OWNER_UID_DOC)
+        .set(appCreatePayload(extra));
+    });
+  }
+
+  describe("create (app payload)", () => {
+    it("owner create with exact app fields is allowed", async () => {
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload())
+      );
+    });
+
+    it("owner create with uid field is allowed", async () => {
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload({ uid: OWNER_UID_DOC }))
+      );
+    });
+
+    it("owner create without optional slug is allowed", async () => {
+      const payload = appCreatePayload();
+      delete payload.slug;
+      await assertSucceeds(
+        ownerDb().collection("shopApplications").doc(OWNER_UID_DOC).set(payload)
+      );
+    });
+
+    it("other uid cannot create under owner doc id", async () => {
+      await assertFails(
+        otherDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload({ email: "other@example.com" }))
+      );
+    });
+
+    it("unauthenticated create denied", async () => {
+      await assertFails(
+        unauthDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload())
+      );
+    });
+
+    it("self-approve on create denied", async () => {
+      await assertFails(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload({ status: "approved" }))
+      );
+    });
+
+    it("autoApproved true on create denied", async () => {
+      await assertFails(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload({ autoApproved: true }))
+      );
+    });
+
+    it("unknown extra field on create denied", async () => {
+      await assertFails(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload({ hackerField: "nope" }))
+      );
+    });
+  });
+
+  describe("admin / cancel / reopen", () => {
+    it("admin can read/list", async () => {
+      await seedPending();
+      const db = adminDb();
+      await assertSucceeds(
+        db.collection("shopApplications").doc(OWNER_UID_DOC).get()
+      );
+      await assertSucceeds(db.collection("shopApplications").get());
+    });
+
+    it("public can read (soft-launch)", async () => {
+      await seedPending();
+      await assertSucceeds(
+        unauthDb().collection("shopApplications").doc(OWNER_UID_DOC).get()
+      );
+    });
+
+    it("admin can approve pending", async () => {
+      await seedPending();
+      await assertSucceeds(
+        adminDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            status: "approved",
+            reviewedAt: "2026-12-08T16:00:00.000Z",
+          })
+      );
+    });
+
+    it("owner cannot self-approve", async () => {
+      await seedPending();
+      await assertFails(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            status: "approved",
+            reviewedAt: "2026-12-08T16:00:00.000Z",
+          })
+      );
+    });
+
+    it("owner can cancel pending", async () => {
+      await seedPending();
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            status: "cancelled",
+            cancelledAt: "2026-12-08T16:05:00.000Z",
+            receivedEmailSentAt: null,
+            approvalEmailSentAt: null,
+          })
+      );
+    });
+
+    it("owner can reopen cancelled with REST reset fields", async () => {
+      await seedPending({
+        status: "cancelled",
+        cancelledAt: "2026-12-08T16:05:00.000Z",
+        receivedEmailSentAt: "2026-12-08T15:55:00.000Z",
+      });
+
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            shopName: "Moss & Thread Co",
+            sellerType: "business",
+            companyName: "Moss & Thread Co",
+            servicesOffered: "Workshops",
+            email: "seller@example.com",
+            slug: "moss-thread",
+            uid: OWNER_UID_DOC,
+            status: "pending",
+            autoApproved: false,
+            appliedAt: "2026-12-08T17:00:00.000Z",
+            cancelledAt: null,
+            reviewedAt: null,
+            receivedEmailSentAt: null,
+            approvalEmailSentAt: null,
+          })
+      );
+    });
+
+    it("admin can stamp approval email flag", async () => {
+      await seedPending({
+        status: "approved",
+        reviewedAt: "2026-12-08T16:00:00.000Z",
+      });
+      await assertSucceeds(
+        adminDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({ approvalEmailSentAt: "2026-12-08T16:01:00.000Z" })
+      );
+    });
+
+    it("owner can stamp received email flag", async () => {
+      await seedPending();
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({ receivedEmailSentAt: "2026-12-08T15:56:00.000Z" })
+      );
+    });
+  });
+
+  describe("sanity", () => {
+    it("loads rules with shopApplications match", () => {
+      assert.match(rules, /match \/shopApplications\/\{applicationId\}/);
+    });
+  });
+});

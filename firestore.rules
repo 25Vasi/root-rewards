@@ -245,6 +245,18 @@ service cloud.firestore {
           && request.auth.uid.lower() == applicationId;
       }
 
+      // Optional data.uid must match auth when present (never trust a forged owner).
+      function createUidFieldOk() {
+        return !( 'uid' in request.resource.data )
+          || (
+            request.resource.data.uid is string
+            && request.resource.data.uid.size() > 0
+            && request.resource.data.uid.size() <= 128
+            && request.resource.data.uid.lower() == request.auth.uid.lower()
+            && request.resource.data.uid.lower() == applicationId
+          );
+      }
+
       // Legacy slug-keyed docs: match applicant email on the stored fields.
       function ownsByEmail() {
         return isSignedIn()
@@ -270,8 +282,11 @@ service cloud.firestore {
         return applicationId.matches('studio-product-.*');
       }
 
-      function shopApplicationCreateKeysOk() {
-        return request.resource.data.keys().hasOnly([
+      // Generous known-field allowlist: blocks public/random keys + self-approval
+      // fields, without rejecting legitimate app payloads (uid/slug/email/…).
+      function shopApplicationKnownKeys() {
+        return [
+          'uid',
           'shopName',
           'sellerType',
           'companyName',
@@ -280,8 +295,22 @@ service cloud.firestore {
           'slug',
           'status',
           'autoApproved',
-          'appliedAt'
-        ]);
+          'appliedAt',
+          'listings',
+          'cancelledAt',
+          'reviewedAt',
+          'receivedEmailSentAt',
+          'approvalEmailSentAt',
+          'bio',
+          'location',
+          'tradingName',
+          'professionalBackground',
+          'story'
+        ];
+      }
+
+      function shopApplicationCreateKeysOk() {
+        return request.resource.data.keys().hasOnly(shopApplicationKnownKeys());
       }
 
       function shopApplicationCreateFieldsOk() {
@@ -291,11 +320,17 @@ service cloud.firestore {
           && request.resource.data.sellerType in ['business', 'individual']
           && request.resource.data.status == 'pending'
           && request.resource.data.autoApproved == false
+          && createUidFieldOk()
           && optionalNullableString('companyName', 120)
           && optionalNullableString('servicesOffered', 2000)
           && optionalNullableString('email', 320)
           && optionalNullableString('slug', 128)
-          && optionalIsoString('appliedAt');
+          && optionalIsoString('appliedAt')
+          && optionalNullableString('bio', 2000)
+          && optionalNullableString('location', 200)
+          && optionalNullableString('tradingName', 120)
+          && optionalNullableString('professionalBackground', 2000)
+          && optionalNullableString('story', 4000);
       }
 
       // Public list keeps Admin/marketplace soft-launch reads working without a
@@ -347,6 +382,9 @@ service cloud.firestore {
           && request.resource.data.shopName.size() > 0
           && request.resource.data.shopName.size() <= 120
           && request.resource.data.sellerType in ['business', 'individual']
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(shopApplicationKnownKeys())
+          && createUidFieldOk()
         )
         || (
           // Admin stamps approval-email dedupe after send.

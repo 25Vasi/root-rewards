@@ -651,7 +651,8 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         source: opts?.source ?? "client",
       });
       try {
-        const idToken = await user.getIdToken();
+        // Force refresh so REST/rules see a fresh ID token (not a near-expiry cache).
+        const idToken = await user.getIdToken(true);
         const res = await fetch("/api/shop-applications", {
           method: "POST",
           headers: {
@@ -951,7 +952,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       source: "client",
     });
     try {
-      const idToken = await user.getIdToken();
+      const idToken = await user.getIdToken(true);
       const res = await fetch("/api/shop-applications", {
         method: "DELETE",
         headers: {
