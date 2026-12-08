@@ -669,24 +669,42 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         impactStory: existing?.impactStory,
       };
       persistCurrent(profile);
-      void fetch("/api/shop-applications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: profile.slug,
-          shopName: profile.shopName,
-          sellerType: profile.sellerType ?? "business",
-          companyName: profile.companyName ?? profile.shopName,
-          servicesOffered: profile.servicesOffered ?? "",
-          email: profile.email,
-          appliedAt: profile.appliedAt,
-        }),
-      }).catch((err) => {
-        console.warn("[seller] Shop application was not saved", err);
-      });
 
-      // Await Resend confirmation; never fail the application if email fails.
-      if (profile.email) {
+      // Persist with Firebase uid as document id (not slug). Server POST also
+      // sends the application-received email; client call is a deduped backup.
+      let serverReceivedEmail = false;
+      try {
+        const res = await fetch("/api/shop-applications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          keepalive: true,
+          body: JSON.stringify({
+            id: user.uid,
+            slug: profile.slug,
+            shopName: profile.shopName,
+            sellerType: profile.sellerType ?? "business",
+            companyName: profile.companyName ?? profile.shopName,
+            servicesOffered: profile.servicesOffered ?? "",
+            email: profile.email,
+            name: user.displayName ?? profile.shopName,
+            appliedAt: profile.appliedAt,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          receivedEmailSent?: boolean;
+          error?: string;
+        };
+        if (!res.ok) {
+          console.warn("[seller] Shop application was not saved", data.error);
+        } else {
+          serverReceivedEmail = data.receivedEmailSent === true;
+        }
+      } catch (err) {
+        console.warn("[seller] Shop application was not saved", err);
+      }
+
+      // Backup Resend confirmation if server did not send; never fail submit.
+      if (profile.email && !serverReceivedEmail) {
         try {
           const mail = await requestSellerApplicationEmail({
             email: profile.email,
@@ -694,6 +712,8 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
             shopName: profile.shopName,
             sellerType: profile.sellerType ?? "business",
             servicesOffered: profile.servicesOffered ?? null,
+            applicationId: user.uid,
+            slug: profile.slug,
           });
           if (!mail.ok) {
             console.warn("[email] seller-application failed", {

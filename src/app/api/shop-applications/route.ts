@@ -1,10 +1,22 @@
 import { NextResponse } from "next/server";
 
 import { isAdminUser } from "@/lib/admin";
+import { isEmailConfigured } from "@/lib/email/config";
+import {
+  SELLER_APPLICATION_TEMPLATE,
+  SELLER_APPROVED_TEMPLATE,
+} from "@/lib/email/kinds";
+import {
+  sendSellerApplicationReceivedEmail,
+  sendSellerApprovedEmail,
+} from "@/lib/email/messages";
 import {
   approveStoredShopApplication,
   createStoredShopApplication,
+  findStoredShopApplication,
   listStoredShopApplications,
+  markSellerApprovalEmailSent,
+  markSellerReceivedEmailSent,
 } from "@/lib/shop-applications-server";
 
 export const runtime = "nodejs";
@@ -46,14 +58,24 @@ export async function POST(request: Request) {
       { status: 400, headers: noStore }
     );
   }
+  const sellerType =
+    typeof raw.sellerType === "string" ? raw.sellerType : "business";
+  const companyName =
+    typeof raw.companyName === "string" ? raw.companyName : shopName;
+  const servicesOffered =
+    typeof raw.servicesOffered === "string" ? raw.servicesOffered : "";
+  const email = typeof raw.email === "string" ? raw.email : "";
+  const slug = typeof raw.slug === "string" ? raw.slug : undefined;
+  const name =
+    typeof raw.name === "string" ? raw.name.trim().slice(0, 80) : "";
   const saved = await createStoredShopApplication({
     id,
     shopName,
-    sellerType: typeof raw.sellerType === "string" ? raw.sellerType : "business",
-    companyName: typeof raw.companyName === "string" ? raw.companyName : shopName,
-    servicesOffered:
-      typeof raw.servicesOffered === "string" ? raw.servicesOffered : "",
-    email: typeof raw.email === "string" ? raw.email : "",
+    sellerType,
+    companyName,
+    servicesOffered,
+    email,
+    slug,
     appliedAt: typeof raw.appliedAt === "string" ? raw.appliedAt : undefined,
   });
   if (!saved) {
@@ -62,7 +84,83 @@ export async function POST(request: Request) {
       { status: 502, headers: noStore }
     );
   }
-  return NextResponse.json({ application: saved }, { headers: noStore });
+
+  // Primary path for application-received email (awaited). Failures do not
+  // fail submit. Client may also call /api/email/seller-application as backup.
+  let receivedEmailSent = Boolean(saved.receivedEmailSentAt);
+  let receivedEmailId: string | undefined;
+  let receivedEmailMode: "live" | "demo" | "skipped" | undefined;
+  if (saved.email && !saved.receivedEmailSentAt) {
+    const to = saved.email.trim().toLowerCase();
+    console.info("[email] seller-application attempt", {
+      to,
+      template: SELLER_APPLICATION_TEMPLATE,
+      applicationId: saved.id,
+      source: "shop-applications-post",
+    });
+    try {
+      const mail = await sendSellerApplicationReceivedEmail({
+        to: saved.email,
+        name: name || saved.shopName,
+        shopName: saved.shopName,
+        sellerType: saved.sellerType,
+        servicesOffered: saved.servicesOffered || null,
+      });
+      if (mail.ok) {
+        receivedEmailSent = true;
+        receivedEmailId = mail.id;
+        receivedEmailMode = mail.mode;
+        await markSellerReceivedEmailSent(saved.id).catch((err) => {
+          console.warn("[email] seller-application mark-sent failed", err);
+        });
+        console.info("[email] seller-application succeeded", {
+          to,
+          template: SELLER_APPLICATION_TEMPLATE,
+          mode: mail.mode,
+          id: mail.id,
+          applicationId: saved.id,
+          source: "shop-applications-post",
+        });
+      } else {
+        console.warn("[email] seller-application failed", {
+          to,
+          template: SELLER_APPLICATION_TEMPLATE,
+          error: mail.error,
+          applicationId: saved.id,
+          source: "shop-applications-post",
+        });
+      }
+    } catch (err) {
+      console.warn("[email] seller-application failed", {
+        to,
+        template: SELLER_APPLICATION_TEMPLATE,
+        error: err instanceof Error ? err.message : "send_failed",
+        applicationId: saved.id,
+        source: "shop-applications-post",
+      });
+    }
+  } else if (saved.receivedEmailSentAt) {
+    receivedEmailMode = "skipped";
+    console.info("[email] seller-application succeeded", {
+      to: saved.email.trim().toLowerCase() || null,
+      template: SELLER_APPLICATION_TEMPLATE,
+      skipped: true,
+      reason: "already_sent",
+      applicationId: saved.id,
+      source: "shop-applications-post",
+    });
+  }
+
+  return NextResponse.json(
+    {
+      application: saved,
+      receivedEmailSent,
+      receivedEmailId,
+      receivedEmailMode,
+      configured: isEmailConfigured(),
+    },
+    { headers: noStore }
+  );
 }
 
 export async function PATCH(request: Request) {
@@ -90,28 +188,115 @@ export async function PATCH(request: Request) {
     );
   }
   const id = typeof raw.id === "string" ? raw.id.trim() : "";
-  if (!id) {
+  const slug = typeof raw.slug === "string" ? raw.slug.trim() : "";
+  const emailHint = typeof raw.email === "string" ? raw.email.trim() : "";
+  const shopNameHint =
+    typeof raw.shopName === "string" ? raw.shopName.trim() : "";
+  if (!id && !slug && !emailHint && !shopNameHint) {
     return NextResponse.json(
       { error: "Missing application." },
       { status: 400, headers: noStore }
     );
   }
-  const result = await approveStoredShopApplication(id);
+
+  // Resolve Firebase uid / legacy slug / email so approve + email always find
+  // the Firestore doc (PR #14 stored slug ids while admin passed uid).
+  const resolved = await findStoredShopApplication({
+    id: id || null,
+    slug: slug || null,
+    email: emailHint || null,
+    shopName: shopNameHint || null,
+  });
+  if (!resolved) {
+    return NextResponse.json(
+      { error: "Could not approve the shop." },
+      { status: 502, headers: noStore }
+    );
+  }
+
+  const result = await approveStoredShopApplication(resolved.id);
   if (!result?.ok) {
     return NextResponse.json(
       { error: "Could not approve the shop." },
       { status: 502, headers: noStore }
     );
   }
+
+  // Primary approval email path — awaited; failures do not roll back approval.
+  let approvalEmailSent = result.approvalEmailSent;
+  let approvalEmailId: string | undefined;
+  let approvalEmailMode: "live" | "demo" | "skipped" | undefined;
+  const to = (result.email || emailHint).trim().toLowerCase();
+  if (to && !result.approvalEmailSent) {
+    console.info("[email] seller-approved attempt", {
+      to,
+      template: SELLER_APPROVED_TEMPLATE,
+      applicationId: result.id,
+      source: "shop-applications-patch",
+    });
+    try {
+      const mail = await sendSellerApprovedEmail({
+        to,
+        name: result.shopName,
+        shopName: result.shopName,
+      });
+      if (mail.ok) {
+        approvalEmailSent = true;
+        approvalEmailId = mail.id;
+        approvalEmailMode = mail.mode;
+        await markSellerApprovalEmailSent(result.id).catch((err) => {
+          console.warn("[email] seller-approved mark-sent failed", err);
+        });
+        console.info("[email] seller-approved succeeded", {
+          to,
+          template: SELLER_APPROVED_TEMPLATE,
+          mode: mail.mode,
+          id: mail.id,
+          applicationId: result.id,
+          source: "shop-applications-patch",
+        });
+      } else {
+        console.warn("[email] seller-approved failed", {
+          to,
+          template: SELLER_APPROVED_TEMPLATE,
+          error: mail.error,
+          applicationId: result.id,
+          source: "shop-applications-patch",
+        });
+      }
+    } catch (err) {
+      console.warn("[email] seller-approved failed", {
+        to,
+        template: SELLER_APPROVED_TEMPLATE,
+        error: err instanceof Error ? err.message : "send_failed",
+        applicationId: result.id,
+        source: "shop-applications-patch",
+      });
+    }
+  } else if (result.approvalEmailSent) {
+    approvalEmailMode = "skipped";
+    console.info("[email] seller-approved succeeded", {
+      to: to || null,
+      template: SELLER_APPROVED_TEMPLATE,
+      skipped: true,
+      reason: "already_sent",
+      applicationId: result.id,
+      source: "shop-applications-patch",
+    });
+  }
+
   return NextResponse.json(
     {
       id: result.id,
       status: "approved",
       alreadyApproved: result.alreadyApproved,
-      approvalEmailSent: result.approvalEmailSent,
-      email: result.email,
-      shopName: result.shopName,
+      approvalEmailSent,
+      approvalEmailId,
+      approvalEmailMode,
+      email: result.email || emailHint,
+      shopName: result.shopName || shopNameHint,
       sellerType: result.sellerType,
+      configured: isEmailConfigured(),
     },
     { headers: noStore }
   );

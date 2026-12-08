@@ -245,6 +245,7 @@ service cloud.firestore {
           'companyName',
           'servicesOffered',
           'email',
+          'slug',
           'status',
           'autoApproved',
           'appliedAt'
@@ -256,7 +257,7 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.autoApproved == false;
 
-      // Soft-launch: status/reviewedAt + approvalEmailSentAt are written by the
+      // Soft-launch: status/reviewedAt + email dedupe fields are written by the
       // Next.js API (Firestore REST + API key). Redeploy rules after this change:
       //   firebase deploy --only firestore:rules
       allow update: if !isExistingShopId() && (
@@ -273,6 +274,13 @@ service cloud.firestore {
           && request.resource.data.approvalEmailSentAt is string
           && request.resource.data.approvalEmailSentAt.size() > 0
           && request.resource.data.approvalEmailSentAt.size() <= 40
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['receivedEmailSentAt'])
+          && request.resource.data.receivedEmailSentAt is string
+          && request.resource.data.receivedEmailSentAt.size() > 0
+          && request.resource.data.receivedEmailSentAt.size() <= 40
         )
         || (
           applicationId == 'studio-product-forest-buddies-organic-tee'

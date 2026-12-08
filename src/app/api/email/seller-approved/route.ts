@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 
 import { isAdminUser } from "@/lib/admin";
 import { isEmailConfigured } from "@/lib/email/config";
+import { SELLER_APPROVED_TEMPLATE } from "@/lib/email/kinds";
 import { sendSellerApprovedEmail } from "@/lib/email/messages";
 import {
+  findStoredShopApplication,
   markSellerApprovalEmailSent,
-  readStoredShopApplication,
 } from "@/lib/shop-applications-server";
 import { validateEmail, validateName } from "@/lib/validation";
 
@@ -15,7 +16,10 @@ function logSellerApprovedEmail(
   event: "attempt" | "succeeded" | "failed",
   payload: Record<string, unknown>
 ): void {
-  console.info(`[email] seller-approved ${event}`, payload);
+  console.info(`[email] seller-approved ${event}`, {
+    template: SELLER_APPROVED_TEMPLATE,
+    ...payload,
+  });
 }
 
 function adminEmailFrom(request: Request, body: Record<string, unknown>): string {
@@ -75,36 +79,35 @@ export async function POST(request: Request) {
     max: 80,
     label: "Name",
   });
-  const applicationId = String(raw.applicationId ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
+  const applicationId = String(raw.applicationId ?? "").trim();
+  const slug = String(raw.slug ?? "").trim();
 
-  if (applicationId) {
-    const existing = await readStoredShopApplication(applicationId);
-    if (existing?.approvalEmailSentAt) {
-      logSellerApprovedEmail("succeeded", {
-        to,
-        shopName,
-        applicationId,
-        skipped: true,
-        reason: "already_sent",
-      });
-      return NextResponse.json({
-        ok: true,
-        skipped: true,
-        mode: "skipped",
-        configured: isEmailConfigured(),
-      });
-    }
+  const existing = await findStoredShopApplication({
+    id: applicationId || null,
+    slug: slug || null,
+    email: to,
+    shopName,
+  });
+  if (existing?.approvalEmailSentAt) {
+    logSellerApprovedEmail("succeeded", {
+      to,
+      shopName,
+      applicationId: existing.id,
+      skipped: true,
+      reason: "already_sent",
+    });
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      mode: "skipped",
+      configured: isEmailConfigured(),
+    });
   }
 
   logSellerApprovedEmail("attempt", {
     to,
     shopName,
-    applicationId: applicationId || null,
+    applicationId: existing?.id ?? (applicationId || null),
   });
 
   const result = await sendSellerApprovedEmail({
@@ -122,8 +125,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: result.error }, { status: 502 });
   }
 
-  if (applicationId) {
-    await markSellerApprovalEmailSent(applicationId).catch((err) => {
+  if (existing?.id) {
+    await markSellerApprovalEmailSent(existing.id).catch((err) => {
       console.warn("[email] seller-approved mark-sent failed", err);
     });
   }
@@ -133,6 +136,7 @@ export async function POST(request: Request) {
     shopName,
     mode: result.mode,
     id: result.id,
+    applicationId: existing?.id ?? null,
   });
 
   return NextResponse.json({
