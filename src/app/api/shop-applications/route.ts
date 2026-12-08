@@ -12,9 +12,9 @@ import {
 } from "@/lib/email/messages";
 import {
   approveStoredShopApplication,
-  createStoredShopApplication,
+  createStoredShopApplicationDetailed,
   findStoredShopApplication,
-  listStoredShopApplications,
+  listStoredShopApplicationsDetailed,
   markSellerApprovalEmailSent,
   markSellerReceivedEmailSent,
 } from "@/lib/shop-applications-server";
@@ -24,12 +24,48 @@ export const dynamic = "force-dynamic";
 
 const noStore = { "Cache-Control": "no-store" };
 
+function logSellerApplication(
+  event: "attempt" | "succeeded" | "failed",
+  meta: Record<string, unknown>
+) {
+  console.info(`[seller-application] ${event}`, meta);
+}
+
 export async function GET() {
   try {
-    const applications = await listStoredShopApplications();
-    return NextResponse.json({ applications }, { headers: noStore });
-  } catch {
-    return NextResponse.json({ applications: [] }, { headers: noStore });
+    const result = await listStoredShopApplicationsDetailed();
+    if (result.error && result.applications.length === 0) {
+      return NextResponse.json(
+        {
+          applications: [],
+          error: result.error.message,
+          code: result.error.code,
+          backend: result.backend,
+        },
+        { status: 503, headers: noStore }
+      );
+    }
+    return NextResponse.json(
+      {
+        applications: result.applications,
+        backend: result.backend,
+        ...(result.error
+          ? { error: result.error.message, code: result.error.code }
+          : {}),
+      },
+      { headers: noStore }
+    );
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "list_failed";
+    console.error("[shop-applications] GET failed", detail);
+    return NextResponse.json(
+      {
+        applications: [],
+        error: "Could not load shop applications.",
+        detail,
+      },
+      { status: 503, headers: noStore }
+    );
   }
 }
 
@@ -52,7 +88,13 @@ export async function POST(request: Request) {
   const raw = body as Record<string, unknown>;
   const shopName = typeof raw.shopName === "string" ? raw.shopName.trim() : "";
   const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  const email = typeof raw.email === "string" ? raw.email.trim() : "";
   if (!shopName || !id) {
+    logSellerApplication("failed", {
+      uid: id || null,
+      email: email || null,
+      reason: "missing_application",
+    });
     return NextResponse.json(
       { error: "Missing application." },
       { status: 400, headers: noStore }
@@ -64,11 +106,18 @@ export async function POST(request: Request) {
     typeof raw.companyName === "string" ? raw.companyName : shopName;
   const servicesOffered =
     typeof raw.servicesOffered === "string" ? raw.servicesOffered : "";
-  const email = typeof raw.email === "string" ? raw.email : "";
   const slug = typeof raw.slug === "string" ? raw.slug : undefined;
   const name =
     typeof raw.name === "string" ? raw.name.trim().slice(0, 80) : "";
-  const saved = await createStoredShopApplication({
+
+  logSellerApplication("attempt", {
+    uid: id,
+    email: email || null,
+    shopName,
+    slug: slug || null,
+  });
+
+  const save = await createStoredShopApplicationDetailed({
     id,
     shopName,
     sellerType,
@@ -78,12 +127,41 @@ export async function POST(request: Request) {
     slug,
     appliedAt: typeof raw.appliedAt === "string" ? raw.appliedAt : undefined,
   });
-  if (!saved) {
+  if (!save.application) {
+    logSellerApplication("failed", {
+      uid: id,
+      email: email || null,
+      shopName,
+      code: save.error?.code ?? "write_failed",
+      detail: save.error?.detail ?? save.error?.message ?? null,
+      backend: save.backend,
+    });
+    const status =
+      save.error?.code === "not_configured"
+        ? 503
+        : save.error?.code === "permission_denied"
+          ? 403
+          : save.error?.code === "invalid_input"
+            ? 400
+            : 502;
     return NextResponse.json(
-      { error: "Could not save the shop application." },
-      { status: 502, headers: noStore }
+      {
+        error: save.error?.message ?? "Could not save the shop application.",
+        code: save.error?.code ?? "write_failed",
+        backend: save.backend,
+      },
+      { status, headers: noStore }
     );
   }
+
+  const saved = save.application;
+  logSellerApplication("succeeded", {
+    uid: saved.id,
+    email: saved.email || email || null,
+    shopName: saved.shopName,
+    backend: save.backend,
+    existed: Boolean(save.existed),
+  });
 
   // Primary path for application-received email (awaited). Failures do not
   // fail submit. Client may also call /api/email/seller-application as backup.
@@ -158,6 +236,8 @@ export async function POST(request: Request) {
       receivedEmailId,
       receivedEmailMode,
       configured: isEmailConfigured(),
+      backend: save.backend,
+      existed: Boolean(save.existed),
     },
     { headers: noStore }
   );
@@ -173,13 +253,13 @@ export async function PATCH(request: Request) {
       { status: 400, headers: noStore }
     );
   }
-  const raw =
+  const payload =
     body && typeof body === "object"
       ? (body as Record<string, unknown>)
       : {};
   const adminEmail =
     request.headers.get("x-admin-email")?.trim() ||
-    (typeof raw.adminEmail === "string" ? raw.adminEmail.trim() : "") ||
+    (typeof payload.adminEmail === "string" ? payload.adminEmail.trim() : "") ||
     "";
   if (!isAdminUser(adminEmail)) {
     return NextResponse.json(
@@ -187,11 +267,12 @@ export async function PATCH(request: Request) {
       { status: 403, headers: noStore }
     );
   }
-  const id = typeof raw.id === "string" ? raw.id.trim() : "";
-  const slug = typeof raw.slug === "string" ? raw.slug.trim() : "";
-  const emailHint = typeof raw.email === "string" ? raw.email.trim() : "";
+  const id = typeof payload.id === "string" ? payload.id.trim() : "";
+  const slug = typeof payload.slug === "string" ? payload.slug.trim() : "";
+  const emailHint =
+    typeof payload.email === "string" ? payload.email.trim() : "";
   const shopNameHint =
-    typeof raw.shopName === "string" ? raw.shopName.trim() : "";
+    typeof payload.shopName === "string" ? payload.shopName.trim() : "";
   if (!id && !slug && !emailHint && !shopNameHint) {
     return NextResponse.json(
       { error: "Missing application." },
