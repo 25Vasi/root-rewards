@@ -432,3 +432,71 @@ export function hireRequestDecisionEmailHtml(opts: {
     text,
   };
 }
+
+export function sellerApplicationReceivedEmailHtml(opts: {
+  name?: string | null;
+  shopName: string;
+  sellerType: "individual" | "business";
+  servicesOffered?: string | null;
+}): { subject: string; html: string; text: string } {
+  const name = opts.name?.trim() || "there";
+  const shop = opts.shopName.trim() || "your shop";
+  const appUrl = getAppUrlForEmail();
+  const typeLabel =
+    opts.sellerType === "individual"
+      ? "Individual / Self-Employed"
+      : "Business / Company";
+  const offerings = opts.servicesOffered?.trim() || "";
+  const subject = "We received your Forest Buddies seller application";
+
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi ${escapeHtml(name)},</p>
+    <p style="margin:0 0 14px;">
+      Thanks for applying to sell on Forest Buddies. We&apos;ve received your
+      application for <strong>${escapeHtml(shop)}</strong>
+      (${escapeHtml(typeLabel)}).
+    </p>
+    <p style="margin:0 0 14px;">
+      Our team usually reviews applications within <strong>1–3 business days</strong>.
+      You&apos;ll get another email when your shop is approved — there&apos;s no
+      self-approve button in production.
+    </p>
+    ${
+      offerings
+        ? `<p style="margin:0 0 6px;font-size:13px;color:#5c7366;">Offerings on your application</p>
+           <p style="margin:0 0 16px;">${escapeHtml(offerings)}</p>`
+        : ""
+    }
+    <ul style="margin:0 0 18px;padding-left:18px;color:#2d6a4f;">
+      <li>We review in Admin → Sellers</li>
+      <li>Once approved, your public shop can go live</li>
+      <li>Then you can list products, services, or hire</li>
+    </ul>
+    ${ctaButton(`${appUrl}/seller`, "Open Seller Hub")}
+    <p style="margin:20px 0 0;font-size:14px;color:#5c7366;">
+      Glad you want to grow something good with us.
+    </p>
+  `;
+
+  const text = `Hi ${name},
+
+Thanks for applying to sell on Forest Buddies. We've received your application for ${shop} (${typeLabel}).
+
+Our team usually reviews applications within 1–3 business days. You'll get another email when your shop is approved.
+
+${offerings ? `Offerings: ${offerings}\n\n` : ""}Open Seller Hub: ${appUrl}/seller
+
+— Forest Buddies`;
+
+  return {
+    subject,
+    html: emailLayout({
+      preheader: "Application received — we usually review within 1–3 business days.",
+      title: "Application received",
+      bodyHtml,
+      receivingReason:
+        "You’re receiving this because you submitted a seller application.",
+    }),
+    text,
+  };
+}

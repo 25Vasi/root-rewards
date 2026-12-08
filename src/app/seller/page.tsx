@@ -22,6 +22,7 @@ import {
 
 import { MarketingShell } from "@/components/layout/marketing-shell";
 import {
+  BecomeSellerApplicationConfirmation,
   BecomeSellerApplicationForm,
   BecomeSellerHero,
 } from "@/components/seller/become-seller-application";
@@ -570,9 +571,10 @@ export default function SellerPage() {
     );
   }
 
-  // Pending approval
+  // Pending approval — confirmation after submit
   if (seller.status === "pending") {
     const isSolo = seller.sellerType === "individual";
+    const applicantEmail = seller.email || user?.email || null;
     return (
       <MarketingShell>
         <div className="mx-auto max-w-lg px-4 py-12 sm:px-6 sm:py-16">
@@ -583,9 +585,8 @@ export default function SellerPage() {
             <h1 className="font-heading text-2xl font-semibold text-primary sm:text-3xl">
               You&apos;re on the list
             </h1>
-            <p className="mt-2 text-muted-foreground">
-              <strong>{seller.shopName}</strong> — Pending review. Admin →
-              Sellers approves. No self-approve button in production.
+            <p className="mt-2 text-sm text-foreground/80">
+              <strong>{seller.shopName}</strong> is pending review.
             </p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <Badge className="bg-gold/25 text-primary">Pending review</Badge>
@@ -600,7 +601,16 @@ export default function SellerPage() {
             </div>
           </div>
 
-          <Card className="mt-8 border-border/80">
+          <Card className="mt-8 border-primary/20">
+            <CardContent className="pt-6">
+              <BecomeSellerApplicationConfirmation
+                shopName={seller.shopName}
+                applicantEmail={applicantEmail}
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="mt-6 border-border/80">
             <CardHeader className="pb-3">
               <CardTitle className="font-heading text-lg">
                 Application summary
@@ -613,9 +623,17 @@ export default function SellerPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
+              {applicantEmail && (
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    Applicant email
+                  </p>
+                  <p className="text-foreground/85">{applicantEmail}</p>
+                </div>
+              )}
               {isSolo && seller.tradingName && (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground">
+                  <p className="text-sm font-medium text-foreground">
                     Trading name
                   </p>
                   <p>{seller.tradingName}</p>
@@ -623,7 +641,7 @@ export default function SellerPage() {
               )}
               {!isSolo && seller.companyName && (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground">
+                  <p className="text-sm font-medium text-foreground">
                     Company
                   </p>
                   <p>{seller.companyName}</p>
@@ -631,7 +649,7 @@ export default function SellerPage() {
               )}
               {seller.servicesOffered && (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground">
+                  <p className="text-sm font-medium text-foreground">
                     Offerings
                   </p>
                   <p>{seller.servicesOffered}</p>
@@ -639,23 +657,23 @@ export default function SellerPage() {
               )}
               {seller.professionalBackground && (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground">
+                  <p className="text-sm font-medium text-foreground">
                     Background
                   </p>
-                  <p className="text-muted-foreground">
+                  <p className="text-foreground/85">
                     {seller.professionalBackground}
                   </p>
                 </div>
               )}
               {seller.bio && (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground">Bio</p>
+                  <p className="text-sm font-medium text-foreground">Bio</p>
                   <p>{seller.bio}</p>
                 </div>
               )}
               {seller.location && (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground">
+                  <p className="text-sm font-medium text-foreground">
                     Location
                   </p>
                   <p>{seller.location}</p>
@@ -663,23 +681,6 @@ export default function SellerPage() {
               )}
             </CardContent>
           </Card>
-
-          <div className="mt-6 rounded-2xl border border-dashed border-primary/25 bg-card p-5">
-            <p className="text-sm font-medium text-primary">Approval process</p>
-            <ol className="mt-3 space-y-2 text-sm text-muted-foreground">
-              <li>
-                1. Admin reviews your application in Admin → Sellers.
-              </li>
-              <li>
-                2. Once Approved, your shop goes live — then list products,
-                services, or hire.
-              </li>
-              <li>3. Shoppers find you on Marketplace and your public shop.</li>
-            </ol>
-            <p className="mt-4 text-center text-xs text-muted-foreground">
-              We&apos;ll email when your shop is approved.
-            </p>
-          </div>
 
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Button
