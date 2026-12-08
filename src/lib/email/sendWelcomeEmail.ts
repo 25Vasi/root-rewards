@@ -9,6 +9,12 @@ import {
   hasResendApiKey,
   isTestOrPersonalFromAddress,
 } from "@/lib/email/config";
+import {
+  SELLER_APPLICATION_SUBJECT,
+  SELLER_APPROVED_SUBJECT,
+  WELCOME_EMAIL_SUBJECT,
+  WELCOME_TEMPLATE,
+} from "@/lib/email/kinds";
 import { welcomeEmailHtml } from "@/lib/email/templates";
 
 export type WelcomeEmailResult =
@@ -131,6 +137,7 @@ export async function sendWelcomeEmail(opts: {
     to,
     emailDomain: emailDomain(to),
     signupMethod: opts.signupMethod,
+    template: WELCOME_TEMPLATE,
     vercelEnv: process.env.VERCEL_ENV ?? null,
   });
 
@@ -142,11 +149,13 @@ export async function sendWelcomeEmail(opts: {
     fromSource,
     fromAddress: from,
     fromIsTestOrPersonal: from ? isTestOrPersonalFromAddress(from) : null,
+    template: WELCOME_TEMPLATE,
   });
 
   if (!userId) {
     logLine("failed", {
       to,
+      template: WELCOME_TEMPLATE,
       error: "userId is required.",
       status: 400,
     });
@@ -160,6 +169,7 @@ export async function sendWelcomeEmail(opts: {
       logLine("failed", {
         to,
         userId,
+        template: WELCOME_TEMPLATE,
         error: message,
         status: 503,
       });
@@ -172,6 +182,7 @@ export async function sendWelcomeEmail(opts: {
       id,
       userId,
       to,
+      template: WELCOME_TEMPLATE,
       emailDomain: emailDomain(to),
     });
     return { ok: true, mode: "demo", id };
@@ -211,6 +222,28 @@ export async function sendWelcomeEmail(opts: {
   try {
     const resend = new Resend(process.env.RESEND_API_KEY!.trim());
     const content = welcomeEmailHtml({ name: opts.name });
+    // Guard: this path is signup-only — never emit seller application subjects.
+    const subject = `${content.subject}`;
+    const sellerSubjects = new Set<string>([
+      SELLER_APPLICATION_SUBJECT,
+      SELLER_APPROVED_SUBJECT,
+    ]);
+    if (
+      subject !== WELCOME_EMAIL_SUBJECT ||
+      sellerSubjects.has(subject) ||
+      /seller application/i.test(subject)
+    ) {
+      const message =
+        "Welcome email refused — subject/template mismatch (seller subjects are separate).";
+      logLine("failed", {
+        to,
+        userId,
+        template: WELCOME_TEMPLATE,
+        error: message,
+        status: 500,
+      });
+      return { ok: false, error: message, status: 500 };
+    }
     // Recipient is always the signup email — never ADMIN_EMAIL / From / env override.
     const { data, error } = await resend.emails.send({
       from,
@@ -218,7 +251,10 @@ export async function sendWelcomeEmail(opts: {
       subject: content.subject,
       html: content.html,
       text: content.text,
-      tags: [{ name: "kind", value: "welcome" }],
+      tags: [
+        { name: "kind", value: "welcome" },
+        { name: "template", value: WELCOME_TEMPLATE },
+      ],
     });
 
     if (error || !data?.id) {
@@ -253,6 +289,7 @@ export async function sendWelcomeEmail(opts: {
       id: data.id,
       userId,
       to,
+      template: WELCOME_TEMPLATE,
       emailDomain: emailDomain(to),
     });
     return { ok: true, mode: "live", id: data.id };

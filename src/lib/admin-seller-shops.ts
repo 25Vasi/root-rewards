@@ -18,6 +18,7 @@ export type AdminShopApplication = {
   appliedAt: string;
   reviewedAt?: string;
   approvalEmailSentAt?: string;
+  receivedEmailSentAt?: string;
   listings?: {
     id: string;
     name: string;

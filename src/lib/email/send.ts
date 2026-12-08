@@ -9,6 +9,11 @@ import {
   hasResendApiKey,
   type EmailSendResult,
 } from "@/lib/email/config";
+import {
+  assertSellerSubjectNotWelcome,
+  isWelcomeEmailSubject,
+  type SellerEmailKind,
+} from "@/lib/email/kinds";
 
 let resendSingleton: Resend | null = null;
 
@@ -55,11 +60,46 @@ export async function sendTransactionalEmail(opts: {
   html: string;
   text: string;
   kind: string;
+  /** Stable template name for Vercel logs (seller_* must never be welcome). */
+  template?: string;
   replyTo?: string;
 }): Promise<EmailSendResult> {
   const to = opts.to.trim().toLowerCase();
   if (!to || !to.includes("@")) {
     return { ok: false, error: "Invalid recipient email." };
+  }
+
+  const template = opts.template ?? opts.kind;
+  const sellerKind =
+    opts.kind === "seller_application" || opts.kind === "seller_approved"
+      ? (opts.kind as SellerEmailKind)
+      : null;
+
+  // Hard guard: seller flows must never reuse the signup welcome subject.
+  if (sellerKind) {
+    const collision = assertSellerSubjectNotWelcome(sellerKind, opts.subject);
+    if (collision) {
+      console.error(`[email] ${sellerKind} refused`, {
+        to,
+        template,
+        error: collision,
+      });
+      return { ok: false, error: collision };
+    }
+  } else if (
+    opts.kind !== "welcome" &&
+    isWelcomeEmailSubject(opts.subject) &&
+    (opts.kind.includes("seller") || template.includes("seller"))
+  ) {
+    const error =
+      "Refusing send — seller-related kind cannot use the welcome subject.";
+    console.error("[email] refused welcome subject reuse", {
+      to,
+      kind: opts.kind,
+      template,
+      error,
+    });
+    return { ok: false, error };
   }
 
   // Demo path when Resend is not configured (local / preview without keys).
@@ -69,7 +109,7 @@ export async function sendTransactionalEmail(opts: {
     if (process.env.VERCEL_ENV === "production") {
       console.error(
         "[email] RESEND_API_KEY missing in production — refusing send",
-        { kind: opts.kind, to }
+        { kind: opts.kind, template, to }
       );
       return {
         ok: false,
@@ -82,6 +122,13 @@ export async function sendTransactionalEmail(opts: {
       subject: opts.subject,
       text: opts.text,
       kind: opts.kind,
+    });
+    console.info("[email] sent", {
+      kind: opts.kind,
+      template,
+      id,
+      to,
+      mode: "demo",
     });
     return { ok: true, mode: "demo", id };
   }
@@ -107,21 +154,30 @@ export async function sendTransactionalEmail(opts: {
       html: opts.html,
       text: opts.text,
       ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
-      tags: [{ name: "kind", value: opts.kind.slice(0, 40) }],
+      tags: [
+        { name: "kind", value: opts.kind.slice(0, 40) },
+        { name: "template", value: template.slice(0, 40) },
+      ],
     });
 
     if (error || !data?.id) {
-      console.error("[email] Resend error", error);
+      console.error("[email] Resend error", { error, template, to });
       return {
         ok: false,
         error: error?.message ?? "Email provider rejected the message.",
       };
     }
 
-    console.info("[email] sent", { kind: opts.kind, id: data.id, to });
+    console.info("[email] sent", {
+      kind: opts.kind,
+      template,
+      id: data.id,
+      to,
+      mode: "live",
+    });
     return { ok: true, mode: "live", id: data.id };
   } catch (err) {
-    console.error("[email] send failed", err);
+    console.error("[email] send failed", { err, template, to });
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Email send failed.",

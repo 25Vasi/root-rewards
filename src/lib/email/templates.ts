@@ -1,4 +1,10 @@
 import { getAppUrlForEmail } from "@/lib/email/config";
+import {
+  SELLER_APPLICATION_SUBJECT,
+  SELLER_APPROVED_SUBJECT,
+  SUPPORT_EMAIL,
+  WELCOME_EMAIL_SUBJECT,
+} from "@/lib/email/kinds";
 import { ctaButton, emailLayout, escapeHtml } from "@/lib/email/layout";
 import { LEA_VALLEY_HIRE_PICKUP_LINES } from "@/lib/lea-valley-guest";
 
@@ -7,7 +13,7 @@ export function welcomeEmailHtml(opts: {
 }): { subject: string; html: string; text: string } {
   const name = opts.name?.trim() || "friend";
   const appUrl = getAppUrlForEmail();
-  const subject = "Welcome to Forest Buddies — let’s grow something good";
+  const subject = WELCOME_EMAIL_SUBJECT;
   const bodyHtml = `
     <p style="margin:0 0 14px;">Hi ${escapeHtml(name)},</p>
     <p style="margin:0 0 14px;">
@@ -433,6 +439,7 @@ export function hireRequestDecisionEmailHtml(opts: {
   };
 }
 
+/** Confirmation after Become a Seller submit — never the signup welcome email. */
 export function sellerApplicationReceivedEmailHtml(opts: {
   name?: string | null;
   shopName: string;
@@ -442,25 +449,28 @@ export function sellerApplicationReceivedEmailHtml(opts: {
   const name = opts.name?.trim() || "there";
   const shop = opts.shopName.trim() || "your shop";
   const appUrl = getAppUrlForEmail();
+  const sellerHubUrl = `${appUrl}/seller`;
+  const supportUrl = `${appUrl}/support`;
   const typeLabel =
     opts.sellerType === "individual"
       ? "Individual / Self-Employed"
       : "Business / Company";
   const offerings = opts.servicesOffered?.trim() || "";
-  const subject =
-    "Application confirmation — Forest Buddies seller review (not an approval)";
+  const subject = SELLER_APPLICATION_SUBJECT;
 
   const bodyHtml = `
     <p style="margin:0 0 14px;">Hi ${escapeHtml(name)},</p>
     <p style="margin:0 0 14px;">
-      This is a confirmation that we received your seller
-      <strong>application</strong> for <strong>${escapeHtml(shop)}</strong>
-      (${escapeHtml(typeLabel)}). It is <strong>not</strong> an approval email.
+      We&apos;ve received your seller application for
+      <strong>${escapeHtml(shop)}</strong> (${escapeHtml(typeLabel)}).
+      This is a confirmation only — <strong>not</strong> an approval, and
+      <strong>not</strong> your Forest Buddies account welcome email.
     </p>
     <p style="margin:0 0 14px;">
       Your shop is <strong>not live</strong> on the marketplace yet. Our team
       usually reviews applications within <strong>1–3 business days</strong>.
-      When you&apos;re approved, you&apos;ll get a separate email with next steps.
+      When you&apos;re approved, you&apos;ll get a separate email with Seller Hub
+      next steps.
     </p>
     ${
       offerings
@@ -472,34 +482,39 @@ export function sellerApplicationReceivedEmailHtml(opts: {
     <ul style="margin:0 0 18px;padding-left:18px;color:#2d6a4f;">
       <li>We review your application in Admin → Sellers</li>
       <li>You get an approval email if accepted</li>
-      <li>Then you open your seller dashboard and add your first product</li>
+      <li>Then open the Seller Hub and add your first product</li>
       <li>Your shop appears in the marketplace once you&apos;re approved and have a product</li>
     </ul>
     <p style="margin:0 0 18px;font-size:14px;color:#5c7366;">
       You do <strong>not</strong> need to add products, reopen the form, or email
       us to “activate” the shop while you wait — sit tight for the review email.
     </p>
-    ${ctaButton(`${appUrl}/seller`, "Check application status")}
+    ${ctaButton(sellerHubUrl, "Open Seller Hub")}
     <p style="margin:20px 0 0;font-size:14px;color:#5c7366;">
-      Glad you want to grow something good with us.
+      Questions? Email
+      <a href="mailto:${SUPPORT_EMAIL}" style="color:#1b4332;font-weight:600;">${SUPPORT_EMAIL}</a>
+      or visit
+      <a href="${supportUrl}" style="color:#1b4332;font-weight:600;">Support</a>.
     </p>
   `;
 
   const text = `Hi ${name},
 
-This is a confirmation that we received your seller application for ${shop} (${typeLabel}). This is NOT an approval email.
+We've received your seller application for ${shop} (${typeLabel}).
+This is a confirmation only — not an approval, and not your account welcome email.
 
 Your shop is not live on the marketplace yet. We usually review within 1–3 business days. You'll get a separate approval email if accepted.
 
 What happens next:
 - We review your application
 - You get an approval email if accepted
-- Then open your seller dashboard and add your first product
+- Then open the Seller Hub and add your first product
 - Your shop appears in the marketplace once you're approved and have a product
 
 You do not need to add products, reopen the form, or email us to activate the shop while you wait.
 
-${offerings ? `Offerings: ${offerings}\n\n` : ""}Check status: ${appUrl}/seller
+${offerings ? `Offerings: ${offerings}\n\n` : ""}Seller Hub: ${sellerHubUrl}
+Support: ${SUPPORT_EMAIL} · ${supportUrl}
 
 — Forest Buddies`;
 
@@ -507,8 +522,8 @@ ${offerings ? `Offerings: ${offerings}\n\n` : ""}Check status: ${appUrl}/seller
     subject,
     html: emailLayout({
       preheader:
-        "Application confirmation only — not an approval. Shop is not live yet; review in 1–3 business days.",
-      title: "Application received (confirmation)",
+        "We've received your seller application — confirmation only, not approval. Review in 1–3 business days.",
+      title: "We've received your seller application",
       bodyHtml,
       receivingReason:
         "You’re receiving this because you submitted a seller application.",
@@ -525,53 +540,60 @@ export function sellerApprovedEmailHtml(opts: {
   const name = opts.name?.trim() || "there";
   const shop = opts.shopName.trim() || "your shop";
   const appUrl = getAppUrlForEmail();
-  const dashboardUrl = `${appUrl}/seller`;
+  const sellerHubUrl = `${appUrl}/seller`;
   const addProductUrl = `${appUrl}/seller?add=product`;
-  const subject = "Your seller application has been approved — Forest Buddies";
+  const supportUrl = `${appUrl}/support`;
+  const subject = SELLER_APPROVED_SUBJECT;
 
   const bodyHtml = `
     <p style="margin:0 0 14px;">Hi ${escapeHtml(name)},</p>
     <p style="margin:0 0 14px;">
-      Good news — your seller application for
+      Your seller application for
       <strong>${escapeHtml(shop)}</strong> has been
-      <strong>approved</strong>. Welcome to the grove.
+      <strong>approved</strong>. You can now add products in the Seller Hub.
     </p>
     <p style="margin:0 0 6px;font-size:13px;font-weight:600;color:#1b4332;text-transform:uppercase;letter-spacing:0.06em;">What to do next</p>
     <ul style="margin:0 0 18px;padding-left:18px;color:#2d6a4f;">
-      <li>Open your seller dashboard</li>
+      <li>Open the Seller Hub</li>
       <li>Add your first product (or hire / service listing)</li>
       <li>Once you have a product, your shop can appear in the marketplace</li>
     </ul>
     ${ctaButton(addProductUrl, "Add your first product")}
     <p style="margin:16px 0 0;font-size:14px;color:#5c7366;">
-      Or open your
-      <a href="${dashboardUrl}" style="color:#1b4332;font-weight:600;">seller dashboard</a>
+      Or open the
+      <a href="${sellerHubUrl}" style="color:#1b4332;font-weight:600;">Seller Hub</a>
       anytime.
     </p>
     <p style="margin:20px 0 0;font-size:14px;color:#5c7366;">
-      Listings still go through a quick review before they go live. Reply to this
-      email if you need a hand.
+      Listings still go through a quick review before they go live. Need a hand?
+      Email
+      <a href="mailto:${SUPPORT_EMAIL}" style="color:#1b4332;font-weight:600;">${SUPPORT_EMAIL}</a>
+      or visit
+      <a href="${supportUrl}" style="color:#1b4332;font-weight:600;">Support</a>.
     </p>
   `;
 
   const text = `Hi ${name},
 
 Your seller application for ${shop} has been approved.
+You can now add products in the Seller Hub.
 
 What to do next:
-1. Open your seller dashboard: ${dashboardUrl}
+1. Open the Seller Hub: ${sellerHubUrl}
 2. Add your first product: ${addProductUrl}
 3. Once you have a product, your shop can appear in the marketplace
 
 Listings still go through a quick review before they go live.
+Support: ${SUPPORT_EMAIL} · ${supportUrl}
 
 — Forest Buddies`;
 
   return {
     subject,
     html: emailLayout({
-      preheader: "You're approved — open your dashboard and add your first product.",
-      title: "Seller application approved",
+      preheader:
+        "Your seller application has been approved — open the Seller Hub and add your first product.",
+      title: "Your seller application has been approved",
       bodyHtml,
       receivingReason:
         "You’re receiving this because your Forest Buddies seller application was approved.",

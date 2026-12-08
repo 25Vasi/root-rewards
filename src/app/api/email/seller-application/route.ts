@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 
 import { isEmailConfigured } from "@/lib/email/config";
+import { SELLER_APPLICATION_TEMPLATE } from "@/lib/email/kinds";
 import { sendSellerApplicationReceivedEmail } from "@/lib/email/messages";
+import {
+  findStoredShopApplication,
+  markSellerReceivedEmailSent,
+} from "@/lib/shop-applications-server";
 import { validateEmail, validateName } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -10,7 +15,10 @@ function logSellerApplicationEmail(
   event: "attempt" | "succeeded" | "failed",
   payload: Record<string, unknown>
 ): void {
-  console.info(`[email] seller-application ${event}`, payload);
+  console.info(`[email] seller-application ${event}`, {
+    template: SELLER_APPLICATION_TEMPLATE,
+    ...payload,
+  });
 }
 
 export async function POST(request: Request) {
@@ -28,6 +36,8 @@ export async function POST(request: Request) {
     shopName?: string;
     sellerType?: string;
     servicesOffered?: string;
+    applicationId?: string;
+    slug?: string;
   };
 
   const emailResult = validateEmail(String(raw.email ?? ""));
@@ -63,11 +73,35 @@ export async function POST(request: Request) {
     .trim()
     .slice(0, 400);
 
+  const existing = await findStoredShopApplication({
+    id: raw.applicationId ?? null,
+    slug: raw.slug ?? null,
+    email: to,
+    shopName,
+  });
+  if (existing?.receivedEmailSentAt) {
+    logSellerApplicationEmail("succeeded", {
+      to,
+      shopName,
+      sellerType,
+      skipped: true,
+      reason: "already_sent",
+      applicationId: existing.id,
+    });
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      mode: "skipped",
+      configured: isEmailConfigured(),
+    });
+  }
+
   logSellerApplicationEmail("attempt", {
     to,
     shopName,
     sellerType,
     hasServices: Boolean(servicesOffered),
+    applicationId: existing?.id ?? null,
   });
 
   const result = await sendSellerApplicationReceivedEmail({
@@ -88,12 +122,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: result.error }, { status: 502 });
   }
 
+  if (existing?.id) {
+    await markSellerReceivedEmailSent(existing.id).catch((err) => {
+      console.warn("[email] seller-application mark-sent failed", err);
+    });
+  }
+
   logSellerApplicationEmail("succeeded", {
     to,
     shopName,
     sellerType,
     mode: result.mode,
     id: result.id,
+    applicationId: existing?.id ?? null,
   });
 
   return NextResponse.json({

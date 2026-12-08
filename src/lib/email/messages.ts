@@ -8,6 +8,12 @@ import {
   giftTotal,
 } from "@/lib/causes";
 import { getAppUrlForEmail, type EmailSendResult } from "@/lib/email/config";
+import {
+  assertSellerSubjectNotWelcome,
+  SELLER_APPLICATION_TEMPLATE,
+  SELLER_APPROVED_TEMPLATE,
+  SUPPORT_EMAIL,
+} from "@/lib/email/kinds";
 import { sendTransactionalEmail } from "@/lib/email/send";
 import { sendWelcomeEmail as sendWelcomeEmailCore } from "@/lib/email/sendWelcomeEmail";
 import { leaValleyHirePricePounds } from "@/lib/lea-valley-guest";
@@ -199,7 +205,7 @@ export async function sendAbandonedCartEmail(opts: {
   });
 }
 
-/** Applicant confirmation after Become a Seller submit. */
+/** Applicant confirmation after Become a Seller submit — never welcome. */
 export async function sendSellerApplicationReceivedEmail(opts: {
   to: string;
   name?: string | null;
@@ -213,16 +219,30 @@ export async function sendSellerApplicationReceivedEmail(opts: {
     sellerType: opts.sellerType,
     servicesOffered: opts.servicesOffered,
   });
+  const subjectGuard = assertSellerSubjectNotWelcome(
+    "seller_application",
+    content.subject
+  );
+  if (subjectGuard) {
+    console.error("[email] seller-application refused welcome subject", {
+      to: opts.to,
+      template: SELLER_APPLICATION_TEMPLATE,
+      error: subjectGuard,
+    });
+    return { ok: false, error: subjectGuard };
+  }
   return sendTransactionalEmail({
     to: opts.to,
     subject: content.subject,
     html: content.html,
     text: content.text,
     kind: "seller_application",
+    template: SELLER_APPLICATION_TEMPLATE,
+    replyTo: SUPPORT_EMAIL,
   });
 }
 
-/** Dedicated approval email after admin approve — not the welcome email. */
+/** Dedicated approval email after admin approve — never the welcome email. */
 export async function sendSellerApprovedEmail(opts: {
   to: string;
   name?: string | null;
@@ -232,12 +252,26 @@ export async function sendSellerApprovedEmail(opts: {
     name: opts.name,
     shopName: opts.shopName,
   });
+  const subjectGuard = assertSellerSubjectNotWelcome(
+    "seller_approved",
+    content.subject
+  );
+  if (subjectGuard) {
+    console.error("[email] seller-approved refused welcome subject", {
+      to: opts.to,
+      template: SELLER_APPROVED_TEMPLATE,
+      error: subjectGuard,
+    });
+    return { ok: false, error: subjectGuard };
+  }
   return sendTransactionalEmail({
     to: opts.to,
     subject: content.subject,
     html: content.html,
     text: content.text,
     kind: "seller_approved",
+    template: SELLER_APPROVED_TEMPLATE,
+    replyTo: SUPPORT_EMAIL,
   });
 }
 

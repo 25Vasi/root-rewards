@@ -152,10 +152,13 @@ export async function requestSellerApplicationEmail(opts: {
   shopName: string;
   sellerType: "individual" | "business";
   servicesOffered?: string | null;
+  applicationId?: string | null;
+  slug?: string | null;
 }): Promise<{
   ok: boolean;
-  mode?: "live" | "demo";
+  mode?: "live" | "demo" | "skipped";
   id?: string;
+  skipped?: boolean;
   error?: string;
 }> {
   const to = opts.email.trim().toLowerCase();
@@ -164,6 +167,7 @@ export async function requestSellerApplicationEmail(opts: {
       to,
       shopName: opts.shopName,
       sellerType: opts.sellerType,
+      applicationId: opts.applicationId ?? null,
     })}`
   );
   try {
@@ -177,12 +181,15 @@ export async function requestSellerApplicationEmail(opts: {
         shopName: opts.shopName,
         sellerType: opts.sellerType,
         servicesOffered: opts.servicesOffered ?? undefined,
+        applicationId: opts.applicationId ?? undefined,
+        slug: opts.slug ?? undefined,
       }),
     });
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
-      mode?: "live" | "demo";
+      mode?: "live" | "demo" | "skipped";
       id?: string;
+      skipped?: boolean;
       error?: string;
     };
     if (!res.ok) {
@@ -203,9 +210,15 @@ export async function requestSellerApplicationEmail(opts: {
         to,
         mode: data.mode ?? null,
         id: data.id ?? null,
+        skipped: data.skipped === true,
       })}`
     );
-    return { ok: true, mode: data.mode, id: data.id };
+    return {
+      ok: true,
+      mode: data.mode,
+      id: data.id,
+      skipped: data.skipped,
+    };
   } catch (err) {
     console.warn(
       `[seller-application-email] client-error ${JSON.stringify({
@@ -223,6 +236,7 @@ export async function requestSellerApprovedEmail(opts: {
   name?: string | null;
   shopName: string;
   applicationId?: string | null;
+  slug?: string | null;
   adminEmail: string;
 }): Promise<{
   ok: boolean;
@@ -253,6 +267,7 @@ export async function requestSellerApprovedEmail(opts: {
         name: opts.name ?? undefined,
         shopName: opts.shopName,
         applicationId: opts.applicationId ?? undefined,
+        slug: opts.slug ?? undefined,
         adminEmail,
       }),
     });

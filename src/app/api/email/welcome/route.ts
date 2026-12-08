@@ -37,13 +37,38 @@ export async function POST(request: Request) {
     name?: string;
     userId?: string;
     signupMethod?: string;
+    kind?: string;
+    template?: string;
+    purpose?: string;
   };
+
+  // Seller application / approval must never hit the welcome route.
+  const purpose = String(raw.purpose ?? raw.kind ?? raw.template ?? "")
+    .trim()
+    .toLowerCase();
+  if (
+    purpose.includes("seller") ||
+    purpose.includes("application") ||
+    purpose.includes("approved")
+  ) {
+    console.warn("[email] welcome rejected — seller flow must use seller routes", {
+      purpose: purpose || null,
+    });
+    return NextResponse.json(
+      {
+        error:
+          "Seller application emails use /api/email/seller-application or /api/email/seller-approved — not welcome.",
+      },
+      { status: 400 }
+    );
+  }
 
   // Loud entry log so Vercel shows the route was hit even before validation.
   console.info("[email] welcome received", {
     hasEmail: Boolean(raw.email),
     hasUserId: Boolean(raw.userId),
     signupMethod: String(raw.signupMethod ?? "") || null,
+    template: "welcome",
   });
 
   const emailResult = validateEmail(String(raw.email ?? ""));

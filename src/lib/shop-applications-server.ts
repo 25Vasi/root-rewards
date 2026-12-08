@@ -19,13 +19,34 @@ export type StoredShopApplication = {
   companyName: string;
   servicesOffered: string;
   email: string;
+  /** Shop slug when document id is the Firebase uid (or legacy slug id). */
+  slug?: string;
   status: "pending" | "approved";
   autoApproved: false;
   appliedAt: string;
   reviewedAt?: string;
   approvalEmailSentAt?: string;
+  receivedEmailSentAt?: string;
   listings: StoredShopListing[];
 };
+
+function cleanApplicationId(id: string): string {
+  return id
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
+
+function shopNameKey(name?: string): string {
+  return (name ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 const DEMO_SHOP_IDS = new Set([
   "demo-green-grove",
@@ -113,6 +134,9 @@ function toStored(
   const reviewedAt = restString(fields, "reviewedAt") || undefined;
   const approvalEmailSentAt =
     restString(fields, "approvalEmailSentAt") || undefined;
+  const receivedEmailSentAt =
+    restString(fields, "receivedEmailSentAt") || undefined;
+  const slug = restString(fields, "slug") || undefined;
   return {
     id,
     shopName,
@@ -120,11 +144,13 @@ function toStored(
     companyName: restString(fields, "companyName"),
     servicesOffered: restString(fields, "servicesOffered"),
     email: restString(fields, "email"),
+    slug,
     status,
     autoApproved: false,
     appliedAt: restString(fields, "appliedAt") || new Date().toISOString(),
     reviewedAt,
     approvalEmailSentAt,
+    receivedEmailSentAt,
     listings: restListings(fields),
   };
 }
@@ -158,20 +184,17 @@ export async function createStoredShopApplication(input: {
   companyName?: string;
   servicesOffered?: string;
   email?: string;
+  slug?: string;
   appliedAt?: string;
 }): Promise<StoredShopApplication | null> {
   const shopName = input.shopName.trim();
   if (!shopName) return null;
-  const id = input.id
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
+  const id = cleanApplicationId(input.id);
   if (!id || DEMO_SHOP_IDS.has(id)) return null;
   const base = firestoreBase();
   if (!base) return null;
   const sellerType = input.sellerType === "individual" ? "individual" : "business";
+  const slug = input.slug ? cleanApplicationId(input.slug) : undefined;
   const created: StoredShopApplication = {
     id,
     shopName: shopName.slice(0, 120),
@@ -179,34 +202,42 @@ export async function createStoredShopApplication(input: {
     companyName: (input.companyName ?? shopName).trim().slice(0, 120),
     servicesOffered: (input.servicesOffered ?? "").trim().slice(0, 200),
     email: (input.email ?? "").trim().slice(0, 320),
+    slug: slug || undefined,
     status: "pending",
     autoApproved: false,
     appliedAt: input.appliedAt || new Date().toISOString(),
     listings: [],
   };
+  const fields: Record<string, RestField> = {
+    shopName: { stringValue: created.shopName },
+    sellerType: { stringValue: created.sellerType },
+    companyName: { stringValue: created.companyName },
+    servicesOffered: { stringValue: created.servicesOffered },
+    email: { stringValue: created.email },
+    status: { stringValue: "pending" },
+    autoApproved: { booleanValue: false },
+    appliedAt: { stringValue: created.appliedAt },
+  };
+  if (created.slug) {
+    fields.slug = { stringValue: created.slug };
+  }
   const res = await fetch(`${base}&documentId=${encodeURIComponent(id)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      fields: {
-        shopName: { stringValue: created.shopName },
-        sellerType: { stringValue: created.sellerType },
-        companyName: { stringValue: created.companyName },
-        servicesOffered: { stringValue: created.servicesOffered },
-        email: { stringValue: created.email },
-        status: { stringValue: "pending" },
-        autoApproved: { booleanValue: false },
-        appliedAt: { stringValue: created.appliedAt },
-      },
-    }),
+    body: JSON.stringify({ fields }),
   });
-  if (res.status === 409 && id.startsWith("studio-product-")) {
+  if (res.status === 409) {
     const existing = await readStoredShopApplication(id);
     if (!existing) return null;
-    if (existing.status === "pending") {
+    if (id.startsWith("studio-product-") && existing.status === "pending") {
       await replaceStudioProductDetails(id, created.servicesOffered);
-      return { ...existing, servicesOffered: created.servicesOffered, status: "pending" };
+      return {
+        ...existing,
+        servicesOffered: created.servicesOffered,
+        status: "pending",
+      };
     }
+    // Re-apply / duplicate create — return existing so email dedupe can run.
     return existing;
   }
   if (!res.ok) {
@@ -220,12 +251,7 @@ export async function createStoredShopApplication(input: {
 export async function readStoredShopApplication(
   id: string
 ): Promise<StoredShopApplication | null> {
-  const clean = id
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
+  const clean = cleanApplicationId(id);
   if (!clean || DEMO_SHOP_IDS.has(clean)) return null;
   const base = firestoreBase();
   if (!base) return null;
@@ -285,20 +311,55 @@ export type ApproveShopApplicationResult = {
 };
 
 /** Set one application to approved. Does not touch the existing shops. */
+/**
+ * Resolve an application by Firebase uid, legacy slug id, email, or shop name.
+ * PRs #13/#14 stored id=slug while admin approve used Firebase uid — that
+ * mismatch skipped the approval email for typical sellers.
+ */
+export async function findStoredShopApplication(opts: {
+  id?: string | null;
+  slug?: string | null;
+  email?: string | null;
+  shopName?: string | null;
+}): Promise<StoredShopApplication | null> {
+  const candidates = [opts.id, opts.slug]
+    .map((value) => (value ? cleanApplicationId(value) : ""))
+    .filter(Boolean);
+  for (const candidate of [...new Set(candidates)]) {
+    const row = await readStoredShopApplication(candidate);
+    if (row) return row;
+  }
+
+  const email = opts.email?.trim().toLowerCase() || "";
+  const nameKey = shopNameKey(opts.shopName ?? undefined);
+  if (!email && !nameKey) return null;
+
+  const rows = await listStoredShopApplications();
+  if (email) {
+    const byEmail = rows.find(
+      (row) => row.email.trim().toLowerCase() === email
+    );
+    if (byEmail) return byEmail;
+  }
+  if (nameKey) {
+    const byName = rows.find((row) => shopNameKey(row.shopName) === nameKey);
+    if (byName) return byName;
+  }
+  return null;
+}
+
 export async function approveStoredShopApplication(
   id: string
 ): Promise<ApproveShopApplicationResult | null> {
-  const clean = id
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
+  const clean = cleanApplicationId(id);
   if (!clean || DEMO_SHOP_IDS.has(clean)) return null;
-  const existing = await readStoredShopApplication(clean);
+  const existing =
+    (await readStoredShopApplication(clean)) ??
+    (await findStoredShopApplication({ id: clean }));
   if (!existing) return null;
+  const docId = existing.id;
   const basePayload = {
-    id: clean,
+    id: docId,
     email: existing.email,
     shopName: existing.shopName,
     sellerType: existing.sellerType,
@@ -312,7 +373,7 @@ export async function approveStoredShopApplication(
   if (!base) return null;
   const url = base.replace(
     "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(clean)}?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedAt&key=`
+    `/shopApplications/${encodeURIComponent(docId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedAt&key=`
   );
   const res = await fetch(url, {
     method: "PATCH",
@@ -336,21 +397,14 @@ export async function approveStoredShopApplication(
 export async function markSellerApprovalEmailSent(
   id: string
 ): Promise<boolean> {
-  const clean = id
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
-  if (!clean || DEMO_SHOP_IDS.has(clean)) return false;
-  const existing = await readStoredShopApplication(clean);
+  const existing = await findStoredShopApplication({ id });
   if (!existing || existing.status !== "approved") return false;
   if (existing.approvalEmailSentAt) return true;
   const base = firestoreBase();
   if (!base) return false;
   const url = base.replace(
     "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(clean)}?updateMask.fieldPaths=approvalEmailSentAt&key=`
+    `/shopApplications/${encodeURIComponent(existing.id)}?updateMask.fieldPaths=approvalEmailSentAt&key=`
   );
   const res = await fetch(url, {
     method: "PATCH",
@@ -365,6 +419,40 @@ export async function markSellerApprovalEmailSent(
     const detail = (await res.text()).slice(0, 300);
     console.error(
       "[shop-applications] mark approval email failed",
+      res.status,
+      detail
+    );
+    return false;
+  }
+  return true;
+}
+
+/** Durable dedupe after application-received email succeeds. */
+export async function markSellerReceivedEmailSent(
+  id: string
+): Promise<boolean> {
+  const existing = await findStoredShopApplication({ id });
+  if (!existing) return false;
+  if (existing.receivedEmailSentAt) return true;
+  const base = firestoreBase();
+  if (!base) return false;
+  const url = base.replace(
+    "/shopApplications?key=",
+    `/shopApplications/${encodeURIComponent(existing.id)}?updateMask.fieldPaths=receivedEmailSentAt&key=`
+  );
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fields: {
+        receivedEmailSentAt: { stringValue: new Date().toISOString() },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    console.error(
+      "[shop-applications] mark received email failed",
       res.status,
       detail
     );

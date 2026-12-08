@@ -369,10 +369,44 @@ export function AdminSellersPanel({
   async function approveListedShop(uid: string) {
     if (approvingUid === uid) return;
     const adminEmail = user?.email?.trim() || "";
-    const applicationShop = applicationShops.find((shop) => shop.uid === uid);
-    const alreadyApproved = applicationShop?.status === "approved";
     const all = loadAllSellers();
-    const name = (applicationShop?.shopName || all[uid]?.shopName || "")
+    const localShop = all[uid];
+    // Resolve Firestore application by uid, legacy slug id, email, or name.
+    // Do NOT rely on filtered applicationShops — that list drops apps whose
+    // shop name already exists in local sellers (the common case).
+    const firestoreApp =
+      shopApplications.find((row) => row.id === uid) ||
+      shopApplications.find(
+        (row) => localShop?.slug && row.id === localShop.slug
+      ) ||
+      shopApplications.find(
+        (row) =>
+          Boolean(localShop?.email) &&
+          row.email.trim().toLowerCase() ===
+            localShop!.email.trim().toLowerCase()
+      ) ||
+      shopApplications.find(
+        (row) =>
+          Boolean(localShop?.shopName) &&
+          row.shopName.trim().toLowerCase() ===
+            localShop!.shopName.trim().toLowerCase()
+      ) ||
+      null;
+    const applicationShop =
+      applicationShops.find((shop) => shop.uid === uid) ||
+      (firestoreApp
+        ? applicationShops.find((shop) => shop.uid === firestoreApp.id)
+        : undefined);
+    const alreadyApproved =
+      firestoreApp?.status === "approved" ||
+      applicationShop?.status === "approved" ||
+      localShop?.status === "approved";
+    const name = (
+      applicationShop?.shopName ||
+      firestoreApp?.shopName ||
+      localShop?.shopName ||
+      ""
+    )
       .trim()
       .toLowerCase();
     const ownerKey = Object.keys(all).find((key) => {
@@ -400,23 +434,36 @@ export function AdminSellersPanel({
     } else if (all[uid] && !uid.startsWith("demo-") && uid !== "forest-buddies-studio") {
       setSellerAccountStatus(uid, "approved");
     }
-    if (!applicationShop || alreadyApproved) return;
+
+    const applicationId = firestoreApp?.id || uid;
+    const recipientEmail =
+      firestoreApp?.email?.trim() ||
+      applicationShop?.email?.trim() ||
+      (ownerKey ? all[ownerKey]?.email : undefined) ||
+      localShop?.email ||
+      "";
+    const shopName =
+      firestoreApp?.shopName?.trim() ||
+      applicationShop?.shopName?.trim() ||
+      (ownerKey ? all[ownerKey]?.shopName : undefined) ||
+      localShop?.shopName ||
+      "your shop";
+    const slug = localShop?.slug || firestoreApp?.id || undefined;
+
+    // Still PATCH + email when already approved locally but approval mail
+    // was never sent (server dedupes via approvalEmailSentAt).
+    if (alreadyApproved && firestoreApp?.approvalEmailSentAt) {
+      return;
+    }
 
     setApprovingUid(uid);
     setShopApplications((prev) =>
-      prev.map((row) => (row.id === uid ? { ...row, status: "approved" } : row))
+      prev.map((row) =>
+        row.id === applicationId || row.id === uid
+          ? { ...row, status: "approved" }
+          : row
+      )
     );
-
-    const recipientEmail =
-      applicationShop.email?.trim() ||
-      (ownerKey ? all[ownerKey]?.email : undefined) ||
-      all[uid]?.email ||
-      "";
-    const shopName =
-      applicationShop.shopName?.trim() ||
-      (ownerKey ? all[ownerKey]?.shopName : undefined) ||
-      all[uid]?.shopName ||
-      "your shop";
 
     try {
       const res = await fetch("/api/shop-applications", {
@@ -425,9 +472,16 @@ export function AdminSellersPanel({
           "Content-Type": "application/json",
           "x-admin-email": adminEmail,
         },
-        body: JSON.stringify({ id: uid, adminEmail }),
+        body: JSON.stringify({
+          id: applicationId,
+          slug,
+          email: recipientEmail,
+          shopName,
+          adminEmail,
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
+        id?: string;
         approvalEmailSent?: boolean;
         email?: string;
         shopName?: string;
@@ -438,17 +492,23 @@ export function AdminSellersPanel({
         return;
       }
 
+      // Server PATCH is the primary email sender. Client backup only if needed.
       const to = (data.email || recipientEmail).trim();
-      if (!to || data.approvalEmailSent || approvalEmailClaimed.current.has(uid)) {
+      const claimKey = data.id || applicationId || uid;
+      if (
+        !to ||
+        data.approvalEmailSent ||
+        approvalEmailClaimed.current.has(claimKey)
+      ) {
         return;
       }
-      approvalEmailClaimed.current.add(uid);
-      // Email failure must not roll back the Firestore approval.
+      approvalEmailClaimed.current.add(claimKey);
       const mail = await requestSellerApprovedEmail({
         email: to,
         name: data.shopName || shopName,
         shopName: data.shopName || shopName,
-        applicationId: uid,
+        applicationId: data.id || applicationId,
+        slug,
         adminEmail,
       });
       if (!mail.ok) {
@@ -456,7 +516,7 @@ export function AdminSellersPanel({
           to,
           error: mail.error,
         });
-        approvalEmailClaimed.current.delete(uid);
+        approvalEmailClaimed.current.delete(claimKey);
       }
     } catch (err) {
       console.warn("[admin] Shop application was not approved", err);
