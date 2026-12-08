@@ -66,6 +66,12 @@ export default function DashboardPage() {
 
   const isAdmin = isAdminUser(user?.email);
   const isApprovedSeller = seller?.status === "approved";
+  const isPendingSeller = seller?.status === "pending";
+  const sellerStatusLabel = isApprovedSeller
+    ? "Seller · Approved"
+    : isPendingSeller
+      ? "Seller · Pending"
+      : null;
 
   useEffect(() => {
     const refreshImpact = () => {
@@ -119,10 +125,17 @@ export default function DashboardPage() {
             )}
             {cancelScheduled ? "Impact · canceling" : tier.name}
           </Badge>
-          {isApprovedSeller && (
-            <Badge variant="outline" className="gap-1 border-emerald-300">
+          {sellerStatusLabel && (
+            <Badge
+              variant="outline"
+              className={
+                isApprovedSeller
+                  ? "gap-1 border-emerald-300 text-emerald-900"
+                  : "gap-1 border-amber-300 text-amber-950"
+              }
+            >
               <Store className="size-3" />
-              Seller
+              {sellerStatusLabel}
             </Badge>
           )}
         </div>
@@ -161,6 +174,18 @@ export default function DashboardPage() {
                       <BadgeCheck className="size-3" />
                       Impact badge
                     </Badge>
+                    {sellerStatusLabel ? (
+                      <Badge
+                        className={
+                          isApprovedSeller
+                            ? "gap-1 bg-emerald-100 text-emerald-900"
+                            : "gap-1 bg-amber-100 text-amber-950"
+                        }
+                      >
+                        <Store className="size-3" />
+                        {sellerStatusLabel}
+                      </Badge>
+                    ) : null}
                   </span>
                 </>
               ) : (
@@ -170,6 +195,21 @@ export default function DashboardPage() {
                   shop and fund partner programmes. Membership · £5/mo supports
                   partner programmes and the Forest Buddies platform — not
                   product cashback.
+                  {sellerStatusLabel ? (
+                    <>
+                      {" "}
+                      <Badge
+                        className={
+                          isApprovedSeller
+                            ? "ml-1 inline-flex gap-1 bg-emerald-100 text-emerald-900"
+                            : "ml-1 inline-flex gap-1 bg-amber-100 text-amber-950"
+                        }
+                      >
+                        <Store className="size-3" />
+                        {sellerStatusLabel}
+                      </Badge>
+                    </>
+                  ) : null}
                 </span>
               )}
               <span className="block text-xs text-emerald-800/70">

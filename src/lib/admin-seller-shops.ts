@@ -16,6 +16,8 @@ export type AdminShopApplication = {
   email: string;
   status: "pending" | "approved";
   appliedAt: string;
+  reviewedAt?: string;
+  approvalEmailSentAt?: string;
   listings?: {
     id: string;
     name: string;

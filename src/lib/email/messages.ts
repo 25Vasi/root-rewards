@@ -18,6 +18,7 @@ import {
   membershipSuccessEmailHtml,
   orderConfirmationEmailHtml,
   sellerApplicationReceivedEmailHtml,
+  sellerApprovedEmailHtml,
 } from "@/lib/email/templates";
 import type { ConfirmedOrder } from "@/lib/stripe/orders";
 
@@ -218,6 +219,25 @@ export async function sendSellerApplicationReceivedEmail(opts: {
     html: content.html,
     text: content.text,
     kind: "seller_application",
+  });
+}
+
+/** Dedicated approval email after admin approve — not the welcome email. */
+export async function sendSellerApprovedEmail(opts: {
+  to: string;
+  name?: string | null;
+  shopName: string;
+}): Promise<EmailSendResult> {
+  const content = sellerApprovedEmailHtml({
+    name: opts.name,
+    shopName: opts.shopName,
+  });
+  return sendTransactionalEmail({
+    to: opts.to,
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    kind: "seller_approved",
   });
 }
 

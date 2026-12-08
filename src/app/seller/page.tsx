@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -284,8 +285,9 @@ function downloadCsvTemplate() {
   URL.revokeObjectURL(url);
 }
 
-export default function SellerPage() {
+function SellerPageInner() {
   const { user, loading: authLoading } = useAuth();
+  const searchParams = useSearchParams();
   const {
     seller: storedSeller,
     allSellers,
@@ -310,6 +312,8 @@ export default function SellerPage() {
     [storedSeller, allSellers, user?.email, user?.uid]
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const openedAddFromQuery = useRef(false);
+  const addIntent = searchParams.get("add");
 
   const [tab, setTab] = useState<SellerTab>("overview");
   const [shopName, setShopName] = useState("");
@@ -338,6 +342,28 @@ export default function SellerPage() {
   const [catalogFilter, setCatalogFilter] = useState<
     "All" | ProductApprovalStatus
   >("All");
+
+  useEffect(() => {
+    if (
+      !seller ||
+      seller.status !== "approved" ||
+      openedAddFromQuery.current
+    ) {
+      return;
+    }
+    if (addIntent !== "product" && addIntent !== "1") return;
+    openedAddFromQuery.current = true;
+    setEditingId(null);
+    setListingPhotos([]);
+    setForm({
+      ...emptyForm,
+      listingType: "product",
+      category: defaultCategoryFor("product"),
+      stock: "25",
+    });
+    setPanel("single");
+    setTab("products");
+  }, [seller, addIntent]);
 
   useEffect(() => {
     if (seller && seller.status === "approved") {
@@ -1169,6 +1195,7 @@ export default function SellerPage() {
           <SellerOverviewPanel
             seller={seller}
             onTab={setTab}
+            onAddFirstProduct={() => openAdd("product")}
             hireRequests={hireRequests}
             hireRequestsReady={hireRequestsReady}
             hireNewCount={hireNewCount}
@@ -2239,10 +2266,11 @@ export default function SellerPage() {
                     <Leaf className="size-6 text-primary" />
                   </div>
                   <p className="font-medium text-foreground">
-                    Grow your eco catalog
+                    Open your shop — add your first product
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Add one listing or upload several from a CSV.
+                    Your shop stays off the marketplace until you add a listing.
+                    Start with one product or upload a CSV.
                   </p>
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     {hireFocused ? (
@@ -2745,6 +2773,20 @@ export default function SellerPage() {
         </div>
       )}
     </SellerShell>
+  );
+}
+
+export default function SellerPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-sage/20 via-cream to-cream px-4 text-sm text-muted-foreground">
+          Loading seller hub…
+        </div>
+      }
+    >
+      <SellerPageInner />
+    </Suspense>
   );
 }
 

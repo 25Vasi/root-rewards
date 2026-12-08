@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -21,7 +21,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useAuth } from "@/contexts/auth-context";
 import { useSeller } from "@/contexts/seller-context";
+import { requestSellerApprovedEmail } from "@/lib/email/client";
 import { listingTypeLabel } from "@/lib/listing-categories";
 import { TRUST_CONFIG } from "@/lib/moderation";
 import {
@@ -314,6 +316,7 @@ export function AdminSellersPanel({
   initialSubView = "shops",
   initialShopUid = null,
 }: AdminSellersPanelProps) {
+  const { user } = useAuth();
   const {
     allSellers,
     setSellerAccountStatus,
@@ -340,6 +343,8 @@ export function AdminSellersPanel({
     AdminShopApplication[]
   >([]);
   const [applicationsReady, setApplicationsReady] = useState(false);
+  const [approvingUid, setApprovingUid] = useState<string | null>(null);
+  const approvalEmailClaimed = useRef(new Set<string>());
 
   useEffect(() => {
     return watchShopApplications((rows) => {
@@ -361,8 +366,11 @@ export function AdminSellersPanel({
     [allSellers, shopApplications, applicationsReady]
   );
 
-  function approveListedShop(uid: string) {
+  async function approveListedShop(uid: string) {
+    if (approvingUid === uid) return;
+    const adminEmail = user?.email?.trim() || "";
     const applicationShop = applicationShops.find((shop) => shop.uid === uid);
+    const alreadyApproved = applicationShop?.status === "approved";
     const all = loadAllSellers();
     const name = (applicationShop?.shopName || all[uid]?.shopName || "")
       .trim()
@@ -380,6 +388,7 @@ export function AdminSellersPanel({
           slug.startsWith("forest-buddies-studio"))
       );
     });
+    // Optimistic local status — seller/admin UI updates immediately.
     if (ownerKey) {
       all[ownerKey] = {
         ...all[ownerKey],
@@ -391,24 +400,80 @@ export function AdminSellersPanel({
     } else if (all[uid] && !uid.startsWith("demo-") && uid !== "forest-buddies-studio") {
       setSellerAccountStatus(uid, "approved");
     }
-    if (!applicationShop || applicationShop.status === "approved") return;
+    if (!applicationShop || alreadyApproved) return;
+
+    setApprovingUid(uid);
     setShopApplications((prev) =>
       prev.map((row) => (row.id === uid ? { ...row, status: "approved" } : row))
     );
-    void fetch("/api/shop-applications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: uid }),
-    }).catch((err) => {
+
+    const recipientEmail =
+      applicationShop.email?.trim() ||
+      (ownerKey ? all[ownerKey]?.email : undefined) ||
+      all[uid]?.email ||
+      "";
+    const shopName =
+      applicationShop.shopName?.trim() ||
+      (ownerKey ? all[ownerKey]?.shopName : undefined) ||
+      all[uid]?.shopName ||
+      "your shop";
+
+    try {
+      const res = await fetch("/api/shop-applications", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-email": adminEmail,
+        },
+        body: JSON.stringify({ id: uid, adminEmail }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        approvalEmailSent?: boolean;
+        email?: string;
+        shopName?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        console.warn("[admin] Shop application was not approved", data.error);
+        return;
+      }
+
+      const to = (data.email || recipientEmail).trim();
+      if (!to || data.approvalEmailSent || approvalEmailClaimed.current.has(uid)) {
+        return;
+      }
+      approvalEmailClaimed.current.add(uid);
+      // Email failure must not roll back the Firestore approval.
+      const mail = await requestSellerApprovedEmail({
+        email: to,
+        name: data.shopName || shopName,
+        shopName: data.shopName || shopName,
+        applicationId: uid,
+        adminEmail,
+      });
+      if (!mail.ok) {
+        console.warn("[admin] Seller approval email failed", {
+          to,
+          error: mail.error,
+        });
+        approvalEmailClaimed.current.delete(uid);
+      }
+    } catch (err) {
       console.warn("[admin] Shop application was not approved", err);
-    });
+    } finally {
+      setApprovingUid((current) => (current === uid ? null : current));
+    }
   }
 
   function approveStudioTee() {
+    const adminEmail = user?.email?.trim() || "";
     void fetch("/api/shop-applications", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: STUDIO_TEE_ID }),
+      headers: {
+        "Content-Type": "application/json",
+        "x-admin-email": adminEmail,
+      },
+      body: JSON.stringify({ id: STUDIO_TEE_ID, adminEmail }),
     })
       .then((res) => {
         if (!res.ok) return;
@@ -656,7 +721,9 @@ export function AdminSellersPanel({
           </div>
           <ShopActions
             shop={selectedShop}
-            onApprove={() => approveListedShop(selectedShop.uid)}
+            onApprove={() => {
+              void approveListedShop(selectedShop.uid);
+            }}
             onPause={() => setSellerAccountStatus(selectedShop.uid, "paused")}
             onReject={() =>
               setSellerAccountStatus(selectedShop.uid, "rejected")
@@ -1184,10 +1251,15 @@ export function AdminSellersPanel({
                                   <Button
                                     size="sm"
                                     className="gap-1"
-                                    onClick={() => approveListedShop(s.uid)}
+                                    disabled={approvingUid === s.uid}
+                                    onClick={() => {
+                                      void approveListedShop(s.uid);
+                                    }}
                                   >
                                     <Check className="size-3.5" />
-                                    Approve
+                                    {approvingUid === s.uid
+                                      ? "Approving…"
+                                      : "Approve"}
                                   </Button>
                                 )}
                               {s.status === "paused" && (

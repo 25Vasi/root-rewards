@@ -5,7 +5,9 @@ import {
   Circle,
   DollarSign,
   Eye,
+  Plus,
   ShoppingBag,
+  Store,
   TrendingUp,
   Wallet,
 } from "lucide-react";
@@ -44,6 +46,7 @@ type Tab = "overview" | "products" | "analytics" | "earnings" | "profile";
 export function SellerOverviewPanel({
   seller,
   onTab,
+  onAddFirstProduct,
   hireRequests = [],
   hireRequestsReady = true,
   hireNewCount = 0,
@@ -53,6 +56,7 @@ export function SellerOverviewPanel({
 }: {
   seller: SellerProfile;
   onTab: (tab: Tab) => void;
+  onAddFirstProduct?: () => void;
   hireRequests?: HireRequest[];
   hireRequestsReady?: boolean;
   hireNewCount?: number;
@@ -128,8 +132,43 @@ export function SellerOverviewPanel({
     },
   ];
 
+  const needsFirstProduct = seller.products.length === 0;
+
   return (
     <div className="space-y-6">
+      {needsFirstProduct ? (
+        <Card className="overflow-hidden border-emerald-300 bg-gradient-to-br from-emerald-50 via-cream to-background">
+          <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="mb-1 flex items-center gap-2 text-primary">
+                <Store className="size-4" />
+                <span className="text-xs font-semibold uppercase tracking-wide">
+                  Open your shop
+                </span>
+              </div>
+              <p className="font-heading text-xl font-semibold text-emerald-950 sm:text-2xl">
+                Add your first product
+              </p>
+              <p className="mt-1 max-w-xl text-sm text-emerald-900/80">
+                You&apos;re approved. List your first product, service, or hire
+                item — your shop appears in the marketplace once you have a
+                listing.
+              </p>
+            </div>
+            <Button
+              className="gap-1.5 shrink-0"
+              onClick={() => {
+                if (onAddFirstProduct) onAddFirstProduct();
+                else onTab("products");
+              }}
+            >
+              <Plus className="size-4" />
+              Add your first product
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <SellerStat
           icon={DollarSign}

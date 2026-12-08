@@ -458,9 +458,14 @@ function sellerProductToMarketplaceProduct(
   };
 }
 
-/** Public shop + listings only when actively approved (not paused/canceled). */
+/**
+ * Public shop + listings only when approved and the seller has at least one
+ * product (paused/canceled stay hidden; empty approved shops stay off market).
+ */
 export function isSellerPubliclyVisible(seller: SellerProfile): boolean {
-  return seller.status === "approved";
+  return (
+    seller.status === "approved" && (seller.products?.length ?? 0) > 0
+  );
 }
 
 /**

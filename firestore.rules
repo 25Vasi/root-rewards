@@ -256,12 +256,23 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.autoApproved == false;
 
+      // Soft-launch: status/reviewedAt + approvalEmailSentAt are written by the
+      // Next.js API (Firestore REST + API key). Redeploy rules after this change:
+      //   firebase deploy --only firestore:rules
       allow update: if !isExistingShopId() && (
         (
           resource.data.status == 'pending'
           && request.resource.data.status == 'approved'
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['status', 'reviewedAt'])
+        )
+        || (
+          resource.data.status == 'approved'
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['approvalEmailSentAt'])
+          && request.resource.data.approvalEmailSentAt is string
+          && request.resource.data.approvalEmailSentAt.size() > 0
+          && request.resource.data.approvalEmailSentAt.size() <= 40
         )
         || (
           applicationId == 'studio-product-forest-buddies-organic-tee'

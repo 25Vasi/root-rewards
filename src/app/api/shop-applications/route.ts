@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { isAdminUser } from "@/lib/admin";
 import {
   approveStoredShopApplication,
   createStoredShopApplication,
@@ -74,22 +75,44 @@ export async function PATCH(request: Request) {
       { status: 400, headers: noStore }
     );
   }
-  const id =
-    body && typeof body === "object" && typeof (body as { id?: unknown }).id === "string"
-      ? (body as { id: string }).id.trim()
-      : "";
+  const raw =
+    body && typeof body === "object"
+      ? (body as Record<string, unknown>)
+      : {};
+  const adminEmail =
+    request.headers.get("x-admin-email")?.trim() ||
+    (typeof raw.adminEmail === "string" ? raw.adminEmail.trim() : "") ||
+    "";
+  if (!isAdminUser(adminEmail)) {
+    return NextResponse.json(
+      { error: "Forbidden." },
+      { status: 403, headers: noStore }
+    );
+  }
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
   if (!id) {
     return NextResponse.json(
       { error: "Missing application." },
       { status: 400, headers: noStore }
     );
   }
-  const ok = await approveStoredShopApplication(id);
-  if (!ok) {
+  const result = await approveStoredShopApplication(id);
+  if (!result?.ok) {
     return NextResponse.json(
       { error: "Could not approve the shop." },
       { status: 502, headers: noStore }
     );
   }
-  return NextResponse.json({ id, status: "approved" }, { headers: noStore });
+  return NextResponse.json(
+    {
+      id: result.id,
+      status: "approved",
+      alreadyApproved: result.alreadyApproved,
+      approvalEmailSent: result.approvalEmailSent,
+      email: result.email,
+      shopName: result.shopName,
+      sellerType: result.sellerType,
+    },
+    { headers: noStore }
+  );
 }
