@@ -23,6 +23,9 @@
 # misc
 .DS_Store
 *.pem
+firestore-debug.log
+firebase-debug.log
+ui-debug.log
 
 # local Stripe order confirmation store (dev / single-node)
 .data/

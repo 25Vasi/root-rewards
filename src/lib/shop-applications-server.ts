@@ -83,14 +83,108 @@ type RestField = {
   mapValue?: { fields?: Record<string, RestField> };
 };
 
-function firestoreBase(): string | null {
+export type ShopApplicationAuth = {
+  /** Firebase ID token forwarded to Firestore REST as Authorization: Bearer. */
+  idToken?: string | null;
+};
+
+function hasRestAuth(auth?: ShopApplicationAuth | null): boolean {
+  return Boolean(auth?.idToken?.trim());
+}
+
+type RestEndpoints = {
+  projectId: string;
+  /** .../documents/shopApplications (optional ?key=) */
+  collection: string;
+  /** True when browser API key is embedded (unauthenticated REST only). */
+  usedApiKey: boolean;
+};
+
+/**
+ * Build Firestore REST URLs for shopApplications on the (default) database.
+ * When a Firebase ID token is present, omit the browser API key so HTTP
+ * referrer / IP restrictions cannot 403 the call (often misread as rules_denied).
+ */
+function buildRestEndpoints(auth?: ShopApplicationAuth | null): RestEndpoints | null {
   const projectId = firebaseConfig.projectId?.trim();
-  const apiKey = firebaseConfig.apiKey?.trim();
-  if (!projectId || !apiKey) return null;
-  return (
+  if (!projectId) return null;
+  const collection =
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
-    `/databases/(default)/documents/shopApplications?key=${encodeURIComponent(apiKey)}`
-  );
+    `/databases/(default)/documents/shopApplications`;
+  if (hasRestAuth(auth)) {
+    return { projectId, collection, usedApiKey: false };
+  }
+  const apiKey = firebaseConfig.apiKey?.trim();
+  if (!apiKey) return null;
+  return {
+    projectId,
+    collection: `${collection}?key=${encodeURIComponent(apiKey)}`,
+    usedApiKey: true,
+  };
+}
+
+function restDocUrl(collectionUrl: string, docId: string): string {
+  if (collectionUrl.includes("?key=")) {
+    return collectionUrl.replace(
+      "/shopApplications?key=",
+      `/shopApplications/${encodeURIComponent(docId)}?key=`
+    );
+  }
+  return `${collectionUrl}/${encodeURIComponent(docId)}`;
+}
+
+function restWithQuery(url: string, query: string): string {
+  if (!query) return url;
+  return url.includes("?") ? `${url}&${query}` : `${url}?${query}`;
+}
+
+function restPatchUrl(
+  collectionUrl: string,
+  docId: string,
+  fieldPaths: string[]
+): string {
+  const mask = fieldPaths
+    .map((field) => `updateMask.fieldPaths=${encodeURIComponent(field)}`)
+    .join("&");
+  return restWithQuery(restDocUrl(collectionUrl, docId), mask);
+}
+
+/** Rules-relevant field summary for Vercel logs (no secrets / tokens). */
+export function summarizeShopApplicationWriteFields(
+  fields: Record<string, unknown>,
+  meta: {
+    docId: string;
+    operation: string;
+    projectId?: string | null;
+    usedApiKey?: boolean;
+    hadAuth?: boolean;
+  }
+): Record<string, unknown> {
+  const keys = Object.keys(fields).sort();
+  const str = (key: string) =>
+    typeof fields[key] === "string" ? (fields[key] as string) : null;
+  return {
+    operation: meta.operation,
+    collection: "shopApplications",
+    database: "(default)",
+    docId: meta.docId,
+    projectId: meta.projectId || firebaseConfig.projectId || null,
+    usedApiKeyInUrl: Boolean(meta.usedApiKey),
+    hadAuth: Boolean(meta.hadAuth),
+    keys,
+    status: fields.status ?? null,
+    autoApproved: fields.autoApproved ?? null,
+    sellerType: fields.sellerType ?? null,
+    hasUid: "uid" in fields,
+    uidLen: str("uid")?.length ?? null,
+    shopNameLen: str("shopName")?.length ?? null,
+    companyNameLen: str("companyName")?.length ?? null,
+    servicesOfferedLen: str("servicesOffered")?.length ?? null,
+    emailLen: str("email")?.length ?? null,
+    slugLen: str("slug")?.length ?? null,
+    appliedAtLen: str("appliedAt")?.length ?? null,
+    appliedAtPrefix: str("appliedAt")?.slice(0, 20) ?? null,
+  };
 }
 
 export type ShopApplicationSaveReason =
@@ -116,11 +210,6 @@ export type ShopApplicationSaveError = {
   detail?: string;
 };
 
-export type ShopApplicationAuth = {
-  /** Firebase ID token forwarded to Firestore REST as Authorization: Bearer. */
-  idToken?: string | null;
-};
-
 function restHeaders(auth?: ShopApplicationAuth | null): HeadersInit {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -132,13 +221,14 @@ function restHeaders(auth?: ShopApplicationAuth | null): HeadersInit {
   return headers;
 }
 
-function hasRestAuth(auth?: ShopApplicationAuth | null): boolean {
-  return Boolean(auth?.idToken?.trim());
-}
-
 /**
  * Distinguish API-key referrer/service blocks, missing auth, and rules denial
  * so ops can fix the right thing (key restrictions vs rules deploy vs sign-in).
+ *
+ * Note: browser API keys with HTTP referrer restrictions often return 403
+ * PERMISSION_DENIED with message "Requests from referer … are blocked" — the
+ * reason code API_KEY_HTTP_REFERRER_BLOCKED may sit past a short body slice and
+ * was previously misclassified as rules_denied.
  */
 export function classifyFirestoreRestError(
   status: number,
@@ -150,7 +240,7 @@ export function classifyFirestoreRestError(
   const op = opts?.operation ?? "update";
 
   if (
-    /API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_SERVICE_BLOCKED|SERVICE_BLOCKED/i.test(
+    /API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_SERVICE_BLOCKED|SERVICE_BLOCKED|API_KEY_INVALID|Requests from referer|Requests from referrer|Requests from this IP|API key not valid|API key.*blocked|blocked.*API key/i.test(
       text
     )
   ) {
@@ -158,7 +248,7 @@ export function classifyFirestoreRestError(
       code: "permission_denied",
       reason: "api_key_restricted",
       message:
-        "Firebase API key blocked this server request (referrer/IP/service restriction). Prefer FIREBASE_SERVICE_ACCOUNT, or allow this host on the API key / use a server key without HTTP referrer restrictions.",
+        "Firebase API key blocked this server request (referrer/IP/service restriction). Prefer FIREBASE_SERVICE_ACCOUNT, or allow this host on the API key / use a server key without HTTP referrer restrictions. Authenticated REST omits the browser key from the URL.",
       detail: `${status} ${text}`.trim(),
     };
   }
@@ -233,7 +323,9 @@ function invalidInputError(message: string): ShopApplicationSaveError {
   };
 }
 
-function firestoreConfigError(): ShopApplicationSaveError | null {
+function firestoreConfigError(
+  auth?: ShopApplicationAuth | null
+): ShopApplicationSaveError | null {
   if (isFirebaseAdminConfigured()) {
     const adminErr = getFirebaseAdminInitError();
     if (adminErr) {
@@ -241,9 +333,9 @@ function firestoreConfigError(): ShopApplicationSaveError | null {
     }
     return null;
   }
-  if (!firestoreBase()) {
+  if (!buildRestEndpoints(auth)) {
     return configError(
-      "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred) or NEXT_PUBLIC_FIREBASE_API_KEY + NEXT_PUBLIC_FIREBASE_PROJECT_ID."
+      "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred) or NEXT_PUBLIC_FIREBASE_PROJECT_ID (+ NEXT_PUBLIC_FIREBASE_API_KEY for unauthenticated REST reads)."
     );
   }
   return null;
@@ -449,7 +541,7 @@ export type ListShopApplicationsResult = {
 export async function listStoredShopApplicationsDetailed(
   auth?: ShopApplicationAuth | null
 ): Promise<ListShopApplicationsResult> {
-  const cfgError = firestoreConfigError();
+  const cfgError = firestoreConfigError(auth);
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
@@ -479,8 +571,8 @@ export async function listStoredShopApplicationsDetailed(
     }
   }
 
-  const base = firestoreBase();
-  if (!base) {
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) {
     return {
       applications: [],
       backend: "none",
@@ -495,13 +587,13 @@ export async function listStoredShopApplicationsDetailed(
   const headers = restHeaders(auth);
   // Firestore REST pages results; follow tokens so Admin sees every pending app.
   for (let page = 0; page < 20; page += 1) {
-    let url = `${base}&pageSize=300`;
+    let url = restWithQuery(endpoints.collection, "pageSize=300");
     if (pageToken) {
-      url += `&pageToken=${encodeURIComponent(pageToken)}`;
+      url = restWithQuery(url, `pageToken=${encodeURIComponent(pageToken)}`);
     }
     const res = await fetch(url, { headers, cache: "no-store" });
     if (!res.ok) {
-      const detail = (await res.text()).slice(0, 300);
+      const detail = (await res.text()).slice(0, 2000);
       const error = classifyFirestoreRestError(res.status, detail, {
         hadAuth: hasRestAuth(auth),
         operation: "list",
@@ -600,13 +692,34 @@ export async function createStoredShopApplicationDetailed(
     shopName: shopName.slice(0, 120),
     sellerType,
     companyName: (input.companyName ?? shopName).trim().slice(0, 120),
-    servicesOffered: (input.servicesOffered ?? "").trim().slice(0, 200),
+    // Match rules optionalNullableString max (2000); form "Other: …" lists need room.
+    servicesOffered: (input.servicesOffered ?? "").trim().slice(0, 2000),
     email: (input.email ?? "").trim().slice(0, 320),
     slug: slug || undefined,
     status: "pending",
     autoApproved: false,
     appliedAt: input.appliedAt || new Date().toISOString(),
     listings: [],
+  };
+
+  /** Fields written on create / reopen — must stay inside firestore.rules allowlist. */
+  const writeFields = (): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
+      shopName: created.shopName,
+      sellerType: created.sellerType,
+      companyName: created.companyName,
+      servicesOffered: created.servicesOffered,
+      email: created.email,
+      status: "pending",
+      autoApproved: false,
+      appliedAt: created.appliedAt,
+    };
+    // Owner docs are uid-keyed; stamp uid for rules. Studio product ids are not auth uids.
+    if (!id.startsWith("studio-product-")) {
+      payload.uid = id;
+    }
+    if (created.slug) payload.slug = created.slug;
+    return payload;
   };
 
   const adminDb = getAdminFirestore();
@@ -646,35 +759,12 @@ export async function createStoredShopApplicationDetailed(
         // Full replace clears email dedupe / cancel fields so received mail can
         // send again and Admin shows Pending.
         if (existing.status === "cancelled") {
-          const payload: Record<string, unknown> = {
-            shopName: created.shopName,
-            sellerType: created.sellerType,
-            companyName: created.companyName,
-            servicesOffered: created.servicesOffered,
-            email: created.email,
-            status: "pending",
-            autoApproved: false,
-            appliedAt: created.appliedAt,
-            listings: [],
-          };
-          if (created.slug) payload.slug = created.slug;
-          await ref.set(payload);
+          await ref.set({ ...writeFields(), listings: [] });
           return { application: created, backend: "admin", existed: false };
         }
         return { application: existing, backend: "admin", existed: true };
       }
-      const payload: Record<string, unknown> = {
-        shopName: created.shopName,
-        sellerType: created.sellerType,
-        companyName: created.companyName,
-        servicesOffered: created.servicesOffered,
-        email: created.email,
-        status: "pending",
-        autoApproved: false,
-        appliedAt: created.appliedAt,
-      };
-      if (created.slug) payload.slug = created.slug;
-      await ref.create(payload);
+      await ref.create(writeFields());
       return { application: created, backend: "admin", existed: false };
     } catch (err) {
       const detail = err instanceof Error ? err.message : "admin_create_failed";
@@ -692,17 +782,18 @@ export async function createStoredShopApplicationDetailed(
     }
   }
 
-  const base = firestoreBase();
-  if (!base) {
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) {
     return {
       application: null,
       backend: "none",
       error:
-        firestoreConfigError() ??
+        firestoreConfigError(auth) ??
         configError("Firestore is not configured for shop applications."),
     };
   }
 
+  const payload = writeFields();
   const fields: Record<string, RestField> = {
     shopName: { stringValue: created.shopName },
     sellerType: { stringValue: created.sellerType },
@@ -713,10 +804,17 @@ export async function createStoredShopApplicationDetailed(
     autoApproved: { booleanValue: false },
     appliedAt: { stringValue: created.appliedAt },
   };
+  if (typeof payload.uid === "string") {
+    fields.uid = { stringValue: payload.uid };
+  }
   if (created.slug) {
     fields.slug = { stringValue: created.slug };
   }
-  const res = await fetch(`${base}&documentId=${encodeURIComponent(id)}`, {
+  const createUrl = restWithQuery(
+    endpoints.collection,
+    `documentId=${encodeURIComponent(id)}`
+  );
+  const res = await fetch(createUrl, {
     method: "POST",
     headers: restHeaders(auth),
     body: JSON.stringify({ fields }),
@@ -749,6 +847,16 @@ export async function createStoredShopApplicationDetailed(
     if (existing.status === "cancelled") {
       const reset = await resetCancelledShopApplicationRest(id, created, auth);
       if (!reset.ok) {
+        console.info(
+          "[seller-application] reopen denied fields",
+          summarizeShopApplicationWriteFields(payload, {
+            docId: id,
+            operation: "reopen",
+            projectId: endpoints.projectId,
+            usedApiKey: endpoints.usedApiKey,
+            hadAuth: hasRestAuth(auth),
+          })
+        );
         return {
           application: null,
           backend: "rest",
@@ -767,11 +875,21 @@ export async function createStoredShopApplicationDetailed(
     return { application: existing, backend: "rest", existed: true };
   }
   if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+    const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "create",
     });
+    console.info(
+      "[seller-application] create denied fields",
+      summarizeShopApplicationWriteFields(payload, {
+        docId: id,
+        operation: "create",
+        projectId: endpoints.projectId,
+        usedApiKey: endpoints.usedApiKey,
+        hadAuth: hasRestAuth(auth),
+      })
+    );
     console.error(
       `[seller-application] save failed reason=${error.reason}`,
       res.status,
@@ -809,12 +927,9 @@ export async function readStoredShopApplication(
     }
   }
 
-  const base = firestoreBase();
-  if (!base) return null;
-  const url = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(clean)}?key=`
-  );
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) return null;
+  const url = restDocUrl(endpoints.collection, clean);
   const res = await fetch(url, { headers: restHeaders(auth), cache: "no-store" });
   if (!res.ok) return null;
   const body = (await res.json()) as { fields?: Record<string, RestField> };
@@ -843,12 +958,9 @@ async function patchStudioTee(
       return false;
     }
   }
-  const base = firestoreBase();
-  if (!base) return false;
-  const url = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(STUDIO_TEE_ID)}?updateMask.fieldPaths=${field}&key=`
-  );
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) return false;
+  const url = restPatchUrl(endpoints.collection, STUDIO_TEE_ID, [field]);
   const res = await fetch(url, {
     method: "PATCH",
     headers: restHeaders(auth),
@@ -857,7 +969,7 @@ async function patchStudioTee(
     }),
   });
   if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+    const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "update",
@@ -991,7 +1103,11 @@ export async function cancelStoredShopApplication(opts: {
       email: opts.email?.trim() || "",
       shopName: "",
       alreadyCancelled: true,
-      backend: isFirebaseAdminConfigured() ? "admin" : firestoreBase() ? "rest" : "none",
+      backend: isFirebaseAdminConfigured()
+        ? "admin"
+        : buildRestEndpoints(auth)
+          ? "rest"
+          : "none",
     };
   }
 
@@ -1134,8 +1250,8 @@ export async function cancelStoredShopApplication(opts: {
     }
   }
 
-  const base = firestoreBase();
-  if (!base) {
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) {
     return {
       ok: false,
       id: resolved.id,
@@ -1144,7 +1260,7 @@ export async function cancelStoredShopApplication(opts: {
       alreadyCancelled: false,
       backend: "none",
       error:
-        firestoreConfigError() ??
+        firestoreConfigError(auth) ??
         configError("Firestore is not configured for shop applications."),
     };
   }
@@ -1181,10 +1297,12 @@ export async function cancelStoredShopApplication(opts: {
     };
   }
 
-  const url = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(resolved.id)}?updateMask.fieldPaths=status&updateMask.fieldPaths=cancelledAt&updateMask.fieldPaths=receivedEmailSentAt&updateMask.fieldPaths=approvalEmailSentAt&key=`
-  );
+  const url = restPatchUrl(endpoints.collection, resolved.id, [
+    "status",
+    "cancelledAt",
+    "receivedEmailSentAt",
+    "approvalEmailSentAt",
+  ]);
   const res = await fetch(url, {
     method: "PATCH",
     headers: restHeaders(auth),
@@ -1198,7 +1316,7 @@ export async function cancelStoredShopApplication(opts: {
     }),
   });
   if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+    const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "cancel",
@@ -1234,8 +1352,8 @@ async function resetCancelledShopApplicationRest(
   created: StoredShopApplication,
   auth?: ShopApplicationAuth | null
 ): Promise<{ ok: boolean; error?: ShopApplicationSaveError }> {
-  const base = firestoreBase();
-  if (!base) {
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) {
     return {
       ok: false,
       error: configError("Firestore is not configured for shop applications."),
@@ -1255,14 +1373,9 @@ async function resetCancelledShopApplicationRest(
     "receivedEmailSentAt",
     "approvalEmailSentAt",
   ];
+  if (!id.startsWith("studio-product-")) paths.push("uid");
   if (created.slug) paths.push("slug");
-  const mask = paths
-    .map((field) => `updateMask.fieldPaths=${encodeURIComponent(field)}`)
-    .join("&");
-  const url = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(id)}?${mask}&key=`
-  );
+  const url = restPatchUrl(endpoints.collection, id, paths);
   const fields: Record<string, RestField> = {
     shopName: { stringValue: created.shopName },
     sellerType: { stringValue: created.sellerType },
@@ -1277,6 +1390,9 @@ async function resetCancelledShopApplicationRest(
     receivedEmailSentAt: { nullValue: null },
     approvalEmailSentAt: { nullValue: null },
   };
+  if (!id.startsWith("studio-product-")) {
+    fields.uid = { stringValue: id };
+  }
   if (created.slug) {
     fields.slug = { stringValue: created.slug };
   }
@@ -1286,7 +1402,7 @@ async function resetCancelledShopApplicationRest(
     body: JSON.stringify({ fields }),
   });
   if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+    const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "update",
@@ -1347,12 +1463,9 @@ export async function approveStoredShopApplication(
     }
   }
 
-  const base = firestoreBase();
-  if (!base) return null;
-  const url = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(docId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedAt&key=`
-  );
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) return null;
+  const url = restPatchUrl(endpoints.collection, docId, ["status", "reviewedAt"]);
   const res = await fetch(url, {
     method: "PATCH",
     headers: restHeaders(auth),
@@ -1364,7 +1477,7 @@ export async function approveStoredShopApplication(
     }),
   });
   if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+    const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "update",
@@ -1404,12 +1517,11 @@ export async function markSellerApprovalEmailSent(
       return false;
     }
   }
-  const base = firestoreBase();
-  if (!base) return false;
-  const url = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(existing.id)}?updateMask.fieldPaths=approvalEmailSentAt&key=`
-  );
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) return false;
+  const url = restPatchUrl(endpoints.collection, existing.id, [
+    "approvalEmailSentAt",
+  ]);
   const res = await fetch(url, {
     method: "PATCH",
     headers: restHeaders(auth),
@@ -1420,7 +1532,7 @@ export async function markSellerApprovalEmailSent(
     }),
   });
   if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+    const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "update",
@@ -1464,12 +1576,11 @@ export async function markSellerReceivedEmailSent(
       return false;
     }
   }
-  const base = firestoreBase();
-  if (!base) return false;
-  const url = base.replace(
-    "/shopApplications?key=",
-    `/shopApplications/${encodeURIComponent(existing.id)}?updateMask.fieldPaths=receivedEmailSentAt&key=`
-  );
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) return false;
+  const url = restPatchUrl(endpoints.collection, existing.id, [
+    "receivedEmailSentAt",
+  ]);
   const res = await fetch(url, {
     method: "PATCH",
     headers: restHeaders(auth),
@@ -1480,7 +1591,7 @@ export async function markSellerReceivedEmailSent(
     }),
   });
   if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+    const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "update",

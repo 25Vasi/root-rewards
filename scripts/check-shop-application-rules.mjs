@@ -63,6 +63,7 @@ assert.ok(
 
 // Create fields written by createStoredShopApplicationDetailed
 for (const field of [
+  "uid",
   "shopName",
   "sellerType",
   "companyName",
@@ -77,6 +78,13 @@ for (const field of [
 }
 mustInclude(block, "status == 'pending'", "create requires pending");
 mustInclude(block, "autoApproved == false", "create requires autoApproved false");
+mustInclude(block, "createUidFieldOk", "create validates optional uid field");
+mustInclude(server, "usedApiKey", "REST omits browser API key when Bearer present");
+mustInclude(
+  server,
+  "summarizeShopApplicationWriteFields",
+  "denial diagnostics for rules-relevant fields"
+);
 
 // Cancel / reopen / approve / email flags
 mustInclude(block, "status == 'cancelled'", "cancel status");

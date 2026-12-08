@@ -60,8 +60,24 @@ Rules live in `firestore.rules` (deploy via `firebase.json`):
 - Default deny for all other paths
 
 ```bash
-firebase deploy --only firestore:rules
+npm run deploy:rules
+# equivalent: firebase deploy --only firestore:rules --project rootrewards-76775
 ```
+
+Project id is set in `.firebaserc` (`rootrewards-76775`). CI can deploy rules via `.github/workflows/deploy-firestore-rules.yml` when `FIREBASE_TOKEN` or `FIREBASE_SERVICE_ACCOUNT` is configured as a repo secret.
+
+### Recommended: Firebase Admin service account (Vercel)
+
+Seller application writes prefer the Admin SDK (bypasses security rules). Set this on Vercel for reliability:
+
+1. Firebase Console → Project settings → Service accounts → **Generate new private key** (downloads a JSON file).
+2. Open the JSON and minify to **one line** (or paste as-is; Vercel accepts multiline if you use the UI env editor carefully).
+3. Vercel project → Settings → Environment Variables → add `FIREBASE_SERVICE_ACCOUNT` = the full JSON string (Production + Preview as needed).
+4. Ensure `private_key` newlines survive: if the value uses literal `\n` escapes, the app rewrites them; if you paste real newlines inside JSON, keep valid JSON.
+5. Redeploy the Vercel project so the env var is available to serverless functions.
+6. Confirm with an admin-signed `GET /api/shop-applications/diagnostics` (`adminSdk.initOk: true`).
+
+Without a service account, the API falls back to Firestore REST with the caller’s Firebase ID token (and omits the browser API key from the URL so HTTP-referrer restrictions cannot block the request).
 
 Client helpers: `src/lib/validation.ts` (form checks) and `src/lib/rate-limit.ts` (browser cooldown simulation). Legal pages: `/privacy`, `/terms`.
 
@@ -73,6 +89,8 @@ Client helpers: `src/lib/validation.ts` (form checks) and `src/lib/rate-limit.ts
 | `npm run build` | Production build |
 | `npm run start` | Run production server |
 | `npm run lint` | ESLint |
+| `npm run test:rules` | Firestore rules unit tests (emulator) |
+| `npm run deploy:rules` | Deploy `firestore.rules` only |
 
 ## Project structure
 
