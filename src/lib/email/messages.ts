@@ -17,6 +17,7 @@ import {
   hireRequestDecisionEmailHtml,
   membershipSuccessEmailHtml,
   orderConfirmationEmailHtml,
+  sellerApplicationReceivedEmailHtml,
 } from "@/lib/email/templates";
 import type { ConfirmedOrder } from "@/lib/stripe/orders";
 
@@ -194,6 +195,29 @@ export async function sendAbandonedCartEmail(opts: {
     html: content.html,
     text: content.text,
     kind: "abandoned_cart",
+  });
+}
+
+/** Applicant confirmation after Become a Seller submit. */
+export async function sendSellerApplicationReceivedEmail(opts: {
+  to: string;
+  name?: string | null;
+  shopName: string;
+  sellerType: "individual" | "business";
+  servicesOffered?: string | null;
+}): Promise<EmailSendResult> {
+  const content = sellerApplicationReceivedEmailHtml({
+    name: opts.name,
+    shopName: opts.shopName,
+    sellerType: opts.sellerType,
+    servicesOffered: opts.servicesOffered,
+  });
+  return sendTransactionalEmail({
+    to: opts.to,
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    kind: "seller_application",
   });
 }
 

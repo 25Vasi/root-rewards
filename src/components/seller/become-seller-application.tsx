@@ -1,8 +1,11 @@
 "use client";
 
 import {
+  ArrowLeft,
+  ArrowRight,
   Briefcase,
   Building2,
+  Check,
   CheckCircle2,
   Leaf,
   Sparkles,
@@ -28,20 +31,145 @@ const OFFERING_OPTIONS = [
   "Products / goods",
 ] as const;
 
-const APPROVAL_STEPS = [
-  {
-    title: "You apply",
-    text: "Tell us who you are — solo professional or company — and what you’ll list.",
-  },
-  {
-    title: "We review",
-    text: "Admin reviews in Admin → Sellers. Shop goes live only after Approved.",
-  },
-  {
-    title: "You list & grow",
-    text: "Open your shop, add products or services, and earn while funding causes.",
-  },
-];
+const OTHER_LABEL = "Other";
+
+const FORM_STEPS = [
+  { id: 1, title: "About you" },
+  { id: 2, title: "Services & details" },
+] as const;
+
+type FormStep = 1 | 2;
+
+function parseInitialOfferings(raw?: string): {
+  selected: string[];
+  otherText: string;
+} {
+  if (!raw?.trim()) return { selected: [], otherText: "" };
+  const parts = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const selected: string[] = [];
+  let otherText = "";
+  for (const part of parts) {
+    const otherMatch = /^Other:\s*(.+)$/i.exec(part);
+    if (otherMatch) {
+      if (!selected.includes(OTHER_LABEL)) selected.push(OTHER_LABEL);
+      otherText = otherMatch[1].trim();
+      continue;
+    }
+    if (part.toLowerCase() === "other") {
+      if (!selected.includes(OTHER_LABEL)) selected.push(OTHER_LABEL);
+      continue;
+    }
+    selected.push(part);
+  }
+  return { selected, otherText };
+}
+
+function FieldLabel({
+  children,
+  htmlFor,
+  optional = false,
+  required = false,
+}: {
+  children: React.ReactNode;
+  htmlFor?: string;
+  optional?: boolean;
+  required?: boolean;
+}) {
+  return (
+    <label
+      htmlFor={htmlFor}
+      className="mb-1.5 block text-sm font-medium text-foreground"
+    >
+      {children}
+      {required ? (
+        <span className="text-destructive" aria-hidden>
+          {" "}
+          *
+        </span>
+      ) : null}
+      {optional ? (
+        <span className="font-normal text-foreground/70"> (optional)</span>
+      ) : null}
+    </label>
+  );
+}
+
+function FieldHint({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="mt-1.5 text-sm leading-relaxed text-foreground/75">
+      {children}
+    </p>
+  );
+}
+
+export function SellerApplicationProgress({
+  step,
+  done = false,
+}: {
+  step: FormStep;
+  done?: boolean;
+}) {
+  if (done) {
+    return (
+      <div className="mb-5">
+        <p className="text-sm font-semibold text-primary">Application received</p>
+        <div className="mt-2 flex items-center gap-2">
+          {FORM_STEPS.map((s) => (
+            <div key={s.id} className="flex flex-1 items-center gap-2">
+              <span className="flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                <Check className="size-3.5" aria-hidden />
+              </span>
+              <span className="hidden text-xs font-medium text-primary sm:inline">
+                {s.title}
+              </span>
+              {s.id < FORM_STEPS.length ? (
+                <span className="h-px flex-1 bg-primary/40" aria-hidden />
+              ) : null}
+            </div>
+          ))}
+          <span className="flex size-7 items-center justify-center rounded-full bg-emerald-700 text-white">
+            <CheckCircle2 className="size-3.5" aria-hidden />
+          </span>
+          <span className="hidden text-xs font-medium text-emerald-800 sm:inline">
+            Done
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mb-5">
+      <p className="text-sm font-semibold text-primary">
+        Step {step} of {FORM_STEPS.length}
+        <span className="font-normal text-foreground/70">
+          {" "}
+          · {FORM_STEPS[step - 1].title}
+        </span>
+      </p>
+      <div
+        className="mt-2 flex gap-2"
+        role="progressbar"
+        aria-valuenow={step}
+        aria-valuemin={1}
+        aria-valuemax={FORM_STEPS.length}
+        aria-label={`Step ${step} of ${FORM_STEPS.length}`}
+      >
+        {FORM_STEPS.map((s) => (
+          <div
+            key={s.id}
+            className={`h-1.5 flex-1 rounded-full ${
+              s.id <= step ? "bg-primary" : "bg-border"
+            }`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function BecomeSellerHero() {
   return (
@@ -96,11 +224,9 @@ export function BecomeSellerPathCards({
   return (
     <fieldset className="space-y-3">
       <legend className="mb-1 text-sm font-semibold text-primary">
-        1. How do you sell?
+        How do you sell? <span className="text-destructive">*</span>
       </legend>
-      <p className="text-xs text-muted-foreground">
-        Pick one — you can refine details after approval.
-      </p>
+      <FieldHint>Pick one — you can refine details after approval.</FieldHint>
       <div className="grid gap-3 sm:grid-cols-2">
         {options.map((opt) => {
           const Icon = opt.icon;
@@ -110,6 +236,7 @@ export function BecomeSellerPathCards({
               key={opt.value}
               type="button"
               onClick={() => onSelect(opt.value)}
+              aria-pressed={selected}
               className={`rounded-2xl border p-4 text-left transition-all ${
                 selected
                   ? "border-primary bg-primary/5 shadow-sm ring-2 ring-primary/20"
@@ -130,14 +257,12 @@ export function BecomeSellerPathCards({
                   <p className="font-heading text-base font-semibold text-primary">
                     {opt.label}
                   </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {opt.hint}
-                  </p>
+                  <p className="mt-0.5 text-sm text-foreground/75">{opt.hint}</p>
                   <ul className="mt-3 space-y-1">
                     {opt.points.map((p) => (
                       <li
                         key={p}
-                        className="flex items-center gap-1.5 text-xs text-foreground/80"
+                        className="flex items-center gap-1.5 text-sm text-foreground/80"
                       >
                         <CheckCircle2 className="size-3.5 shrink-0 text-emerald-700" />
                         {p}
@@ -154,13 +279,174 @@ export function BecomeSellerPathCards({
   );
 }
 
+function OfferingPicker({
+  selected,
+  otherText,
+  onToggle,
+  onOtherTextChange,
+  required,
+}: {
+  selected: string[];
+  otherText: string;
+  onToggle: (label: string) => void;
+  onOtherTextChange: (value: string) => void;
+  required: boolean;
+}) {
+  const otherOn = selected.includes(OTHER_LABEL);
+
+  return (
+    <div>
+      <FieldLabel required={required} optional={!required}>
+        Services &amp; offerings
+      </FieldLabel>
+      <FieldHint>
+        Tap every category that fits. Choose Other if yours isn’t listed.
+      </FieldHint>
+      <div
+        className="mt-3 grid gap-2 sm:grid-cols-2"
+        role="group"
+        aria-label="Services and offerings"
+      >
+        {OFFERING_OPTIONS.map((opt) => {
+          const on = selected.includes(opt);
+          return (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => onToggle(opt)}
+              aria-pressed={on}
+              className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-left text-sm font-medium transition-colors ${
+                on
+                  ? "border-primary bg-primary/5 text-primary ring-1 ring-primary/25"
+                  : "border-input bg-background text-foreground hover:border-primary/40 hover:bg-muted/30"
+              }`}
+            >
+              <span
+                className={`flex size-5 shrink-0 items-center justify-center rounded-md border ${
+                  on
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-input bg-background"
+                }`}
+                aria-hidden
+              >
+                {on ? <Check className="size-3.5" /> : null}
+              </span>
+              {opt}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => onToggle(OTHER_LABEL)}
+          aria-pressed={otherOn}
+          className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-left text-sm font-medium transition-colors sm:col-span-2 ${
+            otherOn
+              ? "border-primary bg-primary/5 text-primary ring-1 ring-primary/25"
+              : "border-input bg-background text-foreground hover:border-primary/40 hover:bg-muted/30"
+          }`}
+        >
+          <span
+            className={`flex size-5 shrink-0 items-center justify-center rounded-md border ${
+              otherOn
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-input bg-background"
+            }`}
+            aria-hidden
+          >
+            {otherOn ? <Check className="size-3.5" /> : null}
+          </span>
+          Other
+        </button>
+      </div>
+      {otherOn ? (
+        <div className="mt-3">
+          <FieldLabel htmlFor="other-offering" required>
+            Describe your other offering
+          </FieldLabel>
+          <input
+            id="other-offering"
+            required
+            value={otherText}
+            onChange={(e) => onOtherTextChange(e.target.value)}
+            placeholder="e.g. Zero-waste catering, bike repair pop-ups"
+            className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+          />
+          <FieldHint>
+            We’ll include this in your application and admin review.
+          </FieldHint>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function BecomeSellerApplicationConfirmation({
+  shopName,
+  applicantEmail,
+}: {
+  shopName: string;
+  applicantEmail?: string | null;
+}) {
+  return (
+    <div className="space-y-5">
+      <SellerApplicationProgress step={2} done />
+      <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-5">
+        <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-gold/25">
+          <CheckCircle2 className="size-6 text-primary" />
+        </div>
+        <p className="font-heading text-lg font-semibold text-primary">
+          Application received
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-foreground/85">
+          Thanks — we received your application for{" "}
+          <strong>{shopName}</strong>
+          {applicantEmail ? (
+            <>
+              . Confirmation details go to{" "}
+              <strong>{applicantEmail}</strong>
+            </>
+          ) : null}
+          .
+        </p>
+        <p className="mt-3 text-sm font-medium text-primary">What happens next</p>
+        <ol className="mt-2 space-y-2 text-sm leading-relaxed text-foreground/85">
+          <li>
+            1. Our team reviews your application in Admin → Sellers — usually
+            within <strong>1–3 business days</strong>.
+          </li>
+          <li>
+            2. We’ll email{" "}
+            {applicantEmail ? <strong>{applicantEmail}</strong> : "you"} when
+            your shop is approved — no self-approve in production.
+          </li>
+          <li>
+            3. Once approved, open your shop and list products, services, or
+            hire.
+          </li>
+        </ol>
+        <p className="mt-4 text-sm text-foreground/75">
+          You should also get a short “application received” email shortly.
+          Check spam if it doesn’t arrive within a few minutes.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function BecomeSellerApplicationForm({
   onSubmit,
   initial,
 }: {
-  onSubmit: (application: SellerApplicationInput) => void;
+  onSubmit: (application: SellerApplicationInput) => void | Promise<void>;
   initial?: Partial<SellerApplicationInput>;
 }) {
+  const parsedOfferings = useMemo(
+    () => parseInitialOfferings(initial?.servicesOffered),
+    [initial?.servicesOffered]
+  );
+
+  const [step, setStep] = useState<FormStep>(1);
+  const [submitting, setSubmitting] = useState(false);
   const [sellerType, setSellerType] = useState<SellerType | null>(
     initial?.sellerType ?? null
   );
@@ -173,21 +459,27 @@ export function BecomeSellerApplicationForm({
   const [professionalBackground, setProfessionalBackground] = useState(
     initial?.professionalBackground ?? ""
   );
-  const [selectedOfferings, setSelectedOfferings] = useState<string[]>(() =>
-    (initial?.servicesOffered ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
+  const [selectedOfferings, setSelectedOfferings] = useState<string[]>(
+    () => parsedOfferings.selected
+  );
+  const [otherOfferingText, setOtherOfferingText] = useState(
+    () => parsedOfferings.otherText
   );
   const [error, setError] = useState<string | null>(null);
 
   const isIndividual = sellerType === "individual";
   const isBusiness = sellerType === "business";
 
-  const servicesOffered = useMemo(
-    () => selectedOfferings.join(", "),
-    [selectedOfferings]
-  );
+  const servicesOffered = useMemo(() => {
+    const labels = selectedOfferings.map((label) => {
+      if (label === OTHER_LABEL) {
+        const detail = otherOfferingText.trim();
+        return detail ? `Other: ${detail}` : OTHER_LABEL;
+      }
+      return label;
+    });
+    return labels.join(", ");
+  }, [selectedOfferings, otherOfferingText]);
 
   function toggleOffering(label: string) {
     setSelectedOfferings((prev) =>
@@ -195,51 +487,103 @@ export function BecomeSellerApplicationForm({
     );
   }
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function validateStep1(): string | null {
     if (!sellerType) {
-      setError("Please choose Individual / Self-Employed or Business / Company.");
+      return "Please choose Individual / Self-Employed or Business / Company.";
+    }
+    const resolvedShop =
+      (isIndividual
+        ? tradingName.trim() || shopName.trim()
+        : companyName.trim() || shopName.trim()) || "";
+    if (!resolvedShop) {
+      return isIndividual
+        ? "Add your trading name so shoppers know who you are."
+        : "Add your company or brand name.";
+    }
+    if (!bio.trim()) {
+      return "A short bio helps shoppers trust you — one or two sentences is enough.";
+    }
+    return null;
+  }
+
+  function validateStep2(): string | null {
+    if (isIndividual && selectedOfferings.length === 0) {
+      return "Select at least one service or product offering.";
+    }
+    if (
+      selectedOfferings.includes(OTHER_LABEL) &&
+      !otherOfferingText.trim()
+    ) {
+      return "Describe your Other offering, or uncheck Other.";
+    }
+    return null;
+  }
+
+  function goNext() {
+    const stepError = validateStep1();
+    if (stepError) {
+      setError(stepError);
       return;
     }
+    setError(null);
+    setStep(2);
+  }
+
+  function goBack() {
+    setError(null);
+    setStep(1);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (step !== 2) {
+      goNext();
+      return;
+    }
+
+    const step1Error = validateStep1();
+    if (step1Error) {
+      setError(step1Error);
+      setStep(1);
+      return;
+    }
+    const step2Error = validateStep2();
+    if (step2Error) {
+      setError(step2Error);
+      return;
+    }
+    if (!sellerType) return;
 
     const resolvedShop =
       (isIndividual
         ? tradingName.trim() || shopName.trim()
         : companyName.trim() || shopName.trim()) || "";
 
-    if (!resolvedShop) {
-      setError(
-        isIndividual
-          ? "Add your trading name so shoppers know who you are."
-          : "Add your company or brand name."
-      );
-      return;
-    }
-
-    if (isIndividual && selectedOfferings.length === 0) {
-      setError("Select at least one service or product offering.");
-      return;
-    }
-
-    if (!bio.trim()) {
-      setError("A short bio helps shoppers trust you — one or two sentences is enough.");
-      return;
-    }
-
     setError(null);
-    onSubmit({
-      sellerType,
-      shopName: resolvedShop,
-      bio,
-      story,
-      location,
-      tradingName: isIndividual ? tradingName.trim() || resolvedShop : undefined,
-      servicesOffered: servicesOffered || undefined,
-      professionalBackground: isIndividual
-        ? professionalBackground
-        : undefined,
-      companyName: isBusiness ? companyName.trim() || resolvedShop : undefined,
-    });
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        sellerType,
+        shopName: resolvedShop,
+        bio,
+        story,
+        location,
+        tradingName: isIndividual
+          ? tradingName.trim() || resolvedShop
+          : undefined,
+        servicesOffered: servicesOffered || undefined,
+        professionalBackground: isIndividual
+          ? professionalBackground
+          : undefined,
+        companyName: isBusiness
+          ? companyName.trim() || resolvedShop
+          : undefined,
+      });
+      // Parent flips to the pending confirmation screen (Step done).
+    } catch {
+      setError("Something went wrong submitting your application. Please try again.");
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -253,224 +597,225 @@ export function BecomeSellerApplicationForm({
         </div>
         <CardTitle className="font-heading">Tell us about your practice</CardTitle>
         <CardDescription>
-          Takes a couple of minutes. Solo professionals and companies use the
-          same friendly review — we just ask for the right details.
+          Two short steps. Solo professionals and companies use the same
+          friendly review — we just ask for the right details.
         </CardDescription>
       </CardHeader>
       <CardContent className="pt-6">
+        <SellerApplicationProgress step={step} />
         <form className="space-y-6" onSubmit={handleSubmit}>
-          <BecomeSellerPathCards
-            sellerType={sellerType}
-            onSelect={(type) => {
-              setSellerType(type);
-              setError(null);
-            }}
-          />
+          {step === 1 ? (
+            <div className="space-y-5">
+              <BecomeSellerPathCards
+                sellerType={sellerType}
+                onSelect={(type) => {
+                  setSellerType(type);
+                  setError(null);
+                }}
+              />
 
-          {sellerType && (
-            <div className="space-y-4 border-t border-border/60 pt-6">
+              {sellerType ? (
+                <div className="space-y-4 border-t border-border/60 pt-5">
+                  <div>
+                    <p className="text-sm font-semibold text-primary">
+                      {isIndividual
+                        ? "Your self-employed profile"
+                        : "Your company profile"}
+                    </p>
+                    <FieldHint>
+                      {isIndividual
+                        ? "Trading name and a little about your practice."
+                        : "Brand details shoppers will see on your public shop."}
+                    </FieldHint>
+                  </div>
+
+                  {isIndividual ? (
+                    <div>
+                      <FieldLabel htmlFor="trading-name" required>
+                        Trading name
+                      </FieldLabel>
+                      <input
+                        id="trading-name"
+                        required
+                        value={tradingName}
+                        onChange={(e) => setTradingName(e.target.value)}
+                        placeholder="e.g. Leaf Counsel, River Studio"
+                        className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                      />
+                      <FieldHint>
+                        The name customers see — your practice, not necessarily
+                        a registered company. Example: Leaf Counsel.
+                      </FieldHint>
+                    </div>
+                  ) : (
+                    <div>
+                      <FieldLabel htmlFor="company-name" required>
+                        Company / brand name
+                      </FieldLabel>
+                      <input
+                        id="company-name"
+                        required
+                        value={companyName}
+                        onChange={(e) => setCompanyName(e.target.value)}
+                        placeholder="e.g. GreenNest Co."
+                        className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                      />
+                      <FieldHint>
+                        Your public shop name. Example: GreenNest Co.
+                      </FieldHint>
+                    </div>
+                  )}
+
+                  <div>
+                    <FieldLabel htmlFor="bio" required>
+                      Short bio
+                    </FieldLabel>
+                    <textarea
+                      id="bio"
+                      rows={2}
+                      required
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      placeholder={
+                        isIndividual
+                          ? "One line that captures your eco mission as a solo practice"
+                          : "One line that captures your brand’s eco mission"
+                      }
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                    <FieldHint>
+                      One or two sentences shoppers see first. Example: “I help
+                      local makers cut packaging waste.”
+                    </FieldHint>
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="story" optional>
+                      Your story
+                    </FieldLabel>
+                    <textarea
+                      id="story"
+                      rows={4}
+                      value={story}
+                      onChange={(e) => setStory(e.target.value)}
+                      placeholder="Why you started, who you serve, the change you want to grow…"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                    <FieldHint>
+                      Why you started and who you serve. Example: “After years
+                      in fashion, I rebuild textiles into everyday gear.”
+                    </FieldHint>
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="location" optional>
+                      Location
+                    </FieldLabel>
+                    <input
+                      id="location"
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
+                      placeholder="e.g. Lea Valley, East London · pickup or local delivery"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                    <FieldHint>
+                      Neighbourhood or delivery area. Example: Lea Valley, East
+                      London · pickup or local delivery.
+                    </FieldHint>
+                  </div>
+
+                  {isIndividual ? (
+                    <div>
+                      <FieldLabel htmlFor="background" optional>
+                        Professional background
+                      </FieldLabel>
+                      <textarea
+                        id="background"
+                        rows={3}
+                        value={professionalBackground}
+                        onChange={(e) =>
+                          setProfessionalBackground(e.target.value)
+                        }
+                        placeholder="Credentials, years of practice, who you typically help…"
+                        className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                      />
+                      <FieldHint>
+                        Credentials or years of practice. Example: “8 years
+                        advising regenerative farms on contracts.”
+                      </FieldHint>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-5">
               <div>
                 <p className="text-sm font-semibold text-primary">
-                  2.{" "}
-                  {isIndividual
-                    ? "Your self-employed profile"
-                    : "Your company profile"}
+                  What will you offer?
                 </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {isIndividual
-                    ? "Trading name, what you offer, and a little background."
-                    : "Brand details shoppers will see on your public shop."}
-                </p>
+                <FieldHint>
+                  Select every service or product type you plan to list. You can
+                  change this after approval.
+                </FieldHint>
               </div>
 
-              {isIndividual ? (
-                <>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Trading name <span className="text-destructive">*</span>
-                    </label>
-                    <input
-                      required
-                      value={tradingName}
-                      onChange={(e) => setTradingName(e.target.value)}
-                      placeholder="e.g. Leaf Counsel, River Studio"
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      The name customers see — your practice, not necessarily a
-                      registered company.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="mb-2 block text-xs font-medium text-muted-foreground">
-                      Services &amp; offerings{" "}
-                      <span className="text-destructive">*</span>
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      {OFFERING_OPTIONS.map((opt) => {
-                        const on = selectedOfferings.includes(opt);
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => toggleOffering(opt)}
-                            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                              on
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-input bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Professional background
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={professionalBackground}
-                      onChange={(e) =>
-                        setProfessionalBackground(e.target.value)
-                      }
-                      placeholder="Credentials, years of practice, who you typically help…"
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                </>
-              ) : (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Company / brand name{" "}
-                    <span className="text-destructive">*</span>
-                  </label>
-                  <input
-                    required
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="e.g. GreenNest Co."
-                    className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                  Short bio <span className="text-destructive">*</span>
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  placeholder={
-                    isIndividual
-                      ? "One line that captures your eco mission as a solo practice"
-                      : "One line that captures your brand’s eco mission"
-                  }
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                  Your story
-                </label>
-                <textarea
-                  rows={4}
-                  value={story}
-                  onChange={(e) => setStory(e.target.value)}
-                  placeholder="Why you started, who you serve, the change you want to grow…"
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                  Location
-                </label>
-                <input
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="e.g. Lea Valley, East London · pickup or local delivery"
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                />
-              </div>
-
-              {isBusiness && (
-                <div>
-                  <label className="mb-2 block text-xs font-medium text-muted-foreground">
-                    What will you list? (optional)
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {OFFERING_OPTIONS.map((opt) => {
-                      const on = selectedOfferings.includes(opt);
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          onClick={() => toggleOffering(opt)}
-                          className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                            on
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-input bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                          }`}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              <OfferingPicker
+                selected={selectedOfferings}
+                otherText={otherOfferingText}
+                onToggle={toggleOffering}
+                onOtherTextChange={setOtherOfferingText}
+                required={isIndividual}
+              />
             </div>
           )}
 
-          {error && (
-            <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          {error ? (
+            <p
+              className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+              role="alert"
+            >
               {error}
             </p>
-          )}
+          ) : null}
 
-          <div className="space-y-3 border-t border-border/60 pt-4">
-            <p className="text-sm font-semibold text-primary">
-              3. What happens next
-            </p>
-            <ol className="grid gap-3 sm:grid-cols-3">
-              {APPROVAL_STEPS.map((step, i) => (
-                <li
-                  key={step.title}
-                  className="rounded-xl border border-border/70 bg-muted/20 p-3"
-                >
-                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800/80">
-                    Step {i + 1}
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-primary">
-                    {step.title}
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    {step.text}
-                  </p>
-                </li>
-              ))}
-            </ol>
-            <Button
-              type="submit"
-              className="w-full gap-2"
-              disabled={!sellerType}
-            >
-              <Briefcase className="size-4" />
-              Submit seller application
-            </Button>
-            <p className="text-center text-xs text-muted-foreground">
-              Free to apply. We&apos;ll email when your shop is approved.
-            </p>
+          <div className="flex flex-col gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center">
+            {step === 2 ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="gap-2 sm:w-auto"
+                onClick={goBack}
+                disabled={submitting}
+              >
+                <ArrowLeft className="size-4" />
+                Back
+              </Button>
+            ) : null}
+            {step === 1 ? (
+              <Button
+                type="button"
+                className="w-full gap-2 sm:ml-auto sm:w-auto"
+                disabled={!sellerType}
+                onClick={goNext}
+              >
+                Next
+                <ArrowRight className="size-4" />
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                className="w-full gap-2 sm:ml-auto sm:w-auto"
+                disabled={submitting}
+              >
+                <Briefcase className="size-4" />
+                {submitting ? "Submitting…" : "Submit seller application"}
+              </Button>
+            )}
           </div>
+          <p className="text-center text-sm text-foreground/75">
+            Free to apply. We&apos;ll email when your shop is approved.
+          </p>
         </form>
       </CardContent>
     </Card>

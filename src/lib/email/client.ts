@@ -145,3 +145,74 @@ export async function requestHireDecisionEmail(opts: {
     return { ok: false, error: "Could not send that email." };
   }
 }
+
+export async function requestSellerApplicationEmail(opts: {
+  email: string;
+  name?: string | null;
+  shopName: string;
+  sellerType: "individual" | "business";
+  servicesOffered?: string | null;
+}): Promise<{
+  ok: boolean;
+  mode?: "live" | "demo";
+  id?: string;
+  error?: string;
+}> {
+  const to = opts.email.trim().toLowerCase();
+  console.info(
+    `[seller-application-email] client-request ${JSON.stringify({
+      to,
+      shopName: opts.shopName,
+      sellerType: opts.sellerType,
+    })}`
+  );
+  try {
+    const res = await fetch("/api/email/seller-application", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({
+        email: to,
+        name: opts.name ?? undefined,
+        shopName: opts.shopName,
+        sellerType: opts.sellerType,
+        servicesOffered: opts.servicesOffered ?? undefined,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      mode?: "live" | "demo";
+      id?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      console.warn(
+        `[seller-application-email] client-failed ${JSON.stringify({
+          to,
+          status: res.status,
+          message: data.error ?? null,
+        })}`
+      );
+      return {
+        ok: false,
+        error: data.error ?? "Seller application email failed.",
+      };
+    }
+    console.info(
+      `[seller-application-email] client-complete ${JSON.stringify({
+        to,
+        mode: data.mode ?? null,
+        id: data.id ?? null,
+      })}`
+    );
+    return { ok: true, mode: data.mode, id: data.id };
+  } catch (err) {
+    console.warn(
+      `[seller-application-email] client-error ${JSON.stringify({
+        to,
+        message: err instanceof Error ? err.message : "network",
+      })}`
+    );
+    return { ok: false, error: "Seller application email failed." };
+  }
+}

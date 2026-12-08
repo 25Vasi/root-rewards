@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { useAuth } from "@/contexts/auth-context";
+import { requestSellerApplicationEmail } from "@/lib/email/client";
 import {
   deleteAdminCatalogProduct,
   saveSellerFirstPartyListing,
@@ -63,7 +64,7 @@ interface SellerContextValue {
   /** All seller profiles (for admin moderation) */
   allSellers: SellerProfile[];
   refreshSellers: () => void;
-  applyAsSeller: (application: SellerApplicationInput) => void;
+  applyAsSeller: (application: SellerApplicationInput) => Promise<void>;
   updateSellerProfile: (fields: {
     shopName?: string;
     bio?: string;
@@ -573,7 +574,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const applyAsSeller = useCallback(
-    (application: SellerApplicationInput) => {
+    async (application: SellerApplicationInput) => {
       if (!user) return;
       const all = loadAllSellers();
       const existing = all[user.uid];
@@ -649,6 +650,27 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       }).catch((err) => {
         console.warn("[seller] Shop application was not saved", err);
       });
+
+      // Await Resend confirmation; never fail the application if email fails.
+      if (profile.email) {
+        try {
+          const mail = await requestSellerApplicationEmail({
+            email: profile.email,
+            name: user.displayName ?? profile.shopName,
+            shopName: profile.shopName,
+            sellerType: profile.sellerType ?? "business",
+            servicesOffered: profile.servicesOffered ?? null,
+          });
+          if (!mail.ok) {
+            console.warn("[email] seller-application failed", {
+              to: profile.email,
+              error: mail.error,
+            });
+          }
+        } catch (err) {
+          console.warn("[email] seller-application failed", err);
+        }
+      }
     },
     [user, persistCurrent]
   );
