@@ -257,8 +257,9 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.autoApproved == false;
 
-      // Soft-launch: status/reviewedAt + email dedupe fields are written by the
-      // Next.js API (Firestore REST + API key). Redeploy rules after this change:
+      // Soft-launch: status/reviewedAt + email dedupe fields + applicant cancel
+      // are written by the Next.js API (Admin SDK preferred; REST + API key
+      // fallback). Redeploy rules after this change:
       //   firebase deploy --only firestore:rules
       allow update: if !isExistingShopId() && (
         (
@@ -266,6 +267,29 @@ service cloud.firestore {
           && request.resource.data.status == 'approved'
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['status', 'reviewedAt'])
+        )
+        || (
+          // Applicant cancel (Pending only). Clears email dedupe so re-apply works.
+          resource.data.status == 'pending'
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly([
+                'status',
+                'cancelledAt',
+                'receivedEmailSentAt',
+                'approvalEmailSentAt'
+              ])
+          && request.resource.data.cancelledAt is string
+          && request.resource.data.cancelledAt.size() > 0
+          && request.resource.data.cancelledAt.size() <= 40
+        )
+        || (
+          // Re-open a cancelled application as a fresh Pending submit.
+          resource.data.status == 'cancelled'
+          && request.resource.data.status == 'pending'
+          && request.resource.data.autoApproved == false
+          && request.resource.data.shopName is string
+          && request.resource.data.shopName.size() > 0
         )
         || (
           resource.data.status == 'approved'

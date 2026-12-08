@@ -1,5 +1,7 @@
 import "server-only";
 
+import { FieldValue } from "firebase-admin/firestore";
+
 import {
   getAdminFirestore,
   getFirebaseAdminInitError,
@@ -17,6 +19,8 @@ export type StoredShopListing = {
   stock: number;
 };
 
+export type StoredShopApplicationStatus = "pending" | "approved" | "cancelled";
+
 export type StoredShopApplication = {
   id: string;
   shopName: string;
@@ -26,10 +30,11 @@ export type StoredShopApplication = {
   email: string;
   /** Shop slug when document id is the Firebase uid (or legacy slug id). */
   slug?: string;
-  status: "pending" | "approved";
+  status: StoredShopApplicationStatus;
   autoApproved: false;
   appliedAt: string;
   reviewedAt?: string;
+  cancelledAt?: string;
   approvalEmailSentAt?: string;
   receivedEmailSentAt?: string;
   listings: StoredShopListing[];
@@ -73,6 +78,7 @@ type RestField = {
   booleanValue?: boolean;
   doubleValue?: number;
   integerValue?: string;
+  nullValue?: null;
   arrayValue?: { values?: RestField[] };
   mapValue?: { fields?: Record<string, RestField> };
 };
@@ -130,9 +136,19 @@ function fromAdminData(
   if (!shopName) return null;
   const rawStatus =
     typeof data.status === "string" ? data.status.trim().toLowerCase() : "";
-  const status: "pending" | "approved" =
-    rawStatus === "approved" ? "approved" : "pending";
-  if (rawStatus && rawStatus !== "pending" && rawStatus !== "approved") {
+  const status: StoredShopApplicationStatus =
+    rawStatus === "approved"
+      ? "approved"
+      : rawStatus === "cancelled" || rawStatus === "canceled"
+        ? "cancelled"
+        : "pending";
+  if (
+    rawStatus &&
+    rawStatus !== "pending" &&
+    rawStatus !== "approved" &&
+    rawStatus !== "cancelled" &&
+    rawStatus !== "canceled"
+  ) {
     return null;
   }
   const sellerType = data.sellerType === "individual" ? "individual" : "business";
@@ -184,6 +200,12 @@ function fromAdminData(
       typeof data.reviewedAt === "string" && data.reviewedAt
         ? data.reviewedAt
         : undefined,
+    cancelledAt:
+      typeof data.cancelledAt === "string" && data.cancelledAt
+        ? data.cancelledAt
+        : typeof data.canceledAt === "string" && data.canceledAt
+          ? data.canceledAt
+          : undefined,
     approvalEmailSentAt:
       typeof data.approvalEmailSentAt === "string" && data.approvalEmailSentAt
         ? data.approvalEmailSentAt
@@ -249,13 +271,27 @@ function toStored(
   if (!shopName) return null;
   const rawStatus = restString(fields, "status").trim().toLowerCase();
   // Treat missing/unknown status as pending so older docs still list for Admin.
-  const status: "pending" | "approved" =
-    rawStatus === "approved" ? "approved" : "pending";
-  if (rawStatus && rawStatus !== "pending" && rawStatus !== "approved") {
+  const status: StoredShopApplicationStatus =
+    rawStatus === "approved"
+      ? "approved"
+      : rawStatus === "cancelled" || rawStatus === "canceled"
+        ? "cancelled"
+        : "pending";
+  if (
+    rawStatus &&
+    rawStatus !== "pending" &&
+    rawStatus !== "approved" &&
+    rawStatus !== "cancelled" &&
+    rawStatus !== "canceled"
+  ) {
     return null;
   }
   const sellerType = restString(fields, "sellerType");
   const reviewedAt = restString(fields, "reviewedAt") || undefined;
+  const cancelledAt =
+    restString(fields, "cancelledAt") ||
+    restString(fields, "canceledAt") ||
+    undefined;
   const approvalEmailSentAt =
     restString(fields, "approvalEmailSentAt") || undefined;
   const receivedEmailSentAt =
@@ -273,6 +309,7 @@ function toStored(
     autoApproved: false,
     appliedAt: restString(fields, "appliedAt") || new Date().toISOString(),
     reviewedAt,
+    cancelledAt: cancelledAt || undefined,
     approvalEmailSentAt,
     receivedEmailSentAt,
     listings: restListings(fields),
@@ -474,6 +511,25 @@ export async function createStoredShopApplicationDetailed(input: {
             existed: true,
           };
         }
+        // Cancelled apps must not block a fresh application for the same uid.
+        // Full replace clears email dedupe / cancel fields so received mail can
+        // send again and Admin shows Pending.
+        if (existing.status === "cancelled") {
+          const payload: Record<string, unknown> = {
+            shopName: created.shopName,
+            sellerType: created.sellerType,
+            companyName: created.companyName,
+            servicesOffered: created.servicesOffered,
+            email: created.email,
+            status: "pending",
+            autoApproved: false,
+            appliedAt: created.appliedAt,
+            listings: [],
+          };
+          if (created.slug) payload.slug = created.slug;
+          await ref.set(payload);
+          return { application: created, backend: "admin", existed: false };
+        }
         return { application: existing, backend: "admin", existed: true };
       }
       const payload: Record<string, unknown> = {
@@ -557,6 +613,20 @@ export async function createStoredShopApplicationDetailed(input: {
         backend: "rest",
         existed: true,
       };
+    }
+    if (existing.status === "cancelled") {
+      const reset = await resetCancelledShopApplicationRest(id, created);
+      if (!reset) {
+        return {
+          application: null,
+          backend: "rest",
+          error: {
+            code: "write_failed",
+            message: "Could not reopen a cancelled shop application.",
+          },
+        };
+      }
+      return { application: created, backend: "rest", existed: false };
     }
     // Re-apply / duplicate create — return existing so email dedupe can run.
     return { application: existing, backend: "rest", existed: true };
@@ -709,6 +779,354 @@ export async function findStoredShopApplication(opts: {
     if (byName) return byName;
   }
   return null;
+}
+
+export type CancelShopApplicationResult = {
+  ok: boolean;
+  id: string;
+  email: string;
+  shopName: string;
+  alreadyCancelled: boolean;
+  /** Present when cancel is refused because the app was already decided. */
+  conflictStatus?: "approved" | "rejected" | string;
+  backend: "admin" | "rest" | "none";
+  error?: ShopApplicationSaveError;
+};
+
+/**
+ * Applicant cancel: only while Pending. Approved/rejected cannot be cancelled.
+ * Soft-cancel keeps the doc with status=cancelled and clears email dedupe flags
+ * so a later re-apply for the same uid can send received mail again.
+ */
+export async function cancelStoredShopApplication(opts: {
+  applicantUid: string;
+  email?: string | null;
+  slug?: string | null;
+}): Promise<CancelShopApplicationResult> {
+  const uidClean = cleanApplicationId(opts.applicantUid);
+  if (!uidClean || DEMO_SHOP_IDS.has(uidClean)) {
+    return {
+      ok: false,
+      id: uidClean,
+      email: opts.email?.trim() || "",
+      shopName: "",
+      alreadyCancelled: false,
+      backend: "none",
+      error: {
+        code: "invalid_input",
+        message: "Missing applicant id.",
+      },
+    };
+  }
+
+  const resolved =
+    (await readStoredShopApplication(uidClean)) ??
+    (await findStoredShopApplication({
+      id: uidClean,
+      slug: opts.slug,
+      email: opts.email,
+    }));
+
+  if (!resolved) {
+    // Already gone — treat as cancelled so repeated clicks are idempotent.
+    return {
+      ok: true,
+      id: uidClean,
+      email: opts.email?.trim() || "",
+      shopName: "",
+      alreadyCancelled: true,
+      backend: isFirebaseAdminConfigured() ? "admin" : firestoreBase() ? "rest" : "none",
+    };
+  }
+
+  // Ownership: uid-keyed docs, or legacy slug docs that match the applicant email.
+  const email = (opts.email ?? "").trim().toLowerCase();
+  const ownsById = resolved.id === uidClean;
+  const ownsByEmail =
+    Boolean(email) && resolved.email.trim().toLowerCase() === email;
+  if (!ownsById && !ownsByEmail) {
+    return {
+      ok: false,
+      id: resolved.id,
+      email: resolved.email,
+      shopName: resolved.shopName,
+      alreadyCancelled: false,
+      backend: "none",
+      error: {
+        code: "permission_denied",
+        message: "You can only cancel your own seller application.",
+      },
+    };
+  }
+
+  if (resolved.status === "cancelled") {
+    return {
+      ok: true,
+      id: resolved.id,
+      email: resolved.email,
+      shopName: resolved.shopName,
+      alreadyCancelled: true,
+      backend: isFirebaseAdminConfigured() ? "admin" : "rest",
+    };
+  }
+
+  if (resolved.status !== "pending") {
+    return {
+      ok: false,
+      id: resolved.id,
+      email: resolved.email,
+      shopName: resolved.shopName,
+      alreadyCancelled: false,
+      conflictStatus: resolved.status,
+      backend: "none",
+      error: {
+        code: "write_failed",
+        message:
+          resolved.status === "approved"
+            ? "This application was already approved and cannot be cancelled."
+            : "Only pending applications can be cancelled.",
+      },
+    };
+  }
+
+  const cancelledAt = new Date().toISOString();
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      const ref = adminDb.collection("shopApplications").doc(resolved.id);
+      // Transaction avoids racing an admin approve with the applicant cancel.
+      const outcome = await adminDb.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) {
+          return { kind: "missing" as const };
+        }
+        const current = fromAdminData(
+          resolved.id,
+          snap.data() as Record<string, unknown>
+        );
+        if (!current || current.status === "cancelled") {
+          return { kind: "already" as const, current };
+        }
+        if (current.status !== "pending") {
+          return { kind: "conflict" as const, current };
+        }
+        tx.update(ref, {
+          status: "cancelled",
+          cancelledAt,
+          receivedEmailSentAt: FieldValue.delete(),
+          approvalEmailSentAt: FieldValue.delete(),
+        });
+        return { kind: "cancelled" as const, current };
+      });
+
+      if (outcome.kind === "missing" || outcome.kind === "already") {
+        return {
+          ok: true,
+          id: resolved.id,
+          email: resolved.email,
+          shopName: resolved.shopName,
+          alreadyCancelled: true,
+          backend: "admin",
+        };
+      }
+      if (outcome.kind === "conflict") {
+        return {
+          ok: false,
+          id: resolved.id,
+          email: outcome.current?.email || resolved.email,
+          shopName: outcome.current?.shopName || resolved.shopName,
+          alreadyCancelled: false,
+          conflictStatus: outcome.current?.status,
+          backend: "admin",
+          error: {
+            code: "write_failed",
+            message:
+              outcome.current?.status === "approved"
+                ? "This application was already approved and cannot be cancelled."
+                : "Only pending applications can be cancelled.",
+          },
+        };
+      }
+      return {
+        ok: true,
+        id: resolved.id,
+        email: resolved.email,
+        shopName: resolved.shopName,
+        alreadyCancelled: false,
+        backend: "admin",
+      };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "admin_cancel_failed";
+      console.error("[shop-applications] admin cancel failed", detail);
+      return {
+        ok: false,
+        id: resolved.id,
+        email: resolved.email,
+        shopName: resolved.shopName,
+        alreadyCancelled: false,
+        backend: "admin",
+        error: {
+          code: "write_failed",
+          message: "Could not cancel the shop application via Admin SDK.",
+          detail,
+        },
+      };
+    }
+  }
+
+  const base = firestoreBase();
+  if (!base) {
+    return {
+      ok: false,
+      id: resolved.id,
+      email: resolved.email,
+      shopName: resolved.shopName,
+      alreadyCancelled: false,
+      backend: "none",
+      error: firestoreConfigError() ?? {
+        code: "not_configured",
+        message: "Firestore is not configured for shop applications.",
+      },
+    };
+  }
+
+  // Re-read just before PATCH to reduce approve/cancel races on REST.
+  const latest = await readStoredShopApplication(resolved.id);
+  if (!latest || latest.status === "cancelled") {
+    return {
+      ok: true,
+      id: resolved.id,
+      email: resolved.email,
+      shopName: resolved.shopName,
+      alreadyCancelled: true,
+      backend: "rest",
+    };
+  }
+  if (latest.status !== "pending") {
+    return {
+      ok: false,
+      id: latest.id,
+      email: latest.email,
+      shopName: latest.shopName,
+      alreadyCancelled: false,
+      conflictStatus: latest.status,
+      backend: "rest",
+      error: {
+        code: "write_failed",
+        message:
+          latest.status === "approved"
+            ? "This application was already approved and cannot be cancelled."
+            : "Only pending applications can be cancelled.",
+      },
+    };
+  }
+
+  const url = base.replace(
+    "/shopApplications?key=",
+    `/shopApplications/${encodeURIComponent(resolved.id)}?updateMask.fieldPaths=status&updateMask.fieldPaths=cancelledAt&updateMask.fieldPaths=receivedEmailSentAt&updateMask.fieldPaths=approvalEmailSentAt&key=`
+  );
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fields: {
+        status: { stringValue: "cancelled" },
+        cancelledAt: { stringValue: cancelledAt },
+        receivedEmailSentAt: { nullValue: null },
+        approvalEmailSentAt: { nullValue: null },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    console.error("[shop-applications] cancel failed", res.status, detail);
+    const permission = res.status === 403 || /PERMISSION_DENIED/i.test(detail);
+    return {
+      ok: false,
+      id: resolved.id,
+      email: resolved.email,
+      shopName: resolved.shopName,
+      alreadyCancelled: false,
+      backend: "rest",
+      error: {
+        code: permission ? "permission_denied" : "write_failed",
+        message: permission
+          ? "Firestore REST cancel denied — set FIREBASE_SERVICE_ACCOUNT or deploy rules."
+          : "Could not cancel the shop application.",
+        detail: `${res.status} ${detail}`,
+      },
+    };
+  }
+  return {
+    ok: true,
+    id: resolved.id,
+    email: resolved.email,
+    shopName: resolved.shopName,
+    alreadyCancelled: false,
+    backend: "rest",
+  };
+}
+
+async function resetCancelledShopApplicationRest(
+  id: string,
+  created: StoredShopApplication
+): Promise<boolean> {
+  const base = firestoreBase();
+  if (!base) return false;
+  const paths = [
+    "shopName",
+    "sellerType",
+    "companyName",
+    "servicesOffered",
+    "email",
+    "status",
+    "autoApproved",
+    "appliedAt",
+    "cancelledAt",
+    "reviewedAt",
+    "receivedEmailSentAt",
+    "approvalEmailSentAt",
+  ];
+  if (created.slug) paths.push("slug");
+  const mask = paths
+    .map((field) => `updateMask.fieldPaths=${encodeURIComponent(field)}`)
+    .join("&");
+  const url = base.replace(
+    "/shopApplications?key=",
+    `/shopApplications/${encodeURIComponent(id)}?${mask}&key=`
+  );
+  const fields: Record<string, RestField> = {
+    shopName: { stringValue: created.shopName },
+    sellerType: { stringValue: created.sellerType },
+    companyName: { stringValue: created.companyName },
+    servicesOffered: { stringValue: created.servicesOffered },
+    email: { stringValue: created.email },
+    status: { stringValue: "pending" },
+    autoApproved: { booleanValue: false },
+    appliedAt: { stringValue: created.appliedAt },
+    cancelledAt: { nullValue: null },
+    reviewedAt: { nullValue: null },
+    receivedEmailSentAt: { nullValue: null },
+    approvalEmailSentAt: { nullValue: null },
+  };
+  if (created.slug) {
+    fields.slug = { stringValue: created.slug };
+  }
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fields }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    console.error(
+      "[shop-applications] reset cancelled failed",
+      res.status,
+      detail
+    );
+    return false;
+  }
+  return true;
 }
 
 export async function approveStoredShopApplication(

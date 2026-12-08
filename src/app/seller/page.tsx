@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
   Download,
@@ -294,6 +295,7 @@ function SellerPageInner() {
     loading: sellerLoading,
     applyAsSeller,
     resyncPendingApplication,
+    cancelPendingApplication,
     applicationSynced,
     applicationSyncError,
     resumeSeller,
@@ -320,6 +322,12 @@ function SellerPageInner() {
 
   const [tab, setTab] = useState<SellerTab>("overview");
   const [resubmitting, setResubmitting] = useState(false);
+  const [confirmCancelApplication, setConfirmCancelApplication] =
+    useState(false);
+  const [cancellingApplication, setCancellingApplication] = useState(false);
+  const [cancelApplicationError, setCancelApplicationError] = useState<
+    string | null
+  >(null);
   const [shopName, setShopName] = useState("");
   const [bio, setBio] = useState("");
   const [story, setStory] = useState("");
@@ -737,6 +745,113 @@ function SellerPageInner() {
                     Location
                   </p>
                   <p>{seller.location}</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="mt-6 border-border/80">
+            <CardContent className="space-y-3 pt-6">
+              {confirmCancelApplication ? (
+                <div
+                  className="rounded-xl border border-destructive/30 bg-destructive/5 p-4"
+                  role="dialog"
+                  aria-labelledby="cancel-application-title"
+                >
+                  <p
+                    id="cancel-application-title"
+                    className="flex items-center gap-2 font-medium text-destructive"
+                  >
+                    <AlertTriangle className="size-4 shrink-0" />
+                    Cancel this application?
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    We&apos;ll remove{" "}
+                    <strong className="text-foreground">
+                      {seller.shopName}
+                    </strong>{" "}
+                    from the review queue. You can submit a new application
+                    anytime with this account.
+                  </p>
+                  {cancelApplicationError ? (
+                    <p
+                      className="mt-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                      role="alert"
+                    >
+                      {cancelApplicationError}
+                    </p>
+                  ) : null}
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-destructive/40 text-destructive hover:bg-destructive/5"
+                      disabled={cancellingApplication}
+                      onClick={() => {
+                        setCancellingApplication(true);
+                        setCancelApplicationError(null);
+                        void cancelPendingApplication()
+                          .then((result) => {
+                            if (!result.ok) {
+                              setCancelApplicationError(
+                                result.error ||
+                                  "Could not cancel your application. Please try again."
+                              );
+                              setCancellingApplication(false);
+                              return;
+                            }
+                            setConfirmCancelApplication(false);
+                            setCancellingApplication(false);
+                          })
+                          .catch((err) => {
+                            setCancelApplicationError(
+                              err instanceof Error
+                                ? err.message
+                                : "Could not cancel your application. Please try again."
+                            );
+                            setCancellingApplication(false);
+                          });
+                      }}
+                    >
+                      {cancellingApplication
+                        ? "Cancelling…"
+                        : "Yes, cancel application"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={cancellingApplication}
+                      onClick={() => {
+                        setConfirmCancelApplication(false);
+                        setCancelApplicationError(null);
+                      }}
+                    >
+                      Keep my application
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      Changed your mind?
+                    </p>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      Cancel removes you from the pending review list.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="border-destructive/35 text-destructive hover:bg-destructive/5"
+                    onClick={() => {
+                      setCancelApplicationError(null);
+                      setConfirmCancelApplication(true);
+                    }}
+                  >
+                    Cancel application
+                  </Button>
                 </div>
               )}
             </CardContent>
