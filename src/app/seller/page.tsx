@@ -293,6 +293,9 @@ function SellerPageInner() {
     allSellers,
     loading: sellerLoading,
     applyAsSeller,
+    resyncPendingApplication,
+    applicationSynced,
+    applicationSyncError,
     resumeSeller,
     addProduct,
     addProducts,
@@ -316,6 +319,7 @@ function SellerPageInner() {
   const addIntent = searchParams.get("add");
 
   const [tab, setTab] = useState<SellerTab>("overview");
+  const [resubmitting, setResubmitting] = useState(false);
   const [shopName, setShopName] = useState("");
   const [bio, setBio] = useState("");
   const [story, setStory] = useState("");
@@ -632,7 +636,37 @@ function SellerPageInner() {
               <BecomeSellerApplicationConfirmation
                 shopName={seller.shopName}
                 applicantEmail={applicantEmail}
+                syncError={applicationSyncError}
+                syncing={resubmitting}
+                onResubmit={async () => {
+                  setResubmitting(true);
+                  try {
+                    await resyncPendingApplication();
+                  } finally {
+                    setResubmitting(false);
+                  }
+                }}
               />
+              {!applicationSyncError ? (
+                <div className="mt-4 border-t border-border/60 px-1 pt-4 text-center text-xs text-muted-foreground">
+                  {applicationSynced
+                    ? "Your application is in the review queue."
+                    : "Syncing your application to the review queue…"}{" "}
+                  <button
+                    type="button"
+                    disabled={resubmitting}
+                    onClick={() => {
+                      setResubmitting(true);
+                      void resyncPendingApplication().finally(() =>
+                        setResubmitting(false)
+                      );
+                    }}
+                    className="font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60"
+                  >
+                    {resubmitting ? "Resubmitting…" : "Resubmit"}
+                  </button>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
 

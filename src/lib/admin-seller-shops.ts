@@ -403,29 +403,68 @@ export async function loadApprovedStudioShop(): Promise<SellerProfile | null> {
   return { ...studio, slug: "forest-buddies-studio", status: "approved" };
 }
 
+export type WatchShopApplicationsHandlers = {
+  onRows: (rows: AdminShopApplication[]) => void;
+  onError?: (message: string | null) => void;
+  onLoading?: (loading: boolean) => void;
+};
+
 /** Re-read the same shop applications while Admin is open. Does not write sellers. */
 export function watchShopApplications(
-  onRows: (rows: AdminShopApplication[]) => void
+  onRowsOrHandlers:
+    | ((rows: AdminShopApplication[]) => void)
+    | WatchShopApplicationsHandlers
 ): () => void {
+  const handlers: WatchShopApplicationsHandlers =
+    typeof onRowsOrHandlers === "function"
+      ? { onRows: onRowsOrHandlers }
+      : onRowsOrHandlers;
   let cancelled = false;
   let last = "";
   let seen = false;
   const load = () => {
+    handlers.onLoading?.(true);
     fetch("/api/shop-applications", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : { applications: [] }))
-      .then((body: { applications?: AdminShopApplication[] }) => {
+      .then(async (res) => {
+        const body = (await res.json().catch(() => ({}))) as {
+          applications?: AdminShopApplication[];
+          error?: string;
+        };
+        return { ok: res.ok, status: res.status, body };
+      })
+      .then(({ ok, status, body }) => {
         if (cancelled) return;
         const rows = body.applications ?? [];
+        if (!ok) {
+          handlers.onError?.(
+            body.error ||
+              `Could not load shop applications (${status}). Check FIREBASE_SERVICE_ACCOUNT / Firestore rules.`
+          );
+        } else {
+          handlers.onError?.(body.error ?? null);
+        }
         const next = JSON.stringify(rows);
-        if (seen && next === last) return;
+        if (seen && next === last && ok) {
+          handlers.onLoading?.(false);
+          return;
+        }
         seen = true;
         last = next;
-        onRows(rows);
+        handlers.onRows(rows);
+        handlers.onLoading?.(false);
       })
-      .catch(() => {
-        if (cancelled || seen) return;
-        seen = true;
-        onRows([]);
+      .catch((err) => {
+        if (cancelled) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Could not load shop applications.";
+        handlers.onError?.(message);
+        if (!seen) {
+          seen = true;
+          handlers.onRows([]);
+        }
+        handlers.onLoading?.(false);
       });
   };
   load();
@@ -437,10 +476,24 @@ export function watchShopApplications(
   };
   window.addEventListener("focus", load);
   document.addEventListener("visibilitychange", onVisible);
+  const onRefresh = () => load();
+  window.addEventListener("forest-buddies-shop-applications-refresh", onRefresh);
   return () => {
     cancelled = true;
     window.clearInterval(timer);
     window.removeEventListener("focus", load);
     document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener(
+      "forest-buddies-shop-applications-refresh",
+      onRefresh
+    );
   };
+}
+
+/** Manual Admin refresh — same source as the realtime poll. */
+export function refreshShopApplicationsNow() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new Event("forest-buddies-shop-applications-refresh")
+  );
 }

@@ -1,5 +1,10 @@
 import "server-only";
 
+import {
+  getAdminFirestore,
+  getFirebaseAdminInitError,
+  isFirebaseAdminConfigured,
+} from "@/lib/firebase/admin";
 import { firebaseConfig } from "@/lib/firebase/config";
 
 export type StoredShopListing = {
@@ -80,6 +85,115 @@ function firestoreBase(): string | null {
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
     `/databases/(default)/documents/shopApplications?key=${encodeURIComponent(apiKey)}`
   );
+}
+
+export type ShopApplicationSaveError = {
+  code:
+    | "not_configured"
+    | "invalid_input"
+    | "write_failed"
+    | "read_failed"
+    | "permission_denied";
+  message: string;
+  detail?: string;
+};
+
+function firestoreConfigError(): ShopApplicationSaveError | null {
+  if (isFirebaseAdminConfigured()) {
+    const adminErr = getFirebaseAdminInitError();
+    if (adminErr) {
+      return {
+        code: "not_configured",
+        message: "Firebase Admin failed to initialize.",
+        detail: adminErr,
+      };
+    }
+    return null;
+  }
+  if (!firestoreBase()) {
+    return {
+      code: "not_configured",
+      message:
+        "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred) or NEXT_PUBLIC_FIREBASE_API_KEY + NEXT_PUBLIC_FIREBASE_PROJECT_ID.",
+    };
+  }
+  return null;
+}
+
+function fromAdminData(
+  id: string,
+  data: Record<string, unknown> | undefined
+): StoredShopApplication | null {
+  if (!id || DEMO_SHOP_IDS.has(id) || !data) return null;
+  const shopName =
+    typeof data.shopName === "string" ? data.shopName.trim() : "";
+  if (!shopName) return null;
+  const rawStatus =
+    typeof data.status === "string" ? data.status.trim().toLowerCase() : "";
+  const status: "pending" | "approved" =
+    rawStatus === "approved" ? "approved" : "pending";
+  if (rawStatus && rawStatus !== "pending" && rawStatus !== "approved") {
+    return null;
+  }
+  const sellerType = data.sellerType === "individual" ? "individual" : "business";
+  const listingsRaw = Array.isArray(data.listings) ? data.listings : [];
+  const listings: StoredShopListing[] = [];
+  for (const item of listingsRaw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const listingId = typeof row.id === "string" ? row.id.trim() : "";
+    const name = typeof row.name === "string" ? row.name.trim() : "";
+    if (!listingId || !name || listings.some((l) => l.id === listingId)) continue;
+    const listingType = row.listingType;
+    const listingStatus = row.status;
+    listings.push({
+      id: listingId,
+      name,
+      price: typeof row.price === "number" ? row.price : Number(row.price) || 0,
+      category:
+        typeof row.category === "string" && row.category.trim()
+          ? row.category.trim()
+          : "Apparel",
+      listingType:
+        listingType === "service" || listingType === "rental"
+          ? listingType
+          : "product",
+      status:
+        listingStatus === "approved" || listingStatus === "rejected"
+          ? listingStatus
+          : "pending",
+      stock: Math.max(0, Math.round(Number(row.stock) || 0)),
+    });
+  }
+  return {
+    id,
+    shopName,
+    sellerType,
+    companyName: typeof data.companyName === "string" ? data.companyName : "",
+    servicesOffered:
+      typeof data.servicesOffered === "string" ? data.servicesOffered : "",
+    email: typeof data.email === "string" ? data.email : "",
+    slug: typeof data.slug === "string" && data.slug ? data.slug : undefined,
+    status,
+    autoApproved: false,
+    appliedAt:
+      typeof data.appliedAt === "string" && data.appliedAt
+        ? data.appliedAt
+        : new Date().toISOString(),
+    reviewedAt:
+      typeof data.reviewedAt === "string" && data.reviewedAt
+        ? data.reviewedAt
+        : undefined,
+    approvalEmailSentAt:
+      typeof data.approvalEmailSentAt === "string" && data.approvalEmailSentAt
+        ? data.approvalEmailSentAt
+        : undefined,
+    receivedEmailSentAt:
+      typeof data.receivedEmailSentAt === "string" && data.receivedEmailSentAt
+        ? data.receivedEmailSentAt
+        : undefined,
+    listings,
+  };
 }
 
 function restString(fields: Record<string, RestField> | undefined, key: string) {
@@ -165,10 +279,55 @@ function toStored(
   };
 }
 
+export type ListShopApplicationsResult = {
+  applications: StoredShopApplication[];
+  error?: ShopApplicationSaveError;
+  backend: "admin" | "rest" | "none";
+};
+
 /** Shop applications only. Does not read the marketplace. */
-export async function listStoredShopApplications(): Promise<StoredShopApplication[]> {
+export async function listStoredShopApplicationsDetailed(): Promise<ListShopApplicationsResult> {
+  const configError = firestoreConfigError();
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      const snap = await adminDb.collection("shopApplications").get();
+      const applications: StoredShopApplication[] = [];
+      for (const doc of snap.docs) {
+        const row = fromAdminData(
+          doc.id,
+          doc.data() as Record<string, unknown>
+        );
+        if (row) applications.push(row);
+      }
+      return { applications, backend: "admin" };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "admin_list_failed";
+      console.error("[shop-applications] admin list failed", detail);
+      return {
+        applications: [],
+        backend: "admin",
+        error: {
+          code: "read_failed",
+          message: "Could not list shop applications via Admin SDK.",
+          detail,
+        },
+      };
+    }
+  }
+
   const base = firestoreBase();
-  if (!base) return [];
+  if (!base) {
+    return {
+      applications: [],
+      backend: "none",
+      error: configError ?? {
+        code: "not_configured",
+        message: "Firestore is not configured for shop applications.",
+      },
+    };
+  }
+
   const rows: StoredShopApplication[] = [];
   let pageToken: string | undefined;
   // Firestore REST pages results; follow tokens so Admin sees every pending app.
@@ -181,7 +340,18 @@ export async function listStoredShopApplications(): Promise<StoredShopApplicatio
     if (!res.ok) {
       const detail = (await res.text()).slice(0, 300);
       console.error("[shop-applications] list failed", res.status, detail);
-      break;
+      const permission = res.status === 403 || /PERMISSION_DENIED/i.test(detail);
+      return {
+        applications: rows,
+        backend: "rest",
+        error: {
+          code: permission ? "permission_denied" : "read_failed",
+          message: permission
+            ? "Firestore REST list denied — set FIREBASE_SERVICE_ACCOUNT or relax API key restrictions / deploy rules."
+            : "Could not list shop applications.",
+          detail: `${res.status} ${detail}`,
+        },
+      };
     }
     const body = (await res.json()) as {
       documents?: { name?: string; fields?: Record<string, RestField> }[];
@@ -194,8 +364,20 @@ export async function listStoredShopApplications(): Promise<StoredShopApplicatio
     pageToken = body.nextPageToken || undefined;
     if (!pageToken) break;
   }
-  return rows;
+  return { applications: rows, backend: "rest" };
 }
+
+export async function listStoredShopApplications(): Promise<StoredShopApplication[]> {
+  const result = await listStoredShopApplicationsDetailed();
+  return result.applications;
+}
+
+export type CreateShopApplicationResult = {
+  application: StoredShopApplication | null;
+  error?: ShopApplicationSaveError;
+  backend: "admin" | "rest" | "none";
+  existed?: boolean;
+};
 
 /** One new application, status pending. Does not write the existing shops. */
 export async function createStoredShopApplication(input: {
@@ -208,12 +390,42 @@ export async function createStoredShopApplication(input: {
   slug?: string;
   appliedAt?: string;
 }): Promise<StoredShopApplication | null> {
+  const result = await createStoredShopApplicationDetailed(input);
+  return result.application;
+}
+
+export async function createStoredShopApplicationDetailed(input: {
+  id: string;
+  shopName: string;
+  sellerType?: string;
+  companyName?: string;
+  servicesOffered?: string;
+  email?: string;
+  slug?: string;
+  appliedAt?: string;
+}): Promise<CreateShopApplicationResult> {
   const shopName = input.shopName.trim();
-  if (!shopName) return null;
+  if (!shopName) {
+    return {
+      application: null,
+      backend: "none",
+      error: {
+        code: "invalid_input",
+        message: "Missing shop name.",
+      },
+    };
+  }
   const id = cleanApplicationId(input.id);
-  if (!id || DEMO_SHOP_IDS.has(id)) return null;
-  const base = firestoreBase();
-  if (!base) return null;
+  if (!id || DEMO_SHOP_IDS.has(id)) {
+    return {
+      application: null,
+      backend: "none",
+      error: {
+        code: "invalid_input",
+        message: "Missing or invalid application id.",
+      },
+    };
+  }
   const sellerType = input.sellerType === "individual" ? "individual" : "business";
   const slug = input.slug ? cleanApplicationId(input.slug) : undefined;
   const created: StoredShopApplication = {
@@ -229,6 +441,81 @@ export async function createStoredShopApplication(input: {
     appliedAt: input.appliedAt || new Date().toISOString(),
     listings: [],
   };
+
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      const ref = adminDb.collection("shopApplications").doc(id);
+      const existingSnap = await ref.get();
+      if (existingSnap.exists) {
+        const existing = fromAdminData(
+          id,
+          existingSnap.data() as Record<string, unknown>
+        );
+        if (!existing) {
+          return {
+            application: null,
+            backend: "admin",
+            error: {
+              code: "read_failed",
+              message: "Existing application could not be read.",
+            },
+          };
+        }
+        if (id.startsWith("studio-product-") && existing.status === "pending") {
+          await replaceStudioProductDetails(id, created.servicesOffered);
+          return {
+            application: {
+              ...existing,
+              servicesOffered: created.servicesOffered,
+              status: "pending",
+            },
+            backend: "admin",
+            existed: true,
+          };
+        }
+        return { application: existing, backend: "admin", existed: true };
+      }
+      const payload: Record<string, unknown> = {
+        shopName: created.shopName,
+        sellerType: created.sellerType,
+        companyName: created.companyName,
+        servicesOffered: created.servicesOffered,
+        email: created.email,
+        status: "pending",
+        autoApproved: false,
+        appliedAt: created.appliedAt,
+      };
+      if (created.slug) payload.slug = created.slug;
+      await ref.create(payload);
+      return { application: created, backend: "admin", existed: false };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "admin_create_failed";
+      console.error("[shop-applications] admin create failed", detail);
+      return {
+        application: null,
+        backend: "admin",
+        error: {
+          code: "write_failed",
+          message: "Could not save the shop application via Admin SDK.",
+          detail,
+        },
+      };
+    }
+  }
+
+  const base = firestoreBase();
+  if (!base) {
+    return {
+      application: null,
+      backend: "none",
+      error: firestoreConfigError() ?? {
+        code: "not_configured",
+        message: "Firestore is not configured for shop applications.",
+      },
+    };
+  }
+
   const fields: Record<string, RestField> = {
     shopName: { stringValue: created.shopName },
     sellerType: { stringValue: created.sellerType },
@@ -249,24 +536,48 @@ export async function createStoredShopApplication(input: {
   });
   if (res.status === 409) {
     const existing = await readStoredShopApplication(id);
-    if (!existing) return null;
+    if (!existing) {
+      return {
+        application: null,
+        backend: "rest",
+        error: {
+          code: "read_failed",
+          message: "Application already exists but could not be read.",
+        },
+      };
+    }
     if (id.startsWith("studio-product-") && existing.status === "pending") {
       await replaceStudioProductDetails(id, created.servicesOffered);
       return {
-        ...existing,
-        servicesOffered: created.servicesOffered,
-        status: "pending",
+        application: {
+          ...existing,
+          servicesOffered: created.servicesOffered,
+          status: "pending",
+        },
+        backend: "rest",
+        existed: true,
       };
     }
     // Re-apply / duplicate create — return existing so email dedupe can run.
-    return existing;
+    return { application: existing, backend: "rest", existed: true };
   }
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
     console.error("[shop-applications] create failed", res.status, detail);
-    return null;
+    const permission = res.status === 403 || /PERMISSION_DENIED/i.test(detail);
+    return {
+      application: null,
+      backend: "rest",
+      error: {
+        code: permission ? "permission_denied" : "write_failed",
+        message: permission
+          ? "Firestore REST create denied — set FIREBASE_SERVICE_ACCOUNT or deploy rules / relax API key restrictions."
+          : "Could not save the shop application.",
+        detail: `${res.status} ${detail}`,
+      },
+    };
   }
-  return created;
+  return { application: created, backend: "rest", existed: false };
 }
 
 export async function readStoredShopApplication(
@@ -274,6 +585,22 @@ export async function readStoredShopApplication(
 ): Promise<StoredShopApplication | null> {
   const clean = cleanApplicationId(id);
   if (!clean || DEMO_SHOP_IDS.has(clean)) return null;
+
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      const snap = await adminDb.collection("shopApplications").doc(clean).get();
+      if (!snap.exists) return null;
+      return fromAdminData(clean, snap.data() as Record<string, unknown>);
+    } catch (err) {
+      console.error(
+        "[shop-applications] admin read failed",
+        err instanceof Error ? err.message : err
+      );
+      return null;
+    }
+  }
+
   const base = firestoreBase();
   if (!base) return null;
   const url = base.replace(
@@ -292,6 +619,21 @@ async function patchStudioTee(
   field: "servicesOffered",
   value: string
 ): Promise<boolean> {
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb.collection("shopApplications").doc(STUDIO_TEE_ID).update({
+        [field]: value,
+      });
+      return true;
+    } catch (err) {
+      console.error(
+        "[shop-applications] admin studio product update failed",
+        err instanceof Error ? err.message : err
+      );
+      return false;
+    }
+  }
   const base = firestoreBase();
   if (!base) return false;
   const url = base.replace(
@@ -390,6 +732,25 @@ export async function approveStoredShopApplication(
     return { ...basePayload, ok: true, alreadyApproved: true };
   }
   if (existing.status !== "pending") return null;
+
+  const reviewedAt = new Date().toISOString();
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb.collection("shopApplications").doc(docId).update({
+        status: "approved",
+        reviewedAt,
+      });
+      return { ...basePayload, ok: true, alreadyApproved: false };
+    } catch (err) {
+      console.error(
+        "[shop-applications] admin approve failed",
+        err instanceof Error ? err.message : err
+      );
+      return null;
+    }
+  }
+
   const base = firestoreBase();
   if (!base) return null;
   const url = base.replace(
@@ -402,7 +763,7 @@ export async function approveStoredShopApplication(
     body: JSON.stringify({
       fields: {
         status: { stringValue: "approved" },
-        reviewedAt: { stringValue: new Date().toISOString() },
+        reviewedAt: { stringValue: reviewedAt },
       },
     }),
   });
@@ -421,6 +782,22 @@ export async function markSellerApprovalEmailSent(
   const existing = await findStoredShopApplication({ id });
   if (!existing || existing.status !== "approved") return false;
   if (existing.approvalEmailSentAt) return true;
+  const stamped = new Date().toISOString();
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb.collection("shopApplications").doc(existing.id).update({
+        approvalEmailSentAt: stamped,
+      });
+      return true;
+    } catch (err) {
+      console.error(
+        "[shop-applications] admin mark approval email failed",
+        err instanceof Error ? err.message : err
+      );
+      return false;
+    }
+  }
   const base = firestoreBase();
   if (!base) return false;
   const url = base.replace(
@@ -432,7 +809,7 @@ export async function markSellerApprovalEmailSent(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       fields: {
-        approvalEmailSentAt: { stringValue: new Date().toISOString() },
+        approvalEmailSentAt: { stringValue: stamped },
       },
     }),
   });
@@ -455,6 +832,22 @@ export async function markSellerReceivedEmailSent(
   const existing = await findStoredShopApplication({ id });
   if (!existing) return false;
   if (existing.receivedEmailSentAt) return true;
+  const stamped = new Date().toISOString();
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb.collection("shopApplications").doc(existing.id).update({
+        receivedEmailSentAt: stamped,
+      });
+      return true;
+    } catch (err) {
+      console.error(
+        "[shop-applications] admin mark received email failed",
+        err instanceof Error ? err.message : err
+      );
+      return false;
+    }
+  }
   const base = firestoreBase();
   if (!base) return false;
   const url = base.replace(
@@ -466,7 +859,7 @@ export async function markSellerReceivedEmailSent(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       fields: {
-        receivedEmailSentAt: { stringValue: new Date().toISOString() },
+        receivedEmailSentAt: { stringValue: stamped },
       },
     }),
   });

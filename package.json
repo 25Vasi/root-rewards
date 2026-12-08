@@ -9,6 +9,7 @@
     "lint": "eslint",
     "smoke:seller-emails": "node scripts/smoke-seller-emails.mjs",
     "smoke:admin-sellers": "node scripts/smoke-admin-sellers.mjs",
+    "smoke:seller-application-durable": "node scripts/smoke-seller-application-durable.mjs",
     "smoke:welcome-email": "node scripts/smoke-welcome-email.mjs"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "firebase": "^12.14.0",
+    "firebase-admin": "^13.10.0",
     "lucide-react": "^1.17.0",
     "next": "^15.5.28",
     "react": "19.2.4",

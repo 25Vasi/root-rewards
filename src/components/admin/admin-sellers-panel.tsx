@@ -6,6 +6,8 @@ import {
   Check,
   Eye,
   Leaf,
+  Loader2,
+  RefreshCw,
   Shield,
   ShoppingBag,
   Store,
@@ -42,6 +44,7 @@ import {
   isForestBuddiesStudio,
   isLeaValleyCycleHireShop,
   pendingOnAdminShops,
+  refreshShopApplicationsNow,
   visibleAdminSellers,
   watchShopApplications,
   type AdminShopApplication,
@@ -343,13 +346,21 @@ export function AdminSellersPanel({
     AdminShopApplication[]
   >([]);
   const [applicationsReady, setApplicationsReady] = useState(false);
+  const [applicationsError, setApplicationsError] = useState<string | null>(
+    null
+  );
+  const [applicationsLoading, setApplicationsLoading] = useState(false);
   const [approvingUid, setApprovingUid] = useState<string | null>(null);
   const approvalEmailClaimed = useRef(new Set<string>());
 
   useEffect(() => {
-    return watchShopApplications((rows) => {
-      setShopApplications(rows);
-      setApplicationsReady(true);
+    return watchShopApplications({
+      onRows: (rows) => {
+        setShopApplications(rows);
+        setApplicationsReady(true);
+      },
+      onError: (message) => setApplicationsError(message),
+      onLoading: (loading) => setApplicationsLoading(loading),
     });
   }, []);
 
@@ -1158,9 +1169,24 @@ export function AdminSellersPanel({
           </h2>
           <p className="mt-1 text-muted-foreground">
             Which stores are on the platform, legal type, and listing review.
+            Pending applications load from Firestore (not this device’s
+            localStorage).
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => refreshShopApplicationsNow()}
+            disabled={applicationsLoading}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-background px-3.5 text-sm font-medium text-foreground/70 ring-1 ring-border transition-colors hover:text-primary disabled:opacity-60"
+          >
+            {applicationsLoading ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="size-3.5" />
+            )}
+            Refresh
+          </button>
           {(
             [
               ["shops", "Shops", Store],
@@ -1183,6 +1209,13 @@ export function AdminSellersPanel({
           ))}
         </div>
       </div>
+
+      {applicationsError ? (
+        <div className="rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <p className="font-medium">Could not refresh seller applications</p>
+          <p className="mt-1 text-amber-900/90">{applicationsError}</p>
+        </div>
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard

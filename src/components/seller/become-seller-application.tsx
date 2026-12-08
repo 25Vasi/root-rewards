@@ -383,9 +383,15 @@ function OfferingPicker({
 export function BecomeSellerApplicationConfirmation({
   shopName,
   applicantEmail,
+  syncError,
+  syncing,
+  onResubmit,
 }: {
   shopName: string;
   applicantEmail?: string | null;
+  syncError?: string | null;
+  syncing?: boolean;
+  onResubmit?: () => void | Promise<void>;
 }) {
   return (
     <div className="space-y-5">
@@ -428,6 +434,22 @@ export function BecomeSellerApplicationConfirmation({
           You should also get a short “application received” email shortly.
           Check spam if it doesn’t arrive within a few minutes.
         </p>
+        {syncError ? (
+          <div className="mt-4 rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-3 text-sm text-amber-950">
+            <p className="font-medium">Review queue sync needed</p>
+            <p className="mt-1 text-amber-900/90">{syncError}</p>
+            {onResubmit ? (
+              <button
+                type="button"
+                onClick={() => void onResubmit()}
+                disabled={syncing}
+                className="mt-3 inline-flex h-9 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-60"
+              >
+                {syncing ? "Resubmitting…" : "Resubmit to review queue"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -580,8 +602,12 @@ export function BecomeSellerApplicationForm({
           : undefined,
       });
       // Parent flips to the pending confirmation screen (Step done).
-    } catch {
-      setError("Something went wrong submitting your application. Please try again.");
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : "Something went wrong submitting your application. Please try again.";
+      setError(message);
       setSubmitting(false);
     }
   }

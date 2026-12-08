@@ -66,6 +66,11 @@ interface SellerContextValue {
   allSellers: SellerProfile[];
   refreshSellers: () => void;
   applyAsSeller: (application: SellerApplicationInput) => Promise<void>;
+  /** Re-POST a local pending application to Firestore (recovery / resubmit). */
+  resyncPendingApplication: () => Promise<{ ok: boolean; error?: string }>;
+  /** True after a durable Firestore save (or successful re-sync) this session. */
+  applicationSynced: boolean;
+  applicationSyncError: string | null;
   updateSellerProfile: (fields: {
     shopName?: string;
     bio?: string;
@@ -386,6 +391,10 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
   const [seller, setSeller] = useState<SellerProfile | null>(null);
   const [allSellers, setAllSellers] = useState<SellerProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [applicationSynced, setApplicationSynced] = useState(false);
+  const [applicationSyncError, setApplicationSyncError] = useState<
+    string | null
+  >(null);
 
   const readStudio = useRef<SellerProfile | null>(null);
   const postedListings = useRef(new Set<string>());
@@ -449,9 +458,13 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     if (!user) {
       readStudio.current = null;
       setSeller(null);
+      setApplicationSynced(false);
+      setApplicationSyncError(null);
       setLoading(false);
       return;
     }
+    setApplicationSynced(syncedPendingApplications.current.has(user.uid));
+    setApplicationSyncError(null);
     if (!isStudioAccount(user.email)) {
       setLoading(false);
       return;
@@ -598,6 +611,89 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     refreshSellers,
   ]);
 
+  const postShopApplication = useCallback(
+    async (
+      profile: SellerProfile,
+      opts?: { signal?: AbortSignal; source?: string }
+    ): Promise<{ ok: boolean; receivedEmailSent?: boolean; error?: string }> => {
+      if (!user) {
+        return { ok: false, error: "You must be signed in to apply." };
+      }
+      const uid = user.uid;
+      const email = profile.email || user.email || "";
+      console.info("[seller-application] save attempt", {
+        uid,
+        email: email || null,
+        shopName: profile.shopName,
+        source: opts?.source ?? "client",
+      });
+      try {
+        const res = await fetch("/api/shop-applications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          keepalive: true,
+          signal: opts?.signal,
+          body: JSON.stringify({
+            id: uid,
+            slug: profile.slug || slugifyShopName(profile.shopName),
+            shopName: profile.shopName,
+            sellerType: profile.sellerType ?? "business",
+            companyName: profile.companyName ?? profile.shopName,
+            servicesOffered: profile.servicesOffered ?? "",
+            email,
+            name: user.displayName ?? profile.shopName,
+            appliedAt: profile.appliedAt || new Date().toISOString(),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          receivedEmailSent?: boolean;
+          error?: string;
+          code?: string;
+        };
+        if (!res.ok) {
+          const message =
+            data.error ||
+            "Could not save your seller application. Please try again.";
+          console.error("[seller-application] save failed", {
+            uid,
+            email: email || null,
+            status: res.status,
+            code: data.code ?? null,
+            error: message,
+            source: opts?.source ?? "client",
+          });
+          return { ok: false, error: message };
+        }
+        console.info("[seller-application] save succeeded", {
+          uid,
+          email: email || null,
+          shopName: profile.shopName,
+          source: opts?.source ?? "client",
+        });
+        return {
+          ok: true,
+          receivedEmailSent: data.receivedEmailSent === true,
+        };
+      } catch (err) {
+        if (opts?.signal?.aborted) {
+          return { ok: false, error: "cancelled" };
+        }
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Could not save your seller application. Please try again.";
+        console.error("[seller-application] save failed", {
+          uid,
+          email: email || null,
+          error: message,
+          source: opts?.source ?? "client",
+        });
+        return { ok: false, error: message };
+      }
+    },
+    [user]
+  );
+
   // Recover broken pending applications: local shows Pending but Firestore
   // never got the doc (or only a legacy slug doc exists). Re-POST is
   // idempotent (409 returns existing) and email is deduped server-side.
@@ -614,34 +710,25 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       inFlight.add(uid);
-      void fetch("/api/shop-applications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      void postShopApplication(seller, {
         signal: controller.signal,
-        keepalive: true,
-        body: JSON.stringify({
-          id: uid,
-          slug: seller.slug || slugifyShopName(seller.shopName),
-          shopName: seller.shopName,
-          sellerType: seller.sellerType ?? "business",
-          companyName: seller.companyName ?? seller.shopName,
-          servicesOffered: seller.servicesOffered ?? "",
-          email: seller.email || user.email || "",
-          name: user.displayName ?? seller.shopName,
-          appliedAt: seller.appliedAt || new Date().toISOString(),
-        }),
-      })
-        .then((res) => {
-          inFlight.delete(uid);
-          if (res.ok) {
-            syncedPendingApplications.current.add(uid);
-          }
-        })
-        .catch((err) => {
-          inFlight.delete(uid);
-          if (controller.signal.aborted) return;
-          console.warn("[seller] Pending application re-sync failed", err);
-        });
+        source: "pending-resync",
+      }).then((result) => {
+        inFlight.delete(uid);
+        if (controller.signal.aborted) return;
+        if (result.ok) {
+          syncedPendingApplications.current.add(uid);
+          setApplicationSynced(true);
+          setApplicationSyncError(null);
+          return;
+        }
+        if (result.error === "cancelled") return;
+        setApplicationSynced(false);
+        setApplicationSyncError(
+          result.error ||
+            "We could not reach the review queue. Tap Resubmit to try again."
+        );
+      });
     }, 400);
     return () => {
       controller.abort();
@@ -650,16 +737,8 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [
     user?.uid,
-    user?.email,
-    user?.displayName,
-    seller?.status,
-    seller?.slug,
-    seller?.shopName,
-    seller?.sellerType,
-    seller?.companyName,
-    seller?.servicesOffered,
-    seller?.email,
-    seller?.appliedAt,
+    seller,
+    postShopApplication,
   ]);
 
   const persistCurrent = useCallback(
@@ -680,7 +759,9 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
 
   const applyAsSeller = useCallback(
     async (application: SellerApplicationInput) => {
-      if (!user) return;
+      if (!user) {
+        throw new Error("You must be signed in to apply as a seller.");
+      }
       const all = loadAllSellers();
       const existing = all[user.uid];
       const sellerType = application.sellerType;
@@ -739,43 +820,29 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         founderNote: existing?.founderNote,
         impactStory: existing?.impactStory,
       };
-      persistCurrent(profile);
 
-      // Persist with Firebase uid as document id (not slug). Server POST also
-      // sends the application-received email; client call is a deduped backup.
-      let serverReceivedEmail = false;
-      try {
-        const res = await fetch("/api/shop-applications", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          keepalive: true,
-          body: JSON.stringify({
-            id: user.uid,
-            slug: profile.slug,
-            shopName: profile.shopName,
-            sellerType: profile.sellerType ?? "business",
-            companyName: profile.companyName ?? profile.shopName,
-            servicesOffered: profile.servicesOffered ?? "",
-            email: profile.email,
-            name: user.displayName ?? profile.shopName,
-            appliedAt: profile.appliedAt,
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          receivedEmailSent?: boolean;
-          error?: string;
-        };
-        if (!res.ok) {
-          console.warn("[seller] Shop application was not saved", data.error);
-        } else {
-          serverReceivedEmail = data.receivedEmailSent === true;
-        }
-      } catch (err) {
-        console.warn("[seller] Shop application was not saved", err);
+      // Durable Firestore write first — never mark Pending locally if save fails.
+      // Applicant Pending + missing Admin row was the #16 residual bug.
+      const save = await postShopApplication(profile, { source: "apply" });
+      if (!save.ok) {
+        setApplicationSynced(false);
+        setApplicationSyncError(
+          save.error ||
+            "Could not save your seller application. Please try again."
+        );
+        throw new Error(
+          save.error ||
+            "Could not save your seller application. Please try again."
+        );
       }
 
+      persistCurrent(profile);
+      syncedPendingApplications.current.add(user.uid);
+      setApplicationSynced(true);
+      setApplicationSyncError(null);
+
       // Backup Resend confirmation if server did not send; never fail submit.
-      if (profile.email && !serverReceivedEmail) {
+      if (profile.email && !save.receivedEmailSent) {
         try {
           const mail = await requestSellerApplicationEmail({
             email: profile.email,
@@ -797,8 +864,34 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [user, persistCurrent]
+    [user, persistCurrent, postShopApplication]
   );
+
+  const resyncPendingApplication = useCallback(async () => {
+    if (!user || !seller || seller.status !== "pending") {
+      return {
+        ok: false,
+        error: "No pending seller application to resubmit.",
+      };
+    }
+    pendingApplicationSyncInFlight.current.add(user.uid);
+    const result = await postShopApplication(seller, {
+      source: "manual-resubmit",
+    });
+    pendingApplicationSyncInFlight.current.delete(user.uid);
+    if (result.ok) {
+      syncedPendingApplications.current.add(user.uid);
+      setApplicationSynced(true);
+      setApplicationSyncError(null);
+      return { ok: true };
+    }
+    const message =
+      result.error ||
+      "We could not reach the review queue. Please try again.";
+    setApplicationSynced(false);
+    setApplicationSyncError(message);
+    return { ok: false, error: message };
+  }, [user, seller, postShopApplication]);
 
   const updateSellerProfile = useCallback(
     (fields: {
@@ -1078,6 +1171,9 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       allSellers,
       refreshSellers,
       applyAsSeller,
+      resyncPendingApplication,
+      applicationSynced,
+      applicationSyncError,
       updateSellerProfile,
       pauseSeller,
       resumeSeller,
@@ -1097,6 +1193,9 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       allSellers,
       refreshSellers,
       applyAsSeller,
+      resyncPendingApplication,
+      applicationSynced,
+      applicationSyncError,
       updateSellerProfile,
       pauseSeller,
       resumeSeller,
