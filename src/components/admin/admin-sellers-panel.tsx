@@ -374,28 +374,37 @@ export function AdminSellersPanel({
     // Resolve Firestore application by uid, legacy slug id, email, or name.
     // Do NOT rely on filtered applicationShops — that list drops apps whose
     // shop name already exists in local sellers (the common case).
+    const uidKey = uid.trim().toLowerCase();
+    const localSlug = (localShop?.slug || "").trim().toLowerCase();
+    const localEmail = (localShop?.email || "").trim().toLowerCase();
+    const localName = (localShop?.shopName || "").trim().toLowerCase();
     const firestoreApp =
-      shopApplications.find((row) => row.id === uid) ||
+      shopApplications.find((row) => row.id.trim().toLowerCase() === uidKey) ||
       shopApplications.find(
-        (row) => localShop?.slug && row.id === localShop.slug
+        (row) =>
+          Boolean(localSlug) &&
+          (row.id.trim().toLowerCase() === localSlug ||
+            (row.slug || "").trim().toLowerCase() === localSlug)
       ) ||
       shopApplications.find(
         (row) =>
-          Boolean(localShop?.email) &&
-          row.email.trim().toLowerCase() ===
-            localShop!.email.trim().toLowerCase()
+          Boolean(localEmail) &&
+          row.email.trim().toLowerCase() === localEmail
       ) ||
       shopApplications.find(
         (row) =>
-          Boolean(localShop?.shopName) &&
-          row.shopName.trim().toLowerCase() ===
-            localShop!.shopName.trim().toLowerCase()
+          Boolean(localName) &&
+          row.shopName.trim().toLowerCase() === localName
       ) ||
       null;
     const applicationShop =
-      applicationShops.find((shop) => shop.uid === uid) ||
+      applicationShops.find((shop) => shop.uid.trim().toLowerCase() === uidKey) ||
       (firestoreApp
-        ? applicationShops.find((shop) => shop.uid === firestoreApp.id)
+        ? applicationShops.find(
+            (shop) =>
+              shop.uid.trim().toLowerCase() ===
+              firestoreApp.id.trim().toLowerCase()
+          )
         : undefined);
     const alreadyApproved =
       firestoreApp?.status === "approved" ||
