@@ -14,6 +14,8 @@ export type AdminShopApplication = {
   companyName: string;
   servicesOffered: string;
   email: string;
+  /** Public shop slug when document id is the Firebase uid (or legacy slug id). */
+  slug?: string;
   status: "pending" | "approved";
   appliedAt: string;
   reviewedAt?: string;
@@ -29,6 +31,30 @@ export type AdminShopApplication = {
     stock: number;
   }[];
 };
+
+function idKey(value?: string | null) {
+  return (value ?? "").trim().toLowerCase();
+}
+
+function emailKey(value?: string | null) {
+  return (value ?? "").trim().toLowerCase();
+}
+
+/** Match a Firestore application to a local seller by uid / slug / email — not shop name. */
+export function applicationMatchesSeller(
+  application: Pick<AdminShopApplication, "id" | "slug" | "email">,
+  shop: Pick<SellerProfile, "uid" | "slug" | "email">
+): boolean {
+  const appId = idKey(application.id);
+  const appSlug = idKey(application.slug);
+  const shopUid = idKey(shop.uid);
+  const shopSlug = idKey(shop.slug);
+  if (appId && (appId === shopUid || appId === shopSlug)) return true;
+  if (appSlug && (appSlug === shopUid || appSlug === shopSlug)) return true;
+  const appEmail = emailKey(application.email);
+  const shopEmail = emailKey(shop.email);
+  return Boolean(appEmail && shopEmail && appEmail === shopEmail);
+}
 
 const DEMO_LEA_VALLEY_UID = "demo-lea-valley-cycle-hire";
 
@@ -117,14 +143,96 @@ export function visibleAdminSellers(allSellers: SellerProfile[]) {
   });
 }
 
+function applicationToSellerProfile(
+  application: AdminShopApplication
+): SellerProfile {
+  return {
+    uid: application.id,
+    email: application.email,
+    shopName: application.shopName,
+    slug: application.slug || application.id,
+    sellerType: application.sellerType,
+    bio: "",
+    companyName: application.companyName,
+    servicesOffered: application.servicesOffered,
+    status: application.status,
+    appliedAt: application.appliedAt,
+    products: (application.listings ?? []).map((listing) => ({
+      id: listing.id,
+      name: listing.name,
+      subtitle: "",
+      description: "",
+      category: listing.category,
+      tags: [],
+      price: listing.price,
+      ecoScore: isStudioTeeName(listing.name) ? STUDIO_TEE_ECO : 0,
+      stock: listing.stock,
+      listingType: listing.listingType,
+      status: listing.status,
+      views: 0,
+      sales: 0,
+      createdAt: application.appliedAt,
+    })),
+    earnings: {
+      total: 0,
+      pending: 0,
+      available: 0,
+      thisMonth: 0,
+      orders: 0,
+    },
+    analytics: {
+      views: 0,
+      viewsThisMonth: 0,
+      sales: 0,
+      salesThisMonth: 0,
+      conversionRate: 0,
+    },
+    payouts: [],
+  };
+}
+
+/**
+ * Overlay Firestore application fields onto a local seller row.
+ * Pending applications must stay visible for Admin review even when a
+ * same-named demo / local shop already exists (identity match only).
+ */
+export function mergeSellerWithApplication(
+  shop: SellerProfile,
+  application: AdminShopApplication | undefined
+): SellerProfile {
+  if (!application) return shop;
+  const next: SellerProfile = {
+    ...shop,
+    email: shop.email?.trim() || application.email,
+    companyName: shop.companyName || application.companyName,
+    servicesOffered: shop.servicesOffered || application.servicesOffered,
+    sellerType: shop.sellerType ?? application.sellerType,
+    appliedAt: shop.appliedAt || application.appliedAt,
+    slug: shop.slug || application.slug || application.id,
+  };
+  if (application.status === "approved" && shop.status === "pending") {
+    return {
+      ...next,
+      status: "approved",
+      approvedAt: shop.approvedAt || application.reviewedAt,
+    };
+  }
+  // Recover broken local rows (none/rejected) and keep Pending for review.
+  if (
+    application.status === "pending" &&
+    shop.status !== "approved" &&
+    shop.status !== "paused"
+  ) {
+    return { ...next, status: "pending", approvedAt: undefined };
+  }
+  return next;
+}
+
 function applicationShopsFrom(
   shopApplications: AdminShopApplication[],
   visibleSellers: SellerProfile[],
   studioFallback: boolean
 ): SellerProfile[] {
-  const names = new Set(
-    visibleSellers.map((shop) => shop.shopName.trim().toLowerCase())
-  );
   const shopRows = shopApplications.filter(
     (application) => !application.id.startsWith("studio-product-")
   );
@@ -148,58 +256,22 @@ function applicationShopsFrom(
             appliedAt: "2026-10-10T00:00:00.000Z",
           },
         ];
+  // Dedupe by uid/slug/email only — never drop a pending app just because a
+  // demo or unrelated local shop shares the same display name (PR #15 bug).
   return submitted
-    .filter(
-      (application) =>
-        (application.status === "pending" || application.status === "approved") &&
-        application.shopName.trim() &&
-        !names.has(application.shopName.trim().toLowerCase())
-    )
-    .map(
-      (application): SellerProfile => ({
-        uid: application.id,
-        email: application.email,
-        shopName: application.shopName,
-        slug: application.id,
-        sellerType: application.sellerType,
-        bio: "",
-        companyName: application.companyName,
-        servicesOffered: application.servicesOffered,
-        status: application.status,
-        appliedAt: application.appliedAt,
-        products: (application.listings ?? []).map((listing) => ({
-          id: listing.id,
-          name: listing.name,
-          subtitle: "",
-          description: "",
-          category: listing.category,
-          tags: [],
-          price: listing.price,
-          ecoScore: isStudioTeeName(listing.name) ? STUDIO_TEE_ECO : 0,
-          stock: listing.stock,
-          listingType: listing.listingType,
-          status: listing.status,
-          views: 0,
-          sales: 0,
-          createdAt: application.appliedAt,
-        })),
-        earnings: {
-          total: 0,
-          pending: 0,
-          available: 0,
-          thisMonth: 0,
-          orders: 0,
-        },
-        analytics: {
-          views: 0,
-          viewsThisMonth: 0,
-          sales: 0,
-          salesThisMonth: 0,
-          conversionRate: 0,
-        },
-        payouts: [],
-      })
-    );
+    .filter((application) => {
+      if (
+        application.status !== "pending" &&
+        application.status !== "approved"
+      ) {
+        return false;
+      }
+      if (!application.shopName.trim()) return false;
+      return !visibleSellers.some((shop) =>
+        applicationMatchesSeller(application, shop)
+      );
+    })
+    .map(applicationToSellerProfile);
 }
 
 /** Same shop list Admin → Sellers already shows. Does not write storage. */
@@ -208,7 +280,15 @@ export function buildShopsForAdmin(
   shopApplications: AdminShopApplication[],
   options?: { studioFallback?: boolean }
 ): { shops: SellerProfile[]; applicationShops: SellerProfile[] } {
-  const visibleSellers = visibleAdminSellers(allSellers);
+  const shopRows = shopApplications.filter(
+    (application) => !application.id.startsWith("studio-product-")
+  );
+  const visibleSellers = visibleAdminSellers(allSellers).map((shop) => {
+    const match = shopRows.find((application) =>
+      applicationMatchesSeller(application, shop)
+    );
+    return mergeSellerWithApplication(shop, match);
+  });
   const applicationShops = applicationShopsFrom(
     shopApplications,
     visibleSellers,

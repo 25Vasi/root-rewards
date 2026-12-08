@@ -30,13 +30,18 @@ export type StoredShopApplication = {
   listings: StoredShopListing[];
 };
 
+/**
+ * Normalize document ids for stable matching.
+ * Firebase Auth UIDs are [A-Za-z0-9_-] up to 128 chars — preserve `_`,
+ * lowercase for case-insensitive admin/client lookups.
+ */
 function cleanApplicationId(id: string): string {
   return id
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
+    .slice(0, 128);
 }
 
 function shopNameKey(name?: string): string {
@@ -128,8 +133,13 @@ function toStored(
   if (!id || DEMO_SHOP_IDS.has(id)) return null;
   const shopName = restString(fields, "shopName").trim();
   if (!shopName) return null;
-  const status = restString(fields, "status") === "approved" ? "approved" : "pending";
-  if (restString(fields, "status") !== "pending" && status !== "approved") return null;
+  const rawStatus = restString(fields, "status").trim().toLowerCase();
+  // Treat missing/unknown status as pending so older docs still list for Admin.
+  const status: "pending" | "approved" =
+    rawStatus === "approved" ? "approved" : "pending";
+  if (rawStatus && rawStatus !== "pending" && rawStatus !== "approved") {
+    return null;
+  }
   const sellerType = restString(fields, "sellerType");
   const reviewedAt = restString(fields, "reviewedAt") || undefined;
   const approvalEmailSentAt =
@@ -159,19 +169,30 @@ function toStored(
 export async function listStoredShopApplications(): Promise<StoredShopApplication[]> {
   const base = firestoreBase();
   if (!base) return [];
-  const res = await fetch(base, { cache: "no-store" });
-  if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
-    console.error("[shop-applications] list failed", res.status, detail);
-    return [];
-  }
-  const body = (await res.json()) as {
-    documents?: { name?: string; fields?: Record<string, RestField> }[];
-  };
   const rows: StoredShopApplication[] = [];
-  for (const doc of body.documents ?? []) {
-    const row = toStored(docId(doc.name ?? ""), doc.fields);
-    if (row) rows.push(row);
+  let pageToken: string | undefined;
+  // Firestore REST pages results; follow tokens so Admin sees every pending app.
+  for (let page = 0; page < 20; page += 1) {
+    let url = `${base}&pageSize=300`;
+    if (pageToken) {
+      url += `&pageToken=${encodeURIComponent(pageToken)}`;
+    }
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 300);
+      console.error("[shop-applications] list failed", res.status, detail);
+      break;
+    }
+    const body = (await res.json()) as {
+      documents?: { name?: string; fields?: Record<string, RestField> }[];
+      nextPageToken?: string;
+    };
+    for (const doc of body.documents ?? []) {
+      const row = toStored(docId(doc.name ?? ""), doc.fields);
+      if (row) rows.push(row);
+    }
+    pageToken = body.nextPageToken || undefined;
+    if (!pageToken) break;
   }
   return rows;
 }

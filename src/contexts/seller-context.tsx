@@ -390,6 +390,8 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
   const readStudio = useRef<SellerProfile | null>(null);
   const postedListings = useRef(new Set<string>());
   const sharedTeeApproved = useRef(false);
+  const syncedPendingApplications = useRef(new Set<string>());
+  const pendingApplicationSyncInFlight = useRef(new Set<string>());
 
   const withApprovedTee = useCallback((profile: SellerProfile | null) => {
     if (!profile || !sharedTeeApproved.current) return profile;
@@ -563,16 +565,21 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user?.uid || !seller || seller.status !== "pending") return;
     const uid = user.uid;
+    const uidKey = uid.trim().toLowerCase();
     const email = (user.email ?? seller.email ?? "").trim().toLowerCase();
     const slug = (seller.slug || slugifyShopName(seller.shopName)).toLowerCase();
     const shop = seller.shopName.trim().toLowerCase();
     return watchShopApplications((rows) => {
       const match = rows.find((row) => {
         if (row.status !== "approved") return false;
+        const rowId = row.id.trim().toLowerCase();
+        const rowSlug = (row.slug || "").trim().toLowerCase();
         const rowEmail = (row.email ?? "").trim().toLowerCase();
         const rowName = row.shopName.trim().toLowerCase();
         return (
-          row.id === slug ||
+          rowId === uidKey ||
+          rowId === slug ||
+          (Boolean(slug) && rowSlug === slug) ||
           (Boolean(email) && rowEmail === email) ||
           (Boolean(shop) && rowName === shop)
         );
@@ -589,6 +596,70 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     seller?.shopName,
     seller?.email,
     refreshSellers,
+  ]);
+
+  // Recover broken pending applications: local shows Pending but Firestore
+  // never got the doc (or only a legacy slug doc exists). Re-POST is
+  // idempotent (409 returns existing) and email is deduped server-side.
+  useEffect(() => {
+    if (!user?.uid || !seller || seller.status !== "pending") return;
+    const uid = user.uid;
+    if (
+      syncedPendingApplications.current.has(uid) ||
+      pendingApplicationSyncInFlight.current.has(uid)
+    ) {
+      return;
+    }
+    const inFlight = pendingApplicationSyncInFlight.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      inFlight.add(uid);
+      void fetch("/api/shop-applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        keepalive: true,
+        body: JSON.stringify({
+          id: uid,
+          slug: seller.slug || slugifyShopName(seller.shopName),
+          shopName: seller.shopName,
+          sellerType: seller.sellerType ?? "business",
+          companyName: seller.companyName ?? seller.shopName,
+          servicesOffered: seller.servicesOffered ?? "",
+          email: seller.email || user.email || "",
+          name: user.displayName ?? seller.shopName,
+          appliedAt: seller.appliedAt || new Date().toISOString(),
+        }),
+      })
+        .then((res) => {
+          inFlight.delete(uid);
+          if (res.ok) {
+            syncedPendingApplications.current.add(uid);
+          }
+        })
+        .catch((err) => {
+          inFlight.delete(uid);
+          if (controller.signal.aborted) return;
+          console.warn("[seller] Pending application re-sync failed", err);
+        });
+    }, 400);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      inFlight.delete(uid);
+    };
+  }, [
+    user?.uid,
+    user?.email,
+    user?.displayName,
+    seller?.status,
+    seller?.slug,
+    seller?.shopName,
+    seller?.sellerType,
+    seller?.companyName,
+    seller?.servicesOffered,
+    seller?.email,
+    seller?.appliedAt,
   ]);
 
   const persistCurrent = useCallback(

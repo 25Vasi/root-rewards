@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "smoke:seller-emails": "node scripts/smoke-seller-emails.mjs",
+    "smoke:admin-sellers": "node scripts/smoke-admin-sellers.mjs",
     "smoke:welcome-email": "node scripts/smoke-welcome-email.mjs"
   },
   "dependencies": {
