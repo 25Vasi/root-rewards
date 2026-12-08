@@ -68,6 +68,11 @@ interface SellerContextValue {
   applyAsSeller: (application: SellerApplicationInput) => Promise<void>;
   /** Re-POST a local pending application to Firestore (recovery / resubmit). */
   resyncPendingApplication: () => Promise<{ ok: boolean; error?: string }>;
+  /**
+   * Cancel a Pending seller application (server + local). Fail-loud.
+   * Approved/rejected cannot be cancelled this way.
+   */
+  cancelPendingApplication: () => Promise<{ ok: boolean; error?: string }>;
   /** True after a durable Firestore save (or successful re-sync) this session. */
   applicationSynced: boolean;
   applicationSyncError: string | null;
@@ -893,6 +898,91 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     return { ok: false, error: message };
   }, [user, seller, postShopApplication]);
 
+  const cancelPendingApplication = useCallback(async () => {
+    if (!user) {
+      return { ok: false, error: "You must be signed in to cancel." };
+    }
+    if (!seller || seller.status !== "pending") {
+      return {
+        ok: false,
+        error: "Only a pending seller application can be cancelled.",
+      };
+    }
+    const uid = user.uid;
+    const email = seller.email || user.email || "";
+    console.info("[seller-application] cancel attempt", {
+      uid,
+      email: email || null,
+      shopName: seller.shopName,
+      source: "client",
+    });
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch("/api/shop-applications", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          slug: seller.slug || slugifyShopName(seller.shopName),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+        conflictStatus?: string;
+      };
+      if (!res.ok) {
+        const message =
+          data.error ||
+          "Could not cancel your seller application. Please try again.";
+        console.error("[seller-application] cancel failed", {
+          uid,
+          email: email || null,
+          status: res.status,
+          code: data.code ?? null,
+          conflictStatus: data.conflictStatus ?? null,
+          error: message,
+          source: "client",
+        });
+        // If admin already approved, adopt that status locally.
+        if (res.status === 409 && data.conflictStatus === "approved") {
+          storageSetSellerAccountStatus(uid, "approved");
+          refreshSellers();
+        }
+        return { ok: false, error: message };
+      }
+
+      // Clear local pending so the form returns and resync cannot recreate.
+      syncedPendingApplications.current.delete(uid);
+      pendingApplicationSyncInFlight.current.delete(uid);
+      setApplicationSynced(false);
+      setApplicationSyncError(null);
+      storageCancelSeller(uid);
+      refreshSellers();
+      console.info("[seller-application] cancel succeeded", {
+        uid,
+        email: email || null,
+        shopName: seller.shopName,
+        source: "client",
+      });
+      return { ok: true };
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Could not cancel your seller application. Please try again.";
+      console.error("[seller-application] cancel failed", {
+        uid,
+        email: email || null,
+        error: message,
+        source: "client",
+      });
+      return { ok: false, error: message };
+    }
+  }, [user, seller, refreshSellers]);
+
   const updateSellerProfile = useCallback(
     (fields: {
       shopName?: string;
@@ -1172,6 +1262,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       refreshSellers,
       applyAsSeller,
       resyncPendingApplication,
+      cancelPendingApplication,
       applicationSynced,
       applicationSyncError,
       updateSellerProfile,
@@ -1194,6 +1285,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       refreshSellers,
       applyAsSeller,
       resyncPendingApplication,
+      cancelPendingApplication,
       applicationSynced,
       applicationSyncError,
       updateSellerProfile,

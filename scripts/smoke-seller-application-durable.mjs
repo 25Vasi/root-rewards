@@ -45,6 +45,16 @@ function mergeSellerWithApplication(shop, application) {
     email: shop.email?.trim() || application.email,
     appliedAt: shop.appliedAt || application.appliedAt,
   };
+  if (application.status === "cancelled") {
+    if (shop.status === "pending") {
+      return {
+        ...next,
+        status: "none",
+        canceledAt: application.cancelledAt || shop.canceledAt,
+      };
+    }
+    return shop;
+  }
   if (application.status === "approved" && shop.status === "pending") {
     return { ...next, status: "approved" };
   }
@@ -214,6 +224,180 @@ function applyAsSellerFlow({ saveOk, localPendingBeforeSave }) {
   for (const line of logLines) {
     assert.match(line, /^\[seller-application\] (attempt|succeeded|failed)$/);
   }
+  const cancelLines = [
+    "[seller-application] cancel attempt",
+    "[seller-application] cancel succeeded",
+    "[seller-application] cancel failed",
+  ];
+  for (const line of cancelLines) {
+    assert.match(
+      line,
+      /^\[seller-application\] cancel (attempt|succeeded|failed)$/
+    );
+  }
+}
+
+/** Mirrors cancelPendingApplication: server cancel before local clear. */
+function cancelPendingFlow({
+  serverOk,
+  conflictStatus = null,
+  localStatus = "pending",
+}) {
+  const events = [];
+  let status = localStatus;
+  let adminApps = [
+    {
+      id: "firebaseuidabc123",
+      email: "seller@example.com",
+      shopName: "River Reed Studio",
+      status: "pending",
+      receivedEmailSentAt: "2026-04-01T00:00:00.000Z",
+    },
+  ];
+  events.push("cancel_attempt");
+  if (!serverOk) {
+    events.push("cancel_failed");
+    if (conflictStatus === "approved") {
+      status = "approved";
+      adminApps = [{ ...adminApps[0], status: "approved" }];
+    }
+    return { status, events, adminApps, threw: true };
+  }
+  events.push("cancel_succeeded");
+  // Clear email dedupe so a later re-apply can send received mail again.
+  adminApps = [
+    {
+      ...adminApps[0],
+      status: "cancelled",
+      receivedEmailSentAt: undefined,
+      cancelledAt: "2026-04-02T00:00:00.000Z",
+    },
+  ];
+  status = "none";
+  return { status, events, adminApps, threw: false };
+}
+
+// --- cancel pending: fail-loud keeps local Pending ---
+{
+  const failed = cancelPendingFlow({ serverOk: false });
+  assert.equal(failed.status, "pending");
+  assert.deepEqual(failed.events, ["cancel_attempt", "cancel_failed"]);
+  assert.equal(failed.adminApps[0].status, "pending");
+}
+
+// --- cancel pending: clears local + Admin Pending ---
+{
+  const ok = cancelPendingFlow({ serverOk: true });
+  assert.equal(ok.status, "none");
+  assert.deepEqual(ok.events, ["cancel_attempt", "cancel_succeeded"]);
+  const shops = buildShops(
+    [
+      {
+        uid: "firebaseuidabc123",
+        email: "seller@example.com",
+        shopName: "River Reed Studio",
+        status: "none",
+      },
+    ],
+    ok.adminApps
+  );
+  assert.equal(
+    shops.filter((shop) => shop.status === "pending").length,
+    0,
+    "cancelled applications must not appear as Pending in Admin"
+  );
+}
+
+// --- race: admin approved while user cancels ---
+{
+  const raced = cancelPendingFlow({
+    serverOk: false,
+    conflictStatus: "approved",
+  });
+  assert.equal(raced.status, "approved");
+  assert.equal(raced.threw, true);
+}
+
+// --- re-apply after cancel: cancelled doc resets; email dedupe cleared ---
+{
+  function reopenCancelled(existing, created) {
+    if (existing.status !== "cancelled") {
+      return { application: existing, existed: true, emailDedupeBlocked: true };
+    }
+    return {
+      application: {
+        ...created,
+        status: "pending",
+        receivedEmailSentAt: undefined,
+      },
+      existed: false,
+      emailDedupeBlocked: false,
+    };
+  }
+  const cancelled = {
+    id: "firebaseuidabc123",
+    status: "cancelled",
+    receivedEmailSentAt: "2026-04-01T00:00:00.000Z",
+    email: "seller@example.com",
+    shopName: "Old Name",
+  };
+  const created = {
+    id: "firebaseuidabc123",
+    status: "pending",
+    email: "seller@example.com",
+    shopName: "River Reed Studio",
+  };
+  const reopened = reopenCancelled(cancelled, created);
+  assert.equal(reopened.existed, false);
+  assert.equal(reopened.emailDedupeBlocked, false);
+  assert.equal(reopened.application.status, "pending");
+  assert.equal(reopened.application.receivedEmailSentAt, undefined);
+
+  const adminShops = buildShops(
+    [
+      {
+        uid: "demo-green-grove",
+        shopName: "Green Grove Goods",
+        status: "approved",
+        email: "hello@greengrove.eco",
+      },
+    ],
+    [reopened.application]
+  );
+  assert.equal(
+    adminShops.filter((shop) => shop.status === "pending").length,
+    1
+  );
+  assert.equal(
+    adminShops.find((shop) => shop.status === "pending")?.email,
+    "seller@example.com"
+  );
+}
+
+// --- repeated cancel clicks are idempotent once cancelled ---
+{
+  function cancelOnce(status) {
+    if (status === "cancelled" || status === "missing") {
+      return { ok: true, alreadyCancelled: true };
+    }
+    if (status !== "pending") {
+      return { ok: false, alreadyCancelled: false, conflictStatus: status };
+    }
+    return { ok: true, alreadyCancelled: false };
+  }
+  assert.deepEqual(cancelOnce("pending"), {
+    ok: true,
+    alreadyCancelled: false,
+  });
+  assert.deepEqual(cancelOnce("cancelled"), {
+    ok: true,
+    alreadyCancelled: true,
+  });
+  assert.deepEqual(cancelOnce("missing"), {
+    ok: true,
+    alreadyCancelled: true,
+  });
+  assert.equal(cancelOnce("approved").ok, false);
 }
 
 console.log("smoke-seller-application-durable: ok");

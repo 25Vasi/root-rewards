@@ -10,8 +10,10 @@ import {
   sendSellerApplicationReceivedEmail,
   sendSellerApprovedEmail,
 } from "@/lib/email/messages";
+import { verifyFirebaseIdToken } from "@/lib/firebase/admin";
 import {
   approveStoredShopApplication,
+  cancelStoredShopApplication,
   createStoredShopApplicationDetailed,
   findStoredShopApplication,
   listStoredShopApplicationsDetailed,
@@ -25,10 +27,17 @@ export const dynamic = "force-dynamic";
 const noStore = { "Cache-Control": "no-store" };
 
 function logSellerApplication(
-  event: "attempt" | "succeeded" | "failed",
+  event: "attempt" | "succeeded" | "failed" | "cancel attempt" | "cancel succeeded" | "cancel failed",
   meta: Record<string, unknown>
 ) {
   console.info(`[seller-application] ${event}`, meta);
+}
+
+function bearerToken(request: Request): string | null {
+  const header = request.headers.get("authorization")?.trim() || "";
+  if (!header.toLowerCase().startsWith("bearer ")) return null;
+  const token = header.slice(7).trim();
+  return token || null;
 }
 
 export async function GET() {
@@ -378,6 +387,110 @@ export async function PATCH(request: Request) {
       shopName: result.shopName || shopNameHint,
       sellerType: result.sellerType,
       configured: isEmailConfigured(),
+    },
+    { headers: noStore }
+  );
+}
+
+/** Applicant cancels their own pending application (auth required). */
+export async function DELETE(request: Request) {
+  const token = bearerToken(request);
+  if (!token) {
+    logSellerApplication("cancel failed", {
+      uid: null,
+      email: null,
+      reason: "missing_bearer_token",
+    });
+    return NextResponse.json(
+      { error: "Sign in required to cancel a seller application." },
+      { status: 401, headers: noStore }
+    );
+  }
+
+  const verified = await verifyFirebaseIdToken(token);
+  if (!verified) {
+    logSellerApplication("cancel failed", {
+      uid: null,
+      email: null,
+      reason: "invalid_token",
+    });
+    return NextResponse.json(
+      { error: "Sign in required to cancel a seller application." },
+      { status: 401, headers: noStore }
+    );
+  }
+
+  let slug: string | undefined;
+  try {
+    const body = (await request.json()) as Record<string, unknown>;
+    if (typeof body?.slug === "string" && body.slug.trim()) {
+      slug = body.slug.trim();
+    }
+  } catch {
+    // Body is optional for DELETE.
+  }
+
+  logSellerApplication("cancel attempt", {
+    uid: verified.uid,
+    email: verified.email,
+    slug: slug || null,
+  });
+
+  const result = await cancelStoredShopApplication({
+    applicantUid: verified.uid,
+    email: verified.email,
+    slug,
+  });
+
+  if (!result.ok) {
+    const conflict = Boolean(result.conflictStatus);
+    logSellerApplication("cancel failed", {
+      uid: verified.uid,
+      email: verified.email || result.email || null,
+      applicationId: result.id,
+      conflictStatus: result.conflictStatus ?? null,
+      code: result.error?.code ?? "write_failed",
+      detail: result.error?.detail ?? result.error?.message ?? null,
+      backend: result.backend,
+    });
+    const status =
+      result.error?.code === "permission_denied"
+        ? 403
+        : result.error?.code === "not_configured"
+          ? 503
+          : result.error?.code === "invalid_input"
+            ? 400
+            : conflict
+              ? 409
+              : 502;
+    return NextResponse.json(
+      {
+        error:
+          result.error?.message ?? "Could not cancel the shop application.",
+        code: result.error?.code ?? "write_failed",
+        conflictStatus: result.conflictStatus,
+        backend: result.backend,
+      },
+      { status, headers: noStore }
+    );
+  }
+
+  logSellerApplication("cancel succeeded", {
+    uid: verified.uid,
+    email: verified.email || result.email || null,
+    applicationId: result.id,
+    alreadyCancelled: result.alreadyCancelled,
+    backend: result.backend,
+  });
+
+  return NextResponse.json(
+    {
+      id: result.id,
+      status: "cancelled",
+      alreadyCancelled: result.alreadyCancelled,
+      email: result.email || verified.email,
+      shopName: result.shopName,
+      backend: result.backend,
     },
     { headers: noStore }
   );

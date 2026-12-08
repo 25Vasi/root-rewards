@@ -1,6 +1,7 @@
 import "server-only";
 
 import { App, cert, getApps, initializeApp } from "firebase-admin/app";
+import { Auth, getAuth } from "firebase-admin/auth";
 import { Firestore, getFirestore } from "firebase-admin/firestore";
 
 import { firebaseConfig } from "@/lib/firebase/config";
@@ -11,8 +12,14 @@ type ServiceAccountJson = {
   private_key?: string;
 };
 
+export type VerifiedFirebaseUser = {
+  uid: string;
+  email: string | null;
+};
+
 let cachedApp: App | null | undefined;
 let cachedDb: Firestore | null | undefined;
+let cachedAuth: Auth | null | undefined;
 let initError: string | null = null;
 
 function parseServiceAccount(): ServiceAccountJson | null {
@@ -80,6 +87,17 @@ export function getAdminFirestore(): Firestore | null {
   return cachedDb;
 }
 
+export function getAdminAuth(): Auth | null {
+  if (cachedAuth !== undefined) return cachedAuth;
+  const app = getAdminApp();
+  if (!app) {
+    cachedAuth = null;
+    return null;
+  }
+  cachedAuth = getAuth(app);
+  return cachedAuth;
+}
+
 export function getFirebaseAdminInitError(): string | null {
   if (cachedApp === undefined) getAdminApp();
   return initError;
@@ -87,4 +105,63 @@ export function getFirebaseAdminInitError(): string | null {
 
 export function isFirebaseAdminConfigured(): boolean {
   return Boolean(process.env.FIREBASE_SERVICE_ACCOUNT?.trim());
+}
+
+/**
+ * Verify a Firebase ID token. Prefers Admin Auth; falls back to Identity Toolkit
+ * REST when only the web API key is configured.
+ */
+export async function verifyFirebaseIdToken(
+  idToken: string
+): Promise<VerifiedFirebaseUser | null> {
+  const token = idToken.trim();
+  if (!token) return null;
+
+  const adminAuth = getAdminAuth();
+  if (adminAuth) {
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      return {
+        uid: decoded.uid,
+        email: decoded.email?.trim().toLowerCase() || null,
+      };
+    } catch (err) {
+      console.warn(
+        "[firebase-admin] verifyIdToken failed",
+        err instanceof Error ? err.message : err
+      );
+      return null;
+    }
+  }
+
+  const apiKey = firebaseConfig.apiKey?.trim();
+  if (!apiKey) return null;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken: token }),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      users?: { localId?: string; email?: string }[];
+    };
+    const user = body.users?.[0];
+    const uid = user?.localId?.trim();
+    if (!uid) return null;
+    return {
+      uid,
+      email: user?.email?.trim().toLowerCase() || null,
+    };
+  } catch (err) {
+    console.warn(
+      "[firebase-admin] identity toolkit lookup failed",
+      err instanceof Error ? err.message : err
+    );
+    return null;
+  }
 }

@@ -16,9 +16,10 @@ export type AdminShopApplication = {
   email: string;
   /** Public shop slug when document id is the Firebase uid (or legacy slug id). */
   slug?: string;
-  status: "pending" | "approved";
+  status: "pending" | "approved" | "cancelled";
   appliedAt: string;
   reviewedAt?: string;
+  cancelledAt?: string;
   approvalEmailSentAt?: string;
   receivedEmailSentAt?: string;
   listings?: {
@@ -155,7 +156,7 @@ function applicationToSellerProfile(
     bio: "",
     companyName: application.companyName,
     servicesOffered: application.servicesOffered,
-    status: application.status,
+    status: application.status === "approved" ? "approved" : "pending",
     appliedAt: application.appliedAt,
     products: (application.listings ?? []).map((listing) => ({
       id: listing.id,
@@ -210,6 +211,18 @@ export function mergeSellerWithApplication(
     appliedAt: shop.appliedAt || application.appliedAt,
     slug: shop.slug || application.slug || application.id,
   };
+  // Applicant cancelled — drop Pending so Admin does not keep a stale queue row.
+  if (application.status === "cancelled") {
+    if (shop.status === "pending") {
+      return {
+        ...next,
+        status: "none",
+        approvedAt: undefined,
+        canceledAt: application.cancelledAt || shop.canceledAt,
+      };
+    }
+    return shop;
+  }
   if (application.status === "approved" && shop.status === "pending") {
     return {
       ...next,
