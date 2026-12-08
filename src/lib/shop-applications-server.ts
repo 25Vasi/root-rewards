@@ -93,6 +93,16 @@ function firestoreBase(): string | null {
   );
 }
 
+export type ShopApplicationSaveReason =
+  | "not_configured"
+  | "invalid_input"
+  | "write_failed"
+  | "read_failed"
+  | "api_key_restricted"
+  | "missing_auth"
+  | "rules_denied"
+  | "permission_denied";
+
 export type ShopApplicationSaveError = {
   code:
     | "not_configured"
@@ -100,28 +110,141 @@ export type ShopApplicationSaveError = {
     | "write_failed"
     | "read_failed"
     | "permission_denied";
+  /** Machine-readable cause for logs: api_key_restricted | missing_auth | rules_denied | … */
+  reason: ShopApplicationSaveReason;
   message: string;
   detail?: string;
 };
+
+export type ShopApplicationAuth = {
+  /** Firebase ID token forwarded to Firestore REST as Authorization: Bearer. */
+  idToken?: string | null;
+};
+
+function restHeaders(auth?: ShopApplicationAuth | null): HeadersInit {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  const token = auth?.idToken?.trim();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+function hasRestAuth(auth?: ShopApplicationAuth | null): boolean {
+  return Boolean(auth?.idToken?.trim());
+}
+
+/**
+ * Distinguish API-key referrer/service blocks, missing auth, and rules denial
+ * so ops can fix the right thing (key restrictions vs rules deploy vs sign-in).
+ */
+export function classifyFirestoreRestError(
+  status: number,
+  detail: string,
+  opts?: { hadAuth?: boolean; operation?: "create" | "update" | "list" | "read" | "cancel" }
+): ShopApplicationSaveError {
+  const text = detail || "";
+  const hadAuth = Boolean(opts?.hadAuth);
+  const op = opts?.operation ?? "update";
+
+  if (
+    /API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_SERVICE_BLOCKED|SERVICE_BLOCKED/i.test(
+      text
+    )
+  ) {
+    return {
+      code: "permission_denied",
+      reason: "api_key_restricted",
+      message:
+        "Firebase API key blocked this server request (referrer/IP/service restriction). Prefer FIREBASE_SERVICE_ACCOUNT, or allow this host on the API key / use a server key without HTTP referrer restrictions.",
+      detail: `${status} ${text}`.trim(),
+    };
+  }
+
+  if (
+    status === 401 ||
+    /UNAUTHENTICATED|MISSING_AUTHENTICATION|Login Required|INVALID_ID_TOKEN/i.test(
+      text
+    )
+  ) {
+    return {
+      code: "permission_denied",
+      reason: "missing_auth",
+      message: hadAuth
+        ? "Firestore rejected the signed-in credentials. Sign in again and retry."
+        : "Sign in required to save a seller application.",
+      detail: `${status} ${text}`.trim(),
+    };
+  }
+
+  if (status === 403 || /PERMISSION_DENIED/i.test(text)) {
+    if (!hadAuth) {
+      return {
+        code: "permission_denied",
+        reason: "missing_auth",
+        message:
+          op === "list"
+            ? "Sign in required to load shop applications when Firestore rules require auth."
+            : "Sign in required to save a seller application.",
+        detail: `${status} ${text}`.trim(),
+      };
+    }
+    return {
+      code: "permission_denied",
+      reason: "rules_denied",
+      message:
+        "Firestore security rules denied this request. Deploy updated firestore.rules (firebase deploy --only firestore:rules). FIREBASE_SERVICE_ACCOUNT remains recommended for server reliability.",
+      detail: `${status} ${text}`.trim(),
+    };
+  }
+
+  return {
+    code: op === "list" || op === "read" ? "read_failed" : "write_failed",
+    reason: op === "list" || op === "read" ? "read_failed" : "write_failed",
+    message:
+      op === "list"
+        ? "Could not list shop applications."
+        : op === "cancel"
+          ? "Could not cancel the shop application."
+          : "Could not save the shop application.",
+    detail: `${status} ${text}`.trim(),
+  };
+}
+
+function configError(
+  message: string,
+  detail?: string
+): ShopApplicationSaveError {
+  return {
+    code: "not_configured",
+    reason: "not_configured",
+    message,
+    detail,
+  };
+}
+
+function invalidInputError(message: string): ShopApplicationSaveError {
+  return {
+    code: "invalid_input",
+    reason: "invalid_input",
+    message,
+  };
+}
 
 function firestoreConfigError(): ShopApplicationSaveError | null {
   if (isFirebaseAdminConfigured()) {
     const adminErr = getFirebaseAdminInitError();
     if (adminErr) {
-      return {
-        code: "not_configured",
-        message: "Firebase Admin failed to initialize.",
-        detail: adminErr,
-      };
+      return configError("Firebase Admin failed to initialize.", adminErr);
     }
     return null;
   }
   if (!firestoreBase()) {
-    return {
-      code: "not_configured",
-      message:
-        "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred) or NEXT_PUBLIC_FIREBASE_API_KEY + NEXT_PUBLIC_FIREBASE_PROJECT_ID.",
-    };
+    return configError(
+      "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred) or NEXT_PUBLIC_FIREBASE_API_KEY + NEXT_PUBLIC_FIREBASE_PROJECT_ID."
+    );
   }
   return null;
 }
@@ -323,8 +446,10 @@ export type ListShopApplicationsResult = {
 };
 
 /** Shop applications only. Does not read the marketplace. */
-export async function listStoredShopApplicationsDetailed(): Promise<ListShopApplicationsResult> {
-  const configError = firestoreConfigError();
+export async function listStoredShopApplicationsDetailed(
+  auth?: ShopApplicationAuth | null
+): Promise<ListShopApplicationsResult> {
+  const cfgError = firestoreConfigError();
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
@@ -346,6 +471,7 @@ export async function listStoredShopApplicationsDetailed(): Promise<ListShopAppl
         backend: "admin",
         error: {
           code: "read_failed",
+          reason: "read_failed",
           message: "Could not list shop applications via Admin SDK.",
           detail,
         },
@@ -358,36 +484,38 @@ export async function listStoredShopApplicationsDetailed(): Promise<ListShopAppl
     return {
       applications: [],
       backend: "none",
-      error: configError ?? {
-        code: "not_configured",
-        message: "Firestore is not configured for shop applications.",
-      },
+      error:
+        cfgError ??
+        configError("Firestore is not configured for shop applications."),
     };
   }
 
   const rows: StoredShopApplication[] = [];
   let pageToken: string | undefined;
+  const headers = restHeaders(auth);
   // Firestore REST pages results; follow tokens so Admin sees every pending app.
   for (let page = 0; page < 20; page += 1) {
     let url = `${base}&pageSize=300`;
     if (pageToken) {
       url += `&pageToken=${encodeURIComponent(pageToken)}`;
     }
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetch(url, { headers, cache: "no-store" });
     if (!res.ok) {
       const detail = (await res.text()).slice(0, 300);
+      const error = classifyFirestoreRestError(res.status, detail, {
+        hadAuth: hasRestAuth(auth),
+        operation: "list",
+      });
+      console.error(
+        `[seller-application] list failed reason=${error.reason}`,
+        res.status,
+        detail
+      );
       console.error("[shop-applications] list failed", res.status, detail);
-      const permission = res.status === 403 || /PERMISSION_DENIED/i.test(detail);
       return {
         applications: rows,
         backend: "rest",
-        error: {
-          code: permission ? "permission_denied" : "read_failed",
-          message: permission
-            ? "Firestore REST list denied — set FIREBASE_SERVICE_ACCOUNT or relax API key restrictions / deploy rules."
-            : "Could not list shop applications.",
-          detail: `${res.status} ${detail}`,
-        },
+        error,
       };
     }
     const body = (await res.json()) as {
@@ -404,8 +532,10 @@ export async function listStoredShopApplicationsDetailed(): Promise<ListShopAppl
   return { applications: rows, backend: "rest" };
 }
 
-export async function listStoredShopApplications(): Promise<StoredShopApplication[]> {
-  const result = await listStoredShopApplicationsDetailed();
+export async function listStoredShopApplications(
+  auth?: ShopApplicationAuth | null
+): Promise<StoredShopApplication[]> {
+  const result = await listStoredShopApplicationsDetailed(auth);
   return result.applications;
 }
 
@@ -417,39 +547,42 @@ export type CreateShopApplicationResult = {
 };
 
 /** One new application, status pending. Does not write the existing shops. */
-export async function createStoredShopApplication(input: {
-  id: string;
-  shopName: string;
-  sellerType?: string;
-  companyName?: string;
-  servicesOffered?: string;
-  email?: string;
-  slug?: string;
-  appliedAt?: string;
-}): Promise<StoredShopApplication | null> {
-  const result = await createStoredShopApplicationDetailed(input);
+export async function createStoredShopApplication(
+  input: {
+    id: string;
+    shopName: string;
+    sellerType?: string;
+    companyName?: string;
+    servicesOffered?: string;
+    email?: string;
+    slug?: string;
+    appliedAt?: string;
+  },
+  auth?: ShopApplicationAuth | null
+): Promise<StoredShopApplication | null> {
+  const result = await createStoredShopApplicationDetailed(input, auth);
   return result.application;
 }
 
-export async function createStoredShopApplicationDetailed(input: {
-  id: string;
-  shopName: string;
-  sellerType?: string;
-  companyName?: string;
-  servicesOffered?: string;
-  email?: string;
-  slug?: string;
-  appliedAt?: string;
-}): Promise<CreateShopApplicationResult> {
+export async function createStoredShopApplicationDetailed(
+  input: {
+    id: string;
+    shopName: string;
+    sellerType?: string;
+    companyName?: string;
+    servicesOffered?: string;
+    email?: string;
+    slug?: string;
+    appliedAt?: string;
+  },
+  auth?: ShopApplicationAuth | null
+): Promise<CreateShopApplicationResult> {
   const shopName = input.shopName.trim();
   if (!shopName) {
     return {
       application: null,
       backend: "none",
-      error: {
-        code: "invalid_input",
-        message: "Missing shop name.",
-      },
+      error: invalidInputError("Missing shop name."),
     };
   }
   const id = cleanApplicationId(input.id);
@@ -457,10 +590,7 @@ export async function createStoredShopApplicationDetailed(input: {
     return {
       application: null,
       backend: "none",
-      error: {
-        code: "invalid_input",
-        message: "Missing or invalid application id.",
-      },
+      error: invalidInputError("Missing or invalid application id."),
     };
   }
   const sellerType = input.sellerType === "individual" ? "individual" : "business";
@@ -495,6 +625,7 @@ export async function createStoredShopApplicationDetailed(input: {
             backend: "admin",
             error: {
               code: "read_failed",
+              reason: "read_failed",
               message: "Existing application could not be read.",
             },
           };
@@ -553,6 +684,7 @@ export async function createStoredShopApplicationDetailed(input: {
         backend: "admin",
         error: {
           code: "write_failed",
+          reason: "write_failed",
           message: "Could not save the shop application via Admin SDK.",
           detail,
         },
@@ -565,10 +697,9 @@ export async function createStoredShopApplicationDetailed(input: {
     return {
       application: null,
       backend: "none",
-      error: firestoreConfigError() ?? {
-        code: "not_configured",
-        message: "Firestore is not configured for shop applications.",
-      },
+      error:
+        firestoreConfigError() ??
+        configError("Firestore is not configured for shop applications."),
     };
   }
 
@@ -587,23 +718,24 @@ export async function createStoredShopApplicationDetailed(input: {
   }
   const res = await fetch(`${base}&documentId=${encodeURIComponent(id)}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: restHeaders(auth),
     body: JSON.stringify({ fields }),
   });
   if (res.status === 409) {
-    const existing = await readStoredShopApplication(id);
+    const existing = await readStoredShopApplication(id, auth);
     if (!existing) {
       return {
         application: null,
         backend: "rest",
         error: {
           code: "read_failed",
+          reason: "read_failed",
           message: "Application already exists but could not be read.",
         },
       };
     }
     if (id.startsWith("studio-product-") && existing.status === "pending") {
-      await replaceStudioProductDetails(id, created.servicesOffered);
+      await replaceStudioProductDetails(id, created.servicesOffered, auth);
       return {
         application: {
           ...existing,
@@ -615,15 +747,18 @@ export async function createStoredShopApplicationDetailed(input: {
       };
     }
     if (existing.status === "cancelled") {
-      const reset = await resetCancelledShopApplicationRest(id, created);
-      if (!reset) {
+      const reset = await resetCancelledShopApplicationRest(id, created, auth);
+      if (!reset.ok) {
         return {
           application: null,
           backend: "rest",
-          error: {
-            code: "write_failed",
-            message: "Could not reopen a cancelled shop application.",
-          },
+          error:
+            reset.error ??
+            {
+              code: "write_failed",
+              reason: "write_failed",
+              message: "Could not reopen a cancelled shop application.",
+            },
         };
       }
       return { application: created, backend: "rest", existed: false };
@@ -633,25 +768,28 @@ export async function createStoredShopApplicationDetailed(input: {
   }
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "create",
+    });
+    console.error(
+      `[seller-application] save failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
     console.error("[shop-applications] create failed", res.status, detail);
-    const permission = res.status === 403 || /PERMISSION_DENIED/i.test(detail);
     return {
       application: null,
       backend: "rest",
-      error: {
-        code: permission ? "permission_denied" : "write_failed",
-        message: permission
-          ? "Firestore REST create denied — set FIREBASE_SERVICE_ACCOUNT or deploy rules / relax API key restrictions."
-          : "Could not save the shop application.",
-        detail: `${res.status} ${detail}`,
-      },
+      error,
     };
   }
   return { application: created, backend: "rest", existed: false };
 }
 
 export async function readStoredShopApplication(
-  id: string
+  id: string,
+  auth?: ShopApplicationAuth | null
 ): Promise<StoredShopApplication | null> {
   const clean = cleanApplicationId(id);
   if (!clean || DEMO_SHOP_IDS.has(clean)) return null;
@@ -677,7 +815,7 @@ export async function readStoredShopApplication(
     "/shopApplications?key=",
     `/shopApplications/${encodeURIComponent(clean)}?key=`
   );
-  const res = await fetch(url, { cache: "no-store" });
+  const res = await fetch(url, { headers: restHeaders(auth), cache: "no-store" });
   if (!res.ok) return null;
   const body = (await res.json()) as { fields?: Record<string, RestField> };
   return toStored(clean, body.fields);
@@ -687,7 +825,8 @@ const STUDIO_TEE_ID = "studio-product-forest-buddies-organic-tee";
 
 async function patchStudioTee(
   field: "servicesOffered",
-  value: string
+  value: string,
+  auth?: ShopApplicationAuth | null
 ): Promise<boolean> {
   const adminDb = getAdminFirestore();
   if (adminDb) {
@@ -712,13 +851,22 @@ async function patchStudioTee(
   );
   const res = await fetch(url, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: restHeaders(auth),
     body: JSON.stringify({
       fields: { [field]: { stringValue: value } },
     }),
   });
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "update",
+    });
+    console.error(
+      `[seller-application] save failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
     console.error("[shop-applications] studio product update failed", res.status, detail);
     return false;
   }
@@ -727,10 +875,11 @@ async function patchStudioTee(
 
 async function replaceStudioProductDetails(
   id: string,
-  servicesOffered: string
+  servicesOffered: string,
+  auth?: ShopApplicationAuth | null
 ): Promise<void> {
   if (id !== STUDIO_TEE_ID || !servicesOffered) return;
-  await patchStudioTee("servicesOffered", servicesOffered);
+  await patchStudioTee("servicesOffered", servicesOffered, auth);
 }
 
 export type ApproveShopApplicationResult = {
@@ -749,17 +898,20 @@ export type ApproveShopApplicationResult = {
  * PRs #13/#14 stored id=slug while admin approve used Firebase uid — that
  * mismatch skipped the approval email for typical sellers.
  */
-export async function findStoredShopApplication(opts: {
-  id?: string | null;
-  slug?: string | null;
-  email?: string | null;
-  shopName?: string | null;
-}): Promise<StoredShopApplication | null> {
+export async function findStoredShopApplication(
+  opts: {
+    id?: string | null;
+    slug?: string | null;
+    email?: string | null;
+    shopName?: string | null;
+  },
+  auth?: ShopApplicationAuth | null
+): Promise<StoredShopApplication | null> {
   const candidates = [opts.id, opts.slug]
     .map((value) => (value ? cleanApplicationId(value) : ""))
     .filter(Boolean);
   for (const candidate of [...new Set(candidates)]) {
-    const row = await readStoredShopApplication(candidate);
+    const row = await readStoredShopApplication(candidate, auth);
     if (row) return row;
   }
 
@@ -767,7 +919,7 @@ export async function findStoredShopApplication(opts: {
   const nameKey = shopNameKey(opts.shopName ?? undefined);
   if (!email && !nameKey) return null;
 
-  const rows = await listStoredShopApplications();
+  const rows = await listStoredShopApplications(auth);
   if (email) {
     const byEmail = rows.find(
       (row) => row.email.trim().toLowerCase() === email
@@ -802,7 +954,11 @@ export async function cancelStoredShopApplication(opts: {
   applicantUid: string;
   email?: string | null;
   slug?: string | null;
+  idToken?: string | null;
 }): Promise<CancelShopApplicationResult> {
+  const auth: ShopApplicationAuth | null = opts.idToken
+    ? { idToken: opts.idToken }
+    : null;
   const uidClean = cleanApplicationId(opts.applicantUid);
   if (!uidClean || DEMO_SHOP_IDS.has(uidClean)) {
     return {
@@ -812,20 +968,20 @@ export async function cancelStoredShopApplication(opts: {
       shopName: "",
       alreadyCancelled: false,
       backend: "none",
-      error: {
-        code: "invalid_input",
-        message: "Missing applicant id.",
-      },
+      error: invalidInputError("Missing applicant id."),
     };
   }
 
   const resolved =
-    (await readStoredShopApplication(uidClean)) ??
-    (await findStoredShopApplication({
-      id: uidClean,
-      slug: opts.slug,
-      email: opts.email,
-    }));
+    (await readStoredShopApplication(uidClean, auth)) ??
+    (await findStoredShopApplication(
+      {
+        id: uidClean,
+        slug: opts.slug,
+        email: opts.email,
+      },
+      auth
+    ));
 
   if (!resolved) {
     // Already gone — treat as cancelled so repeated clicks are idempotent.
@@ -854,6 +1010,7 @@ export async function cancelStoredShopApplication(opts: {
       backend: "none",
       error: {
         code: "permission_denied",
+        reason: "permission_denied",
         message: "You can only cancel your own seller application.",
       },
     };
@@ -881,6 +1038,7 @@ export async function cancelStoredShopApplication(opts: {
       backend: "none",
       error: {
         code: "write_failed",
+        reason: "write_failed",
         message:
           resolved.status === "approved"
             ? "This application was already approved and cannot be cancelled."
@@ -940,6 +1098,7 @@ export async function cancelStoredShopApplication(opts: {
           backend: "admin",
           error: {
             code: "write_failed",
+            reason: "write_failed",
             message:
               outcome.current?.status === "approved"
                 ? "This application was already approved and cannot be cancelled."
@@ -967,6 +1126,7 @@ export async function cancelStoredShopApplication(opts: {
         backend: "admin",
         error: {
           code: "write_failed",
+          reason: "write_failed",
           message: "Could not cancel the shop application via Admin SDK.",
           detail,
         },
@@ -983,15 +1143,14 @@ export async function cancelStoredShopApplication(opts: {
       shopName: resolved.shopName,
       alreadyCancelled: false,
       backend: "none",
-      error: firestoreConfigError() ?? {
-        code: "not_configured",
-        message: "Firestore is not configured for shop applications.",
-      },
+      error:
+        firestoreConfigError() ??
+        configError("Firestore is not configured for shop applications."),
     };
   }
 
   // Re-read just before PATCH to reduce approve/cancel races on REST.
-  const latest = await readStoredShopApplication(resolved.id);
+  const latest = await readStoredShopApplication(resolved.id, auth);
   if (!latest || latest.status === "cancelled") {
     return {
       ok: true,
@@ -1013,6 +1172,7 @@ export async function cancelStoredShopApplication(opts: {
       backend: "rest",
       error: {
         code: "write_failed",
+        reason: "write_failed",
         message:
           latest.status === "approved"
             ? "This application was already approved and cannot be cancelled."
@@ -1027,7 +1187,7 @@ export async function cancelStoredShopApplication(opts: {
   );
   const res = await fetch(url, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: restHeaders(auth),
     body: JSON.stringify({
       fields: {
         status: { stringValue: "cancelled" },
@@ -1039,8 +1199,16 @@ export async function cancelStoredShopApplication(opts: {
   });
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "cancel",
+    });
+    console.error(
+      `[seller-application] save failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
     console.error("[shop-applications] cancel failed", res.status, detail);
-    const permission = res.status === 403 || /PERMISSION_DENIED/i.test(detail);
     return {
       ok: false,
       id: resolved.id,
@@ -1048,13 +1216,7 @@ export async function cancelStoredShopApplication(opts: {
       shopName: resolved.shopName,
       alreadyCancelled: false,
       backend: "rest",
-      error: {
-        code: permission ? "permission_denied" : "write_failed",
-        message: permission
-          ? "Firestore REST cancel denied — set FIREBASE_SERVICE_ACCOUNT or deploy rules."
-          : "Could not cancel the shop application.",
-        detail: `${res.status} ${detail}`,
-      },
+      error,
     };
   }
   return {
@@ -1069,10 +1231,16 @@ export async function cancelStoredShopApplication(opts: {
 
 async function resetCancelledShopApplicationRest(
   id: string,
-  created: StoredShopApplication
-): Promise<boolean> {
+  created: StoredShopApplication,
+  auth?: ShopApplicationAuth | null
+): Promise<{ ok: boolean; error?: ShopApplicationSaveError }> {
   const base = firestoreBase();
-  if (!base) return false;
+  if (!base) {
+    return {
+      ok: false,
+      error: configError("Firestore is not configured for shop applications."),
+    };
+  }
   const paths = [
     "shopName",
     "sellerType",
@@ -1114,29 +1282,39 @@ async function resetCancelledShopApplicationRest(
   }
   const res = await fetch(url, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: restHeaders(auth),
     body: JSON.stringify({ fields }),
   });
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "update",
+    });
+    console.error(
+      `[seller-application] save failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
     console.error(
       "[shop-applications] reset cancelled failed",
       res.status,
       detail
     );
-    return false;
+    return { ok: false, error };
   }
-  return true;
+  return { ok: true };
 }
 
 export async function approveStoredShopApplication(
-  id: string
+  id: string,
+  auth?: ShopApplicationAuth | null
 ): Promise<ApproveShopApplicationResult | null> {
   const clean = cleanApplicationId(id);
   if (!clean || DEMO_SHOP_IDS.has(clean)) return null;
   const existing =
-    (await readStoredShopApplication(clean)) ??
-    (await findStoredShopApplication({ id: clean }));
+    (await readStoredShopApplication(clean, auth)) ??
+    (await findStoredShopApplication({ id: clean }, auth));
   if (!existing) return null;
   const docId = existing.id;
   const basePayload = {
@@ -1177,7 +1355,7 @@ export async function approveStoredShopApplication(
   );
   const res = await fetch(url, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: restHeaders(auth),
     body: JSON.stringify({
       fields: {
         status: { stringValue: "approved" },
@@ -1187,6 +1365,15 @@ export async function approveStoredShopApplication(
   });
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "update",
+    });
+    console.error(
+      `[seller-application] save failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
     console.error("[shop-applications] approve failed", res.status, detail);
     return null;
   }
@@ -1195,9 +1382,10 @@ export async function approveStoredShopApplication(
 
 /** Durable dedupe flag after the approval email succeeds. */
 export async function markSellerApprovalEmailSent(
-  id: string
+  id: string,
+  auth?: ShopApplicationAuth | null
 ): Promise<boolean> {
-  const existing = await findStoredShopApplication({ id });
+  const existing = await findStoredShopApplication({ id }, auth);
   if (!existing || existing.status !== "approved") return false;
   if (existing.approvalEmailSentAt) return true;
   const stamped = new Date().toISOString();
@@ -1224,7 +1412,7 @@ export async function markSellerApprovalEmailSent(
   );
   const res = await fetch(url, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: restHeaders(auth),
     body: JSON.stringify({
       fields: {
         approvalEmailSentAt: { stringValue: stamped },
@@ -1233,6 +1421,15 @@ export async function markSellerApprovalEmailSent(
   });
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "update",
+    });
+    console.error(
+      `[seller-application] save failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
     console.error(
       "[shop-applications] mark approval email failed",
       res.status,
@@ -1245,9 +1442,10 @@ export async function markSellerApprovalEmailSent(
 
 /** Durable dedupe after application-received email succeeds. */
 export async function markSellerReceivedEmailSent(
-  id: string
+  id: string,
+  auth?: ShopApplicationAuth | null
 ): Promise<boolean> {
-  const existing = await findStoredShopApplication({ id });
+  const existing = await findStoredShopApplication({ id }, auth);
   if (!existing) return false;
   if (existing.receivedEmailSentAt) return true;
   const stamped = new Date().toISOString();
@@ -1274,7 +1472,7 @@ export async function markSellerReceivedEmailSent(
   );
   const res = await fetch(url, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: restHeaders(auth),
     body: JSON.stringify({
       fields: {
         receivedEmailSentAt: { stringValue: stamped },
@@ -1283,6 +1481,15 @@ export async function markSellerReceivedEmailSent(
   });
   if (!res.ok) {
     const detail = (await res.text()).slice(0, 300);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "update",
+    });
+    console.error(
+      `[seller-application] save failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
     console.error(
       "[shop-applications] mark received email failed",
       res.status,

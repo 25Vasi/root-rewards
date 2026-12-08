@@ -361,8 +361,16 @@ export function AdminSellersPanel({
       },
       onError: (message) => setApplicationsError(message),
       onLoading: (loading) => setApplicationsLoading(loading),
+      getAccessToken: async () => {
+        if (!user) return null;
+        try {
+          return await user.getIdToken();
+        } catch {
+          return null;
+        }
+      },
     });
-  }, []);
+  }, [user]);
 
   const visibleSellers = useMemo(
     () => visibleAdminSellers(allSellers),
@@ -486,11 +494,13 @@ export function AdminSellersPanel({
     );
 
     try {
+      const idToken = user ? await user.getIdToken() : "";
       const res = await fetch("/api/shop-applications", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           "x-admin-email": adminEmail,
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
         body: JSON.stringify({
           id: applicationId,
@@ -547,16 +557,22 @@ export function AdminSellersPanel({
 
   function approveStudioTee() {
     const adminEmail = user?.email?.trim() || "";
-    void fetch("/api/shop-applications", {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        "x-admin-email": adminEmail,
-      },
-      body: JSON.stringify({ id: STUDIO_TEE_ID, adminEmail }),
-    })
+    void (async () => {
+      const idToken = user ? await user.getIdToken() : "";
+      const res = await fetch("/api/shop-applications", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-email": adminEmail,
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({ id: STUDIO_TEE_ID, adminEmail }),
+      });
+      if (!res.ok) return;
+      return res;
+    })()
       .then((res) => {
-        if (!res.ok) return;
+        if (!res) return;
         setShopApplications((prev) =>
           prev.map((row) =>
             row.id === STUDIO_TEE_ID ? { ...row, status: "approved" } : row

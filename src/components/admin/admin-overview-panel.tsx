@@ -21,6 +21,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useAuth } from "@/contexts/auth-context";
 import { useModeration } from "@/contexts/moderation-context";
 import { useSeller } from "@/contexts/seller-context";
 import {
@@ -92,6 +93,7 @@ type AdminOverviewPanelProps = {
 };
 
 export function AdminOverviewPanel({ onNavigate }: AdminOverviewPanelProps) {
+  const { user } = useAuth();
   const { openReports } = useModeration();
   const { allSellers } = useSeller();
   const [shopApplications, setShopApplications] = useState<
@@ -147,11 +149,21 @@ export function AdminOverviewPanel({ onNavigate }: AdminOverviewPanelProps) {
   };
 
   useEffect(() => {
-    return watchShopApplications((rows) => {
-      setShopApplications(rows);
-      setApplicationsReady(true);
+    return watchShopApplications({
+      onRows: (rows) => {
+        setShopApplications(rows);
+        setApplicationsReady(true);
+      },
+      getAccessToken: async () => {
+        if (!user) return null;
+        try {
+          return await user.getIdToken();
+        } catch {
+          return null;
+        }
+      },
     });
-  }, []);
+  }, [user]);
 
   const pendingQueue = useMemo(() => {
     const { shops } = buildShopsForAdmin(allSellers, shopApplications, {

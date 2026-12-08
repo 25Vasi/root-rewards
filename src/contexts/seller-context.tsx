@@ -279,14 +279,17 @@ export function sellerForSignedInAccount(
   };
 }
 
-function rememberStudioListing(product: {
-  id: string;
-  name: string;
-  price: number;
-  category: string;
-  listingType?: string;
-  stock?: number;
-}) {
+async function rememberStudioListingAuthed(
+  product: {
+    id: string;
+    name: string;
+    price: number;
+    category: string;
+    listingType?: string;
+    stock?: number;
+  },
+  getIdToken: () => Promise<string>
+) {
   const slug =
     shopNameKey(product.name) === "forest buddies organic tee"
       ? "forest-buddies-organic-tee"
@@ -296,27 +299,33 @@ function rememberStudioListing(product: {
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
-  void fetch("/api/shop-applications", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id,
-      shopName: "Forest Buddies Studio",
-      sellerType: "business",
-      companyName: "Forest Buddies Studio",
-      servicesOffered: JSON.stringify({
-        name: product.name,
-        price: product.price,
-        category: product.category,
-        listingType: product.listingType ?? "product",
-        stock: product.stock ?? 0,
+  try {
+    const idToken = await getIdToken();
+    await fetch("/api/shop-applications", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        id,
+        shopName: "Forest Buddies Studio",
+        sellerType: "business",
+        companyName: "Forest Buddies Studio",
+        servicesOffered: JSON.stringify({
+          name: product.name,
+          price: product.price,
+          category: product.category,
+          listingType: product.listingType ?? "product",
+          stock: product.stock ?? 0,
+        }),
+        email: STUDIO_ACCOUNT,
+        appliedAt: new Date().toISOString(),
       }),
-      email: STUDIO_ACCOUNT,
-      appliedAt: new Date().toISOString(),
-    }),
-  }).catch((err) => {
+    });
+  } catch (err) {
     console.warn("[seller] Studio listing was not saved", err);
-  });
+  }
 }
 
 type StudioApplication = {
@@ -560,7 +569,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         (profile != null && isStudioRecord(profile, profile.uid));
       if (!onStudio) continue;
       postedListings.current.add(product.id);
-      rememberStudioListing(product);
+      void rememberStudioListingAuthed(product, () => user.getIdToken());
     }
   }, [user, seller, allSellers]);
 
@@ -587,24 +596,33 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     const email = (user.email ?? seller.email ?? "").trim().toLowerCase();
     const slug = (seller.slug || slugifyShopName(seller.shopName)).toLowerCase();
     const shop = seller.shopName.trim().toLowerCase();
-    return watchShopApplications((rows) => {
-      const match = rows.find((row) => {
-        if (row.status !== "approved") return false;
-        const rowId = row.id.trim().toLowerCase();
-        const rowSlug = (row.slug || "").trim().toLowerCase();
-        const rowEmail = (row.email ?? "").trim().toLowerCase();
-        const rowName = row.shopName.trim().toLowerCase();
-        return (
-          rowId === uidKey ||
-          rowId === slug ||
-          (Boolean(slug) && rowSlug === slug) ||
-          (Boolean(email) && rowEmail === email) ||
-          (Boolean(shop) && rowName === shop)
-        );
-      });
-      if (!match) return;
-      storageSetSellerAccountStatus(uid, "approved");
-      refreshSellers();
+    return watchShopApplications({
+      onRows: (rows) => {
+        const match = rows.find((row) => {
+          if (row.status !== "approved") return false;
+          const rowId = row.id.trim().toLowerCase();
+          const rowSlug = (row.slug || "").trim().toLowerCase();
+          const rowEmail = (row.email ?? "").trim().toLowerCase();
+          const rowName = row.shopName.trim().toLowerCase();
+          return (
+            rowId === uidKey ||
+            rowId === slug ||
+            (Boolean(slug) && rowSlug === slug) ||
+            (Boolean(email) && rowEmail === email) ||
+            (Boolean(shop) && rowName === shop)
+          );
+        });
+        if (!match) return;
+        storageSetSellerAccountStatus(uid, "approved");
+        refreshSellers();
+      },
+      getAccessToken: async () => {
+        try {
+          return await user.getIdToken();
+        } catch {
+          return null;
+        }
+      },
     });
   }, [
     user?.uid,
@@ -633,9 +651,13 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         source: opts?.source ?? "client",
       });
       try {
+        const idToken = await user.getIdToken();
         const res = await fetch("/api/shop-applications", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
           keepalive: true,
           signal: opts?.signal,
           body: JSON.stringify({
@@ -654,19 +676,31 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           receivedEmailSent?: boolean;
           error?: string;
           code?: string;
+          reason?: string;
         };
         if (!res.ok) {
+          const reason = data.reason || data.code || null;
           const message =
-            data.error ||
-            "Could not save your seller application. Please try again.";
-          console.error("[seller-application] save failed", {
-            uid,
-            email: email || null,
-            status: res.status,
-            code: data.code ?? null,
-            error: message,
-            source: opts?.source ?? "client",
-          });
+            reason === "api_key_restricted"
+              ? "We could not reach the review queue from this server (API key restriction). Please try again later or ask an admin to check Firebase API key settings."
+              : reason === "missing_auth"
+                ? "Please sign in again, then resubmit your seller application."
+                : reason === "rules_denied"
+                  ? "Your application could not be saved (permissions). Please try again later or contact support."
+                  : data.error ||
+                    "Could not save your seller application. Please try again.";
+          console.error(
+            `[seller-application] save failed reason=${reason ?? "unknown"}`,
+            {
+              uid,
+              email: email || null,
+              status: res.status,
+              code: data.code ?? null,
+              reason,
+              error: message,
+              source: opts?.source ?? "client",
+            }
+          );
           return { ok: false, error: message };
         }
         console.info("[seller-application] save succeeded", {
@@ -1129,8 +1163,11 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         ...current,
         products: [next, ...current.products],
       });
-      if (isStudioAccount(user?.email) || isStudioRecord(current, current.uid)) {
-        rememberStudioListing(next);
+      if (
+        user &&
+        (isStudioAccount(user.email) || isStudioRecord(current, current.uid))
+      ) {
+        void rememberStudioListingAuthed(next, () => user.getIdToken());
       }
       if (next.listingType === "rental" && isLeaValleySeller(current)) {
         void saveNewLeaValleyHireListing(next).catch((err) => {
@@ -1191,8 +1228,11 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           p.id === id ? nextProduct : p
         ),
       });
-      if (isStudioAccount(user?.email) || isStudioRecord(seller, seller.uid)) {
-        rememberStudioListing(nextProduct);
+      if (
+        user &&
+        (isStudioAccount(user.email) || isStudioRecord(seller, seller.uid))
+      ) {
+        void rememberStudioListingAuthed(nextProduct, () => user.getIdToken());
       }
       publishHireListingTerms(nextProduct);
       void saveSellerFirstPartyListing(seller.uid, nextProduct).catch((err) => {

@@ -19,6 +19,7 @@ import {
   listStoredShopApplicationsDetailed,
   markSellerApprovalEmailSent,
   markSellerReceivedEmailSent,
+  type ShopApplicationAuth,
 } from "@/lib/shop-applications-server";
 
 export const runtime = "nodejs";
@@ -27,9 +28,25 @@ export const dynamic = "force-dynamic";
 const noStore = { "Cache-Control": "no-store" };
 
 function logSellerApplication(
-  event: "attempt" | "succeeded" | "failed" | "cancel attempt" | "cancel succeeded" | "cancel failed",
+  event:
+    | "attempt"
+    | "succeeded"
+    | "failed"
+    | "cancel attempt"
+    | "cancel succeeded"
+    | "cancel failed",
   meta: Record<string, unknown>
 ) {
+  if (event === "failed" || event === "cancel failed") {
+    const reason =
+      typeof meta.reason === "string"
+        ? meta.reason
+        : typeof meta.code === "string"
+          ? meta.code
+          : "unknown";
+    console.info(`[seller-application] save failed reason=${reason}`, meta);
+    return;
+  }
   console.info(`[seller-application] ${event}`, meta);
 }
 
@@ -40,15 +57,31 @@ function bearerToken(request: Request): string | null {
   return token || null;
 }
 
-export async function GET() {
+function cleanId(id: string): string {
+  return id
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 128);
+}
+
+function authFromToken(token: string | null): ShopApplicationAuth | null {
+  return token ? { idToken: token } : null;
+}
+
+export async function GET(request: Request) {
+  const token = bearerToken(request);
+  const auth = authFromToken(token);
   try {
-    const result = await listStoredShopApplicationsDetailed();
+    const result = await listStoredShopApplicationsDetailed(auth);
     if (result.error && result.applications.length === 0) {
       return NextResponse.json(
         {
           applications: [],
           error: result.error.message,
           code: result.error.code,
+          reason: result.error.reason,
           backend: result.backend,
         },
         { status: 503, headers: noStore }
@@ -59,7 +92,11 @@ export async function GET() {
         applications: result.applications,
         backend: result.backend,
         ...(result.error
-          ? { error: result.error.message, code: result.error.code }
+          ? {
+              error: result.error.message,
+              code: result.error.code,
+              reason: result.error.reason,
+            }
           : {}),
       },
       { headers: noStore }
@@ -79,6 +116,41 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const token = bearerToken(request);
+  if (!token) {
+    logSellerApplication("failed", {
+      uid: null,
+      email: null,
+      reason: "missing_auth",
+    });
+    return NextResponse.json(
+      {
+        error: "Sign in required to submit a seller application.",
+        code: "permission_denied",
+        reason: "missing_auth",
+      },
+      { status: 401, headers: noStore }
+    );
+  }
+
+  const verified = await verifyFirebaseIdToken(token);
+  if (!verified) {
+    logSellerApplication("failed", {
+      uid: null,
+      email: null,
+      reason: "missing_auth",
+    });
+    return NextResponse.json(
+      {
+        error: "Sign in required to submit a seller application.",
+        code: "permission_denied",
+        reason: "missing_auth",
+      },
+      { status: 401, headers: noStore }
+    );
+  }
+
+  const auth = authFromToken(token);
   let body: unknown;
   try {
     body = await request.json();
@@ -109,6 +181,31 @@ export async function POST(request: Request) {
       { status: 400, headers: noStore }
     );
   }
+
+  const idClean = cleanId(id);
+  const uidClean = cleanId(verified.uid);
+  const isStudioProduct = idClean.startsWith("studio-product-");
+  const ownsDoc = idClean === uidClean;
+  const adminOrStudio =
+    isAdminUser(verified.email) ||
+    (verified.email ?? "").toLowerCase() === "paarolimited@gmail.com";
+  if (!ownsDoc && !(isStudioProduct && adminOrStudio)) {
+    logSellerApplication("failed", {
+      uid: verified.uid,
+      email: verified.email,
+      reason: "permission_denied",
+      detail: "uid_mismatch",
+    });
+    return NextResponse.json(
+      {
+        error: "You can only submit a seller application for your own account.",
+        code: "permission_denied",
+        reason: "permission_denied",
+      },
+      { status: 403, headers: noStore }
+    );
+  }
+
   const sellerType =
     typeof raw.sellerType === "string" ? raw.sellerType : "business";
   const companyName =
@@ -121,26 +218,30 @@ export async function POST(request: Request) {
 
   logSellerApplication("attempt", {
     uid: id,
-    email: email || null,
+    email: email || verified.email || null,
     shopName,
     slug: slug || null,
   });
 
-  const save = await createStoredShopApplicationDetailed({
-    id,
-    shopName,
-    sellerType,
-    companyName,
-    servicesOffered,
-    email,
-    slug,
-    appliedAt: typeof raw.appliedAt === "string" ? raw.appliedAt : undefined,
-  });
+  const save = await createStoredShopApplicationDetailed(
+    {
+      id,
+      shopName,
+      sellerType,
+      companyName,
+      servicesOffered,
+      email: email || verified.email || "",
+      slug,
+      appliedAt: typeof raw.appliedAt === "string" ? raw.appliedAt : undefined,
+    },
+    auth
+  );
   if (!save.application) {
     logSellerApplication("failed", {
       uid: id,
-      email: email || null,
+      email: email || verified.email || null,
       shopName,
+      reason: save.error?.reason ?? save.error?.code ?? "write_failed",
       code: save.error?.code ?? "write_failed",
       detail: save.error?.detail ?? save.error?.message ?? null,
       backend: save.backend,
@@ -157,6 +258,7 @@ export async function POST(request: Request) {
       {
         error: save.error?.message ?? "Could not save the shop application.",
         code: save.error?.code ?? "write_failed",
+        reason: save.error?.reason ?? save.error?.code ?? "write_failed",
         backend: save.backend,
       },
       { status, headers: noStore }
@@ -166,7 +268,7 @@ export async function POST(request: Request) {
   const saved = save.application;
   logSellerApplication("succeeded", {
     uid: saved.id,
-    email: saved.email || email || null,
+    email: saved.email || email || verified.email || null,
     shopName: saved.shopName,
     backend: save.backend,
     existed: Boolean(save.existed),
@@ -197,7 +299,7 @@ export async function POST(request: Request) {
         receivedEmailSent = true;
         receivedEmailId = mail.id;
         receivedEmailMode = mail.mode;
-        await markSellerReceivedEmailSent(saved.id).catch((err) => {
+        await markSellerReceivedEmailSent(saved.id, auth).catch((err) => {
           console.warn("[email] seller-application mark-sent failed", err);
         });
         console.info("[email] seller-application succeeded", {
@@ -253,6 +355,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const token = bearerToken(request);
   let body: unknown;
   try {
     body = await request.json();
@@ -266,16 +369,39 @@ export async function PATCH(request: Request) {
     body && typeof body === "object"
       ? (body as Record<string, unknown>)
       : {};
-  const adminEmail =
+
+  let adminEmail =
     request.headers.get("x-admin-email")?.trim() ||
     (typeof payload.adminEmail === "string" ? payload.adminEmail.trim() : "") ||
     "";
+
+  // Prefer verified Firebase ID token so Firestore REST can evaluate request.auth.
+  const verified = token ? await verifyFirebaseIdToken(token) : null;
+  if (verified?.email) {
+    adminEmail = verified.email;
+  }
   if (!isAdminUser(adminEmail)) {
     return NextResponse.json(
-      { error: "Forbidden." },
+      {
+        error: "Forbidden.",
+        code: "permission_denied",
+        reason: token ? "permission_denied" : "missing_auth",
+      },
       { status: 403, headers: noStore }
     );
   }
+  if (!token || !verified) {
+    return NextResponse.json(
+      {
+        error: "Sign in required to approve a seller application.",
+        code: "permission_denied",
+        reason: "missing_auth",
+      },
+      { status: 401, headers: noStore }
+    );
+  }
+
+  const auth = authFromToken(token);
   const id = typeof payload.id === "string" ? payload.id.trim() : "";
   const slug = typeof payload.slug === "string" ? payload.slug.trim() : "";
   const emailHint =
@@ -291,12 +417,15 @@ export async function PATCH(request: Request) {
 
   // Resolve Firebase uid / legacy slug / email so approve + email always find
   // the Firestore doc (PR #14 stored slug ids while admin passed uid).
-  const resolved = await findStoredShopApplication({
-    id: id || null,
-    slug: slug || null,
-    email: emailHint || null,
-    shopName: shopNameHint || null,
-  });
+  const resolved = await findStoredShopApplication(
+    {
+      id: id || null,
+      slug: slug || null,
+      email: emailHint || null,
+      shopName: shopNameHint || null,
+    },
+    auth
+  );
   if (!resolved) {
     return NextResponse.json(
       { error: "Could not approve the shop." },
@@ -304,10 +433,13 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const result = await approveStoredShopApplication(resolved.id);
+  const result = await approveStoredShopApplication(resolved.id, auth);
   if (!result?.ok) {
     return NextResponse.json(
-      { error: "Could not approve the shop." },
+      {
+        error: "Could not approve the shop.",
+        reason: "rules_denied",
+      },
       { status: 502, headers: noStore }
     );
   }
@@ -334,7 +466,7 @@ export async function PATCH(request: Request) {
         approvalEmailSent = true;
         approvalEmailId = mail.id;
         approvalEmailMode = mail.mode;
-        await markSellerApprovalEmailSent(result.id).catch((err) => {
+        await markSellerApprovalEmailSent(result.id, auth).catch((err) => {
           console.warn("[email] seller-approved mark-sent failed", err);
         });
         console.info("[email] seller-approved succeeded", {
@@ -399,10 +531,13 @@ export async function DELETE(request: Request) {
     logSellerApplication("cancel failed", {
       uid: null,
       email: null,
-      reason: "missing_bearer_token",
+      reason: "missing_auth",
     });
     return NextResponse.json(
-      { error: "Sign in required to cancel a seller application." },
+      {
+        error: "Sign in required to cancel a seller application.",
+        reason: "missing_auth",
+      },
       { status: 401, headers: noStore }
     );
   }
@@ -412,10 +547,13 @@ export async function DELETE(request: Request) {
     logSellerApplication("cancel failed", {
       uid: null,
       email: null,
-      reason: "invalid_token",
+      reason: "missing_auth",
     });
     return NextResponse.json(
-      { error: "Sign in required to cancel a seller application." },
+      {
+        error: "Sign in required to cancel a seller application.",
+        reason: "missing_auth",
+      },
       { status: 401, headers: noStore }
     );
   }
@@ -440,6 +578,7 @@ export async function DELETE(request: Request) {
     applicantUid: verified.uid,
     email: verified.email,
     slug,
+    idToken: token,
   });
 
   if (!result.ok) {
@@ -449,6 +588,7 @@ export async function DELETE(request: Request) {
       email: verified.email || result.email || null,
       applicationId: result.id,
       conflictStatus: result.conflictStatus ?? null,
+      reason: result.error?.reason ?? result.error?.code ?? "write_failed",
       code: result.error?.code ?? "write_failed",
       detail: result.error?.detail ?? result.error?.message ?? null,
       backend: result.backend,
@@ -468,6 +608,7 @@ export async function DELETE(request: Request) {
         error:
           result.error?.message ?? "Could not cancel the shop application.",
         code: result.error?.code ?? "write_failed",
+        reason: result.error?.reason ?? result.error?.code ?? "write_failed",
         conflictStatus: result.conflictStatus,
         backend: result.backend,
       },

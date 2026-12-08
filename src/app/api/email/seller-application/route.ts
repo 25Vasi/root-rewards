@@ -6,6 +6,7 @@ import { sendSellerApplicationReceivedEmail } from "@/lib/email/messages";
 import {
   findStoredShopApplication,
   markSellerReceivedEmailSent,
+  type ShopApplicationAuth,
 } from "@/lib/shop-applications-server";
 import { validateEmail, validateName } from "@/lib/validation";
 
@@ -21,7 +22,15 @@ function logSellerApplicationEmail(
   });
 }
 
+function authFromRequest(request: Request): ShopApplicationAuth | null {
+  const header = request.headers.get("authorization")?.trim() || "";
+  if (!header.toLowerCase().startsWith("bearer ")) return null;
+  const token = header.slice(7).trim();
+  return token ? { idToken: token } : null;
+}
+
 export async function POST(request: Request) {
+  const auth = authFromRequest(request);
   let body: unknown;
   try {
     body = await request.json();
@@ -73,12 +82,15 @@ export async function POST(request: Request) {
     .trim()
     .slice(0, 400);
 
-  const existing = await findStoredShopApplication({
-    id: raw.applicationId ?? null,
-    slug: raw.slug ?? null,
-    email: to,
-    shopName,
-  });
+  const existing = await findStoredShopApplication(
+    {
+      id: raw.applicationId ?? null,
+      slug: raw.slug ?? null,
+      email: to,
+      shopName,
+    },
+    auth
+  );
   if (existing?.receivedEmailSentAt) {
     logSellerApplicationEmail("succeeded", {
       to,
@@ -123,7 +135,7 @@ export async function POST(request: Request) {
   }
 
   if (existing?.id) {
-    await markSellerReceivedEmailSent(existing.id).catch((err) => {
+    await markSellerReceivedEmailSent(existing.id, auth).catch((err) => {
       console.warn("[email] seller-application mark-sent failed", err);
     });
   }

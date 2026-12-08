@@ -400,4 +400,36 @@ function cancelPendingFlow({
   assert.equal(cancelOnce("approved").ok, false);
 }
 
+// --- REST failure reasons must stay distinguishable for ops ---
+{
+  function classify(status, detail, hadAuth) {
+    const text = detail || "";
+    if (
+      /API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_SERVICE_BLOCKED|SERVICE_BLOCKED/i.test(
+        text
+      )
+    ) {
+      return "api_key_restricted";
+    }
+    if (status === 401 || /UNAUTHENTICATED|MISSING_AUTHENTICATION/i.test(text)) {
+      return "missing_auth";
+    }
+    if (status === 403 || /PERMISSION_DENIED/i.test(text)) {
+      return hadAuth ? "rules_denied" : "missing_auth";
+    }
+    return "write_failed";
+  }
+  assert.equal(
+    classify(403, "API_KEY_HTTP_REFERRER_BLOCKED", false),
+    "api_key_restricted"
+  );
+  assert.equal(
+    classify(403, "SERVICE_BLOCKED", true),
+    "api_key_restricted"
+  );
+  assert.equal(classify(403, "PERMISSION_DENIED", false), "missing_auth");
+  assert.equal(classify(403, "PERMISSION_DENIED", true), "rules_denied");
+  assert.equal(classify(401, "UNAUTHENTICATED", true), "missing_auth");
+}
+
 console.log("smoke-seller-application-durable: ok");
