@@ -420,6 +420,8 @@ export type WatchShopApplicationsHandlers = {
   onRows: (rows: AdminShopApplication[]) => void;
   onError?: (message: string | null) => void;
   onLoading?: (loading: boolean) => void;
+  /** Forward Firebase ID token so REST list evaluates request.auth when needed. */
+  getAccessToken?: () => Promise<string | null | undefined>;
 };
 
 /** Re-read the same shop applications while Admin is open. Does not write sellers. */
@@ -437,11 +439,24 @@ export function watchShopApplications(
   let seen = false;
   const load = () => {
     handlers.onLoading?.(true);
-    fetch("/api/shop-applications", { cache: "no-store" })
+    void (async () => {
+      const headers: HeadersInit = {};
+      try {
+        const token = await handlers.getAccessToken?.();
+        if (token?.trim()) {
+          (headers as Record<string, string>).Authorization =
+            `Bearer ${token.trim()}`;
+        }
+      } catch {
+        // List still works with public read; token is best-effort for rules.
+      }
+      return fetch("/api/shop-applications", { cache: "no-store", headers });
+    })()
       .then(async (res) => {
         const body = (await res.json().catch(() => ({}))) as {
           applications?: AdminShopApplication[];
           error?: string;
+          reason?: string;
         };
         return { ok: res.ok, status: res.status, body };
       })
@@ -449,9 +464,16 @@ export function watchShopApplications(
         if (cancelled) return;
         const rows = body.applications ?? [];
         if (!ok) {
+          const reason = body.reason;
           handlers.onError?.(
             body.error ||
-              `Could not load shop applications (${status}). Check FIREBASE_SERVICE_ACCOUNT / Firestore rules.`
+              (reason === "api_key_restricted"
+                ? "Could not load shop applications (API key restriction). Prefer FIREBASE_SERVICE_ACCOUNT."
+                : reason === "missing_auth"
+                  ? "Sign in required to load shop applications."
+                  : reason === "rules_denied"
+                    ? "Firestore rules denied listing shop applications. Deploy updated rules."
+                    : `Could not load shop applications (${status}). Check FIREBASE_SERVICE_ACCOUNT / Firestore rules.`)
           );
         } else {
           handlers.onError?.(body.error ?? null);

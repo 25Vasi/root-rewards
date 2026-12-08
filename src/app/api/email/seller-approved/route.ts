@@ -7,6 +7,7 @@ import { sendSellerApprovedEmail } from "@/lib/email/messages";
 import {
   findStoredShopApplication,
   markSellerApprovalEmailSent,
+  type ShopApplicationAuth,
 } from "@/lib/shop-applications-server";
 import { validateEmail, validateName } from "@/lib/validation";
 
@@ -30,7 +31,15 @@ function adminEmailFrom(request: Request, body: Record<string, unknown>): string
   );
 }
 
+function authFromRequest(request: Request): ShopApplicationAuth | null {
+  const header = request.headers.get("authorization")?.trim() || "";
+  if (!header.toLowerCase().startsWith("bearer ")) return null;
+  const token = header.slice(7).trim();
+  return token ? { idToken: token } : null;
+}
+
 export async function POST(request: Request) {
+  const auth = authFromRequest(request);
   let body: unknown;
   try {
     body = await request.json();
@@ -82,12 +91,15 @@ export async function POST(request: Request) {
   const applicationId = String(raw.applicationId ?? "").trim();
   const slug = String(raw.slug ?? "").trim();
 
-  const existing = await findStoredShopApplication({
-    id: applicationId || null,
-    slug: slug || null,
-    email: to,
-    shopName,
-  });
+  const existing = await findStoredShopApplication(
+    {
+      id: applicationId || null,
+      slug: slug || null,
+      email: to,
+      shopName,
+    },
+    auth
+  );
   if (existing?.approvalEmailSentAt) {
     logSellerApprovedEmail("succeeded", {
       to,
@@ -126,7 +138,7 @@ export async function POST(request: Request) {
   }
 
   if (existing?.id) {
-    await markSellerApprovalEmailSent(existing.id).catch((err) => {
+    await markSellerApprovalEmailSent(existing.id, auth).catch((err) => {
       console.warn("[email] seller-approved mark-sent failed", err);
     });
   }

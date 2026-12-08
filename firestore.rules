@@ -224,7 +224,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // One new shop application. Not the existing shops, not the marketplace.
+    // Seller applications (uid-keyed docs; legacy slug ids + studio-product-* also).
+    // Next.js API prefers Admin SDK (FIREBASE_SERVICE_ACCOUNT). REST fallback must
+    // forward the caller's Firebase ID token so request.auth is set.
+    // Deploy: firebase deploy --only firestore:rules
     match /shopApplications/{applicationId} {
       function isExistingShopId() {
         return applicationId == 'demo-green-grove'
@@ -236,10 +239,39 @@ service cloud.firestore {
           || applicationId == 'demo-lea-valley-cycle-hire';
       }
 
-      allow read: if true;
+      // Doc ids are lowercased Firebase uids (see cleanApplicationId).
+      function isApplicationOwner() {
+        return isSignedIn()
+          && request.auth.uid.lower() == applicationId;
+      }
 
-      allow create: if !isExistingShopId()
-        && request.resource.data.keys().hasOnly([
+      // Legacy slug-keyed docs: match applicant email on the stored fields.
+      function ownsByEmail() {
+        return isSignedIn()
+          && request.auth.token.email != null
+          && 'email' in resource.data
+          && resource.data.email is string
+          && request.auth.token.email.lower() == resource.data.email.lower();
+      }
+
+      function isCatalogAdmin() {
+        return isSignedIn()
+          && request.auth.token.email != null
+          && request.auth.token.email.lower() == 'cvasi.crisan@gmail.com';
+      }
+
+      function isStudioAccount() {
+        return isSignedIn()
+          && request.auth.token.email != null
+          && request.auth.token.email.lower() == 'paarolimited@gmail.com';
+      }
+
+      function isStudioProductId() {
+        return applicationId.matches('studio-product-.*');
+      }
+
+      function shopApplicationCreateKeysOk() {
+        return request.resource.data.keys().hasOnly([
           'shopName',
           'sellerType',
           'companyName',
@@ -249,28 +281,50 @@ service cloud.firestore {
           'status',
           'autoApproved',
           'appliedAt'
-        ])
-        && request.resource.data.shopName is string
-        && request.resource.data.shopName.size() > 0
-        && request.resource.data.shopName.size() <= 120
-        && request.resource.data.sellerType in ['business', 'individual']
-        && request.resource.data.status == 'pending'
-        && request.resource.data.autoApproved == false;
+        ]);
+      }
 
-      // Soft-launch: status/reviewedAt + email dedupe fields + applicant cancel
-      // are written by the Next.js API (Admin SDK preferred; REST + API key
-      // fallback). Redeploy rules after this change:
-      //   firebase deploy --only firestore:rules
-      allow update: if !isExistingShopId() && (
+      function shopApplicationCreateFieldsOk() {
+        return request.resource.data.shopName is string
+          && request.resource.data.shopName.size() > 0
+          && request.resource.data.shopName.size() <= 120
+          && request.resource.data.sellerType in ['business', 'individual']
+          && request.resource.data.status == 'pending'
+          && request.resource.data.autoApproved == false
+          && optionalNullableString('companyName', 120)
+          && optionalNullableString('servicesOffered', 2000)
+          && optionalNullableString('email', 320)
+          && optionalNullableString('slug', 128)
+          && optionalIsoString('appliedAt');
+      }
+
+      // Public list keeps Admin/marketplace soft-launch reads working without a
+      // service account. Writes require auth (owner / admin / studio).
+      allow read: if true;
+
+      allow create: if !isExistingShopId()
+        && isSignedIn()
+        && (
+          isApplicationOwner()
+          || (isStudioProductId() && (isCatalogAdmin() || isStudioAccount()))
+        )
+        && shopApplicationCreateKeysOk()
+        && shopApplicationCreateFieldsOk();
+
+      allow update: if !isExistingShopId() && isSignedIn() && (
+        // Admin approve Pending → Approved.
         (
-          resource.data.status == 'pending'
+          isCatalogAdmin()
+          && resource.data.status == 'pending'
           && request.resource.data.status == 'approved'
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['status', 'reviewedAt'])
+          && optionalIsoString('reviewedAt')
         )
         || (
-          // Applicant cancel (Pending only). Clears email dedupe so re-apply works.
-          resource.data.status == 'pending'
+          // Owner cancel while Pending. Clears email dedupe so re-apply works.
+          (isApplicationOwner() || ownsByEmail())
+          && resource.data.status == 'pending'
           && request.resource.data.status == 'cancelled'
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly([
@@ -284,15 +338,20 @@ service cloud.firestore {
           && request.resource.data.cancelledAt.size() <= 40
         )
         || (
-          // Re-open a cancelled application as a fresh Pending submit.
-          resource.data.status == 'cancelled'
+          // Owner re-open cancelled → Pending (same fields the REST reset writes).
+          (isApplicationOwner() || ownsByEmail())
+          && resource.data.status == 'cancelled'
           && request.resource.data.status == 'pending'
           && request.resource.data.autoApproved == false
           && request.resource.data.shopName is string
           && request.resource.data.shopName.size() > 0
+          && request.resource.data.shopName.size() <= 120
+          && request.resource.data.sellerType in ['business', 'individual']
         )
         || (
-          resource.data.status == 'approved'
+          // Admin stamps approval-email dedupe after send.
+          isCatalogAdmin()
+          && resource.data.status == 'approved'
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['approvalEmailSentAt'])
           && request.resource.data.approvalEmailSentAt is string
@@ -300,14 +359,18 @@ service cloud.firestore {
           && request.resource.data.approvalEmailSentAt.size() <= 40
         )
         || (
-          request.resource.data.diff(resource.data).affectedKeys()
+          // Owner or admin stamps received-email dedupe after send.
+          (isApplicationOwner() || ownsByEmail() || isCatalogAdmin())
+          && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['receivedEmailSentAt'])
           && request.resource.data.receivedEmailSentAt is string
           && request.resource.data.receivedEmailSentAt.size() > 0
           && request.resource.data.receivedEmailSentAt.size() <= 40
         )
         || (
-          applicationId == 'studio-product-forest-buddies-organic-tee'
+          // Studio listing details while still Pending.
+          isStudioProductId()
+          && (isCatalogAdmin() || isStudioAccount())
           && resource.data.status == 'pending'
           && request.resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys()
