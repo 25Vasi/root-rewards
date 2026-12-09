@@ -17,6 +17,7 @@ import {
   shopApplicationDocPath,
   type ShopApplicationCredentialPath,
 } from "@/lib/shop-applications-constants";
+import { coerceServicesOfferedField } from "@/lib/seller-application-offerings";
 
 export type StoredShopListing = {
   id: string;
@@ -679,8 +680,10 @@ function fromAdminData(
     shopName,
     sellerType,
     companyName: typeof data.companyName === "string" ? data.companyName : "",
-    servicesOffered:
-      typeof data.servicesOffered === "string" ? data.servicesOffered : "",
+    servicesOffered: coerceServicesOfferedField(data.servicesOffered).slice(
+      0,
+      2000
+    ),
     email: typeof data.email === "string" ? data.email : "",
     slug: typeof data.slug === "string" && data.slug ? data.slug : undefined,
     status,
@@ -714,6 +717,19 @@ function fromAdminData(
 function restString(fields: Record<string, RestField> | undefined, key: string) {
   const value = fields?.[key]?.stringValue;
   return typeof value === "string" ? value : "";
+}
+
+/** Prefer stringValue; fall back to array/list coercion for legacy docs. */
+function restServicesOffered(
+  fields: Record<string, RestField> | undefined
+): string {
+  const direct = restString(fields, "servicesOffered");
+  if (direct) return direct.slice(0, 2000);
+  const values = fields?.servicesOffered?.arrayValue?.values;
+  if (!values?.length) return "";
+  return coerceServicesOfferedField(
+    values.map((v) => v.stringValue ?? "")
+  ).slice(0, 2000);
 }
 
 function docId(name: string): string {
@@ -795,7 +811,7 @@ function toStored(
     shopName,
     sellerType: sellerType === "individual" ? "individual" : "business",
     companyName: restString(fields, "companyName"),
-    servicesOffered: restString(fields, "servicesOffered"),
+    servicesOffered: restServicesOffered(fields),
     email: restString(fields, "email"),
     slug,
     status,
@@ -923,7 +939,7 @@ export async function createStoredShopApplication(
     shopName: string;
     sellerType?: string;
     companyName?: string;
-    servicesOffered?: string;
+    servicesOffered?: string | string[] | null;
     email?: string;
     slug?: string;
     appliedAt?: string;
@@ -940,7 +956,7 @@ export async function createStoredShopApplicationDetailed(
     shopName: string;
     sellerType?: string;
     companyName?: string;
-    servicesOffered?: string;
+    servicesOffered?: string | string[] | null;
     email?: string;
     slug?: string;
     appliedAt?: string;
@@ -971,7 +987,10 @@ export async function createStoredShopApplicationDetailed(
     sellerType,
     companyName: (input.companyName ?? shopName).trim().slice(0, 120),
     // Match rules optionalNullableString max (2000); form "Other: …" lists need room.
-    servicesOffered: (input.servicesOffered ?? "").trim().slice(0, 2000),
+    // Always a string — arrays from older clients are coerced so rules do not deny.
+    servicesOffered: coerceServicesOfferedField(input.servicesOffered)
+      .trim()
+      .slice(0, 2000),
     email: (input.email ?? "").trim().slice(0, 320),
     slug: slug || undefined,
     status: "pending",
@@ -983,12 +1002,21 @@ export async function createStoredShopApplicationDetailed(
   /**
    * Fields written on create / reopen — must stay inside firestore.rules allowlist.
    *
-   * Intentionally omits `uid` on uid-keyed docs (doc id === lowercased auth uid).
-   * PR #20 stamped `uid`, which is rejected by older deployed rules whose create
-   * allowlist does not include `uid` — that surfaces as rules_denied /
-   * "Your application could not be saved (permissions)". Ownership is already
-   * enforced by doc id + request.auth.uid in rules.
+   * Intentionally omits `uid` and `slug` on uid-keyed docs (doc id === lowercased
+   * auth uid). PR #20 stamped `uid` (and create still sent `slug`), which older
+   * deployed allowlists reject → rules_denied / "could not be saved (permissions)".
+   * Ownership is already enforced by doc id + request.auth.uid. Slug remains
+   * available in-memory for Admin merge via shopName/email/uid; legacy slug-keyed
+   * docs still write `slug` when the document id is the slug.
+   *
+   * Minimal older-compatible create keys:
+   * shopName, sellerType, companyName, servicesOffered, email, status,
+   * autoApproved, appliedAt.
    */
+  const slugKeyedCreate = Boolean(
+    created.slug && cleanApplicationId(created.slug) === id
+  );
+
   const writeFields = (): Record<string, unknown> => {
     const payload: Record<string, unknown> = {
       shopName: created.shopName,
@@ -1000,7 +1028,11 @@ export async function createStoredShopApplicationDetailed(
       autoApproved: false,
       appliedAt: created.appliedAt,
     };
-    if (created.slug) payload.slug = created.slug;
+    // Only stamp slug on slug-keyed creates (legacy). Uid-keyed creates omit it
+    // for maximal compatibility with older deployed hasOnly allowlists.
+    if (slugKeyedCreate && created.slug) {
+      payload.slug = created.slug;
+    }
     return payload;
   };
 
@@ -1112,7 +1144,7 @@ export async function createStoredShopApplicationDetailed(
     autoApproved: { booleanValue: false },
     appliedAt: { stringValue: created.appliedAt },
   };
-  if (created.slug) {
+  if (slugKeyedCreate && created.slug) {
     fields.slug = { stringValue: created.slug };
   }
   const createUrl = restWithQuery(
@@ -1714,6 +1746,11 @@ async function resetCancelledShopApplicationRest(
       error: configError("Firestore is not configured for shop applications."),
     };
   }
+  // Uid-keyed reopen: same minimal field set as create (no slug) so older
+  // allowlists that lack `slug` still accept the reset when Admin SDK is down.
+  const slugKeyedReopen = Boolean(
+    created.slug && cleanApplicationId(created.slug) === id
+  );
   const paths = [
     "shopName",
     "sellerType",
@@ -1728,7 +1765,7 @@ async function resetCancelledShopApplicationRest(
     "receivedEmailSentAt",
     "approvalEmailSentAt",
   ];
-  if (created.slug) paths.push("slug");
+  if (slugKeyedReopen && created.slug) paths.push("slug");
   const url = restPatchUrl(endpoints.collection, id, paths);
   const fields: Record<string, RestField> = {
     shopName: { stringValue: created.shopName },
@@ -1744,7 +1781,7 @@ async function resetCancelledShopApplicationRest(
     receivedEmailSentAt: { nullValue: null },
     approvalEmailSentAt: { nullValue: null },
   };
-  if (created.slug) {
+  if (slugKeyedReopen && created.slug) {
     fields.slug = { stringValue: created.slug };
   }
   const res = await fetch(url, {

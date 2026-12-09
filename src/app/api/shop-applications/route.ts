@@ -264,8 +264,16 @@ export async function POST(request: Request) {
     typeof raw.sellerType === "string" ? raw.sellerType : "business";
   const companyName =
     typeof raw.companyName === "string" ? raw.companyName : shopName;
+  // Rules require string (optionalNullableString); coerce arrays / nulls.
   const servicesOffered =
-    typeof raw.servicesOffered === "string" ? raw.servicesOffered : "";
+    typeof raw.servicesOffered === "string"
+      ? raw.servicesOffered
+      : Array.isArray(raw.servicesOffered)
+        ? raw.servicesOffered
+            .map((item) => (typeof item === "string" ? item.trim() : ""))
+            .filter(Boolean)
+            .join(", ")
+        : "";
   const slug = typeof raw.slug === "string" ? raw.slug : undefined;
   const name =
     typeof raw.name === "string" ? raw.name.trim().slice(0, 80) : "";

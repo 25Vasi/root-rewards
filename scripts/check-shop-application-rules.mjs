@@ -53,16 +53,25 @@ mustInclude(
   "`/${SHOP_APPLICATIONS_COLLECTION}",
   "server REST path uses constant"
 );
-// Uid-keyed creates must NOT stamp uid (older allowlists reject it → rules_denied).
+// Uid-keyed creates must NOT stamp uid/slug (older allowlists reject → rules_denied).
 assert.ok(
   /Intentionally omits `uid` on uid-keyed docs/.test(server) ||
     /omit `uid` on uid-keyed/.test(server) ||
-    /omits `uid`/.test(server),
+    /omits `uid`/.test(server) ||
+    /Intentionally omits `uid` and `slug`/.test(server),
   "server documents omitting uid on uid-keyed creates"
+);
+assert.ok(
+  /Uid-keyed creates omit it|omit slug|omits `uid` and `slug`/i.test(server),
+  "server documents omitting slug on uid-keyed creates"
 );
 assert.ok(
   !/payload\.uid = id/.test(server),
   "server must not assign payload.uid = id (breaks older rules)"
+);
+assert.ok(
+  /slugKeyedCreate/.test(server),
+  "server gates slug writes behind slug-keyed creates only"
 );
 
 // Auth gates — no public write
