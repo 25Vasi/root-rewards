@@ -638,7 +638,12 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     async (
       profile: SellerProfile,
       opts?: { signal?: AbortSignal; source?: string }
-    ): Promise<{ ok: boolean; receivedEmailSent?: boolean; error?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      receivedEmailSent?: boolean;
+      error?: string;
+      hint?: string;
+    }> => {
       if (!user) {
         return { ok: false, error: "You must be signed in to apply." };
       }
@@ -678,18 +683,35 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           error?: string;
           code?: string;
           reason?: string;
+          hint?: string;
+          projectId?: string | null;
+          path?: string | null;
+          denialPath?: string | null;
+          credentialPath?: string | null;
         };
         if (!res.ok) {
           const reason = data.reason || data.code || null;
-          const message =
+          const friendly =
             reason === "api_key_restricted"
               ? "We could not reach the review queue from this server (API key restriction). Please try again later or ask an admin to check Firebase API key settings."
               : reason === "missing_auth"
                 ? "Please sign in again, then resubmit your seller application."
-                : reason === "rules_denied"
+                : reason === "rules_denied" ||
+                    reason === "service_account_denied" ||
+                    reason === "service_account_invalid" ||
+                    reason === "app_check_denied" ||
+                    reason === "permission_denied"
                   ? "Your application could not be saved (permissions). Please try again later or contact support."
                   : data.error ||
                     "Could not save your seller application. Please try again.";
+          const hint =
+            data.hint ||
+            (reason
+              ? `Reason: ${reason}${data.path ? ` on ${data.path}` : ""}${
+                  data.projectId ? ` (project ${data.projectId})` : ""
+                }`
+              : null);
+          const message = hint ? `${friendly}\n\n${hint}` : friendly;
           console.error(
             `[seller-application] save failed reason=${reason ?? "unknown"}`,
             {
@@ -698,11 +720,16 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
               status: res.status,
               code: data.code ?? null,
               reason,
-              error: message,
+              denialPath: data.denialPath ?? null,
+              credentialPath: data.credentialPath ?? null,
+              path: data.path ?? null,
+              projectId: data.projectId ?? null,
+              hint,
+              error: friendly,
               source: opts?.source ?? "client",
             }
           );
-          return { ok: false, error: message };
+          return { ok: false, error: message, hint: hint ?? undefined };
         }
         console.info("[seller-application] save succeeded", {
           uid,

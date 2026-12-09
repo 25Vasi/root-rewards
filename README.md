@@ -60,11 +60,19 @@ Rules live in `firestore.rules` (deploy via `firebase.json`):
 - Default deny for all other paths
 
 ```bash
+firebase login
+firebase use rootrewards-76775
 npm run deploy:rules
 # equivalent: firebase deploy --only firestore:rules --project rootrewards-76775
 ```
 
-Project id is set in `.firebaserc` (`rootrewards-76775`). CI can deploy rules via `.github/workflows/deploy-firestore-rules.yml` when `FIREBASE_TOKEN` or `FIREBASE_SERVICE_ACCOUNT` is configured as a repo secret.
+After deploy, confirm the ruleset time in Firebase Console → Firestore → **Rules** (published timestamp), or:
+
+```bash
+firebase firestore:rules get --project rootrewards-76775
+```
+
+Project id is set in `.firebaserc` (`rootrewards-76775`). Collection name + doc id helpers live in `src/lib/shop-applications-constants.ts` (`shopApplications`). CI can deploy rules via `.github/workflows/deploy-firestore-rules.yml` when `FIREBASE_TOKEN` or `FIREBASE_SERVICE_ACCOUNT` is configured as a repo secret.
 
 ### Recommended: Firebase Admin service account (Vercel)
 
@@ -73,11 +81,11 @@ Seller application writes prefer the Admin SDK (bypasses security rules). Set th
 1. Firebase Console → Project settings → Service accounts → **Generate new private key** (downloads a JSON file).
 2. Open the JSON and minify to **one line** (or paste as-is; Vercel accepts multiline if you use the UI env editor carefully).
 3. Vercel project → Settings → Environment Variables → add `FIREBASE_SERVICE_ACCOUNT` = the full JSON string (Production + Preview as needed).
-4. Ensure `private_key` newlines survive: if the value uses literal `\n` escapes, the app rewrites them; if you paste real newlines inside JSON, keep valid JSON.
+4. Ensure `private_key` newlines survive: if the value uses literal `\n` escapes, the app rewrites them; if you paste real newlines inside JSON, keep valid JSON. Grant the account **Cloud Datastore User** on `rootrewards-76775`.
 5. Redeploy the Vercel project so the env var is available to serverless functions.
-6. Confirm with an admin-signed `GET /api/shop-applications/diagnostics` (`adminSdk.initOk: true`).
+6. Confirm with a signed-in `GET /api/shop-applications/diagnostics` (`credentialPath`, `adminSdk.initOk`, `dryCheck.allowed`).
 
-Without a service account, the API falls back to Firestore REST with the caller’s Firebase ID token (and omits the browser API key from the URL so HTTP-referrer restrictions cannot block the request).
+Without a service account, the API falls back to Firestore REST with the caller’s Firebase ID token (and omits the browser API key from the URL so HTTP-referrer restrictions cannot block the request). Uid-keyed creates omit the `uid` field so older rules allowlists still accept the write.
 
 Client helpers: `src/lib/validation.ts` (form checks) and `src/lib/rate-limit.ts` (browser cooldown simulation). Legal pages: `/privacy`, `/terms`.
 

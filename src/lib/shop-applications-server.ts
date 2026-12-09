@@ -8,6 +8,15 @@ import {
   isFirebaseAdminConfigured,
 } from "@/lib/firebase/admin";
 import { firebaseConfig } from "@/lib/firebase/config";
+import {
+  DEMO_SHOP_APPLICATION_IDS,
+  SHOP_APPLICATIONS_COLLECTION,
+  SHOP_APPLICATIONS_DATABASE,
+  SHOP_APPLICATIONS_PROJECT_ID,
+  cleanShopApplicationId,
+  shopApplicationDocPath,
+  type ShopApplicationCredentialPath,
+} from "@/lib/shop-applications-constants";
 
 export type StoredShopListing = {
   id: string;
@@ -40,18 +49,9 @@ export type StoredShopApplication = {
   listings: StoredShopListing[];
 };
 
-/**
- * Normalize document ids for stable matching.
- * Firebase Auth UIDs are [A-Za-z0-9_-] up to 128 chars — preserve `_`,
- * lowercase for case-insensitive admin/client lookups.
- */
+/** @deprecated Prefer cleanShopApplicationId from shop-applications-constants. */
 function cleanApplicationId(id: string): string {
-  return id
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 128);
+  return cleanShopApplicationId(id);
 }
 
 function shopNameKey(name?: string): string {
@@ -63,15 +63,15 @@ function shopNameKey(name?: string): string {
     .trim();
 }
 
-const DEMO_SHOP_IDS = new Set([
-  "demo-green-grove",
-  "demo-tide-line",
-  "demo-leaf-counsel",
-  "demo-stitch-salvage",
-  "demo-bloom-path",
-  "demo-patch-garden",
-  "demo-lea-valley-cycle-hire",
-]);
+const DEMO_SHOP_IDS = DEMO_SHOP_APPLICATION_IDS;
+
+function resolvedProjectId(): string | null {
+  return (
+    firebaseConfig.projectId?.trim() ||
+    SHOP_APPLICATIONS_PROJECT_ID ||
+    null
+  );
+}
 
 type RestField = {
   stringValue?: string;
@@ -92,6 +92,22 @@ function hasRestAuth(auth?: ShopApplicationAuth | null): boolean {
   return Boolean(auth?.idToken?.trim());
 }
 
+function credentialPathFor(
+  auth?: ShopApplicationAuth | null,
+  backend?: "admin" | "rest" | "none"
+): ShopApplicationCredentialPath {
+  if (backend === "admin") return "admin-sdk";
+  if (backend === "rest") {
+    return hasRestAuth(auth) ? "rest+idToken" : "rest+apiKey";
+  }
+  if (getAdminFirestore()) return "admin-sdk";
+  if (hasRestAuth(auth)) return "rest+idToken";
+  if (firebaseConfig.apiKey?.trim() && firebaseConfig.projectId?.trim()) {
+    return "rest+apiKey";
+  }
+  return "none";
+}
+
 type RestEndpoints = {
   projectId: string;
   /** .../documents/shopApplications (optional ?key=) */
@@ -110,7 +126,7 @@ function buildRestEndpoints(auth?: ShopApplicationAuth | null): RestEndpoints | 
   if (!projectId) return null;
   const collection =
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
-    `/databases/(default)/documents/shopApplications`;
+    `/databases/${SHOP_APPLICATIONS_DATABASE}/documents/${SHOP_APPLICATIONS_COLLECTION}`;
   if (hasRestAuth(auth)) {
     return { projectId, collection, usedApiKey: false };
   }
@@ -126,8 +142,8 @@ function buildRestEndpoints(auth?: ShopApplicationAuth | null): RestEndpoints | 
 function restDocUrl(collectionUrl: string, docId: string): string {
   if (collectionUrl.includes("?key=")) {
     return collectionUrl.replace(
-      "/shopApplications?key=",
-      `/shopApplications/${encodeURIComponent(docId)}?key=`
+      `/${SHOP_APPLICATIONS_COLLECTION}?key=`,
+      `/${SHOP_APPLICATIONS_COLLECTION}/${encodeURIComponent(docId)}?key=`
     );
   }
   return `${collectionUrl}/${encodeURIComponent(docId)}`;
@@ -165,10 +181,11 @@ export function summarizeShopApplicationWriteFields(
     typeof fields[key] === "string" ? (fields[key] as string) : null;
   return {
     operation: meta.operation,
-    collection: "shopApplications",
-    database: "(default)",
+    collection: SHOP_APPLICATIONS_COLLECTION,
+    database: SHOP_APPLICATIONS_DATABASE,
     docId: meta.docId,
-    projectId: meta.projectId || firebaseConfig.projectId || null,
+    path: shopApplicationDocPath(meta.docId),
+    projectId: meta.projectId || resolvedProjectId(),
     usedApiKeyInUrl: Boolean(meta.usedApiKey),
     hadAuth: Boolean(meta.hadAuth),
     keys,
@@ -195,7 +212,18 @@ export type ShopApplicationSaveReason =
   | "api_key_restricted"
   | "missing_auth"
   | "rules_denied"
-  | "permission_denied";
+  | "permission_denied"
+  | "service_account_denied"
+  | "service_account_invalid"
+  | "app_check_denied";
+
+export type ShopApplicationDenialPath =
+  | "rules"
+  | "service_account"
+  | "api_key"
+  | "app_check"
+  | "auth"
+  | "unknown";
 
 export type ShopApplicationSaveError = {
   code:
@@ -208,7 +236,127 @@ export type ShopApplicationSaveError = {
   reason: ShopApplicationSaveReason;
   message: string;
   detail?: string;
+  projectId?: string | null;
+  collection?: string;
+  docId?: string | null;
+  path?: string | null;
+  credentialPath?: ShopApplicationCredentialPath;
+  httpStatus?: number | null;
+  googleStatus?: string | null;
+  googleMessage?: string | null;
+  denialPath?: ShopApplicationDenialPath;
 };
+
+/** Non-secret technical hint for UI under the friendly message. */
+export function shopApplicationErrorHint(
+  error: Pick<
+    ShopApplicationSaveError,
+    "reason" | "path" | "docId" | "projectId" | "collection"
+  >
+): string {
+  const collection = error.collection || SHOP_APPLICATIONS_COLLECTION;
+  const path =
+    error.path ||
+    (error.docId ? `${collection}/${error.docId}` : collection);
+  const project = error.projectId || resolvedProjectId() || "unknown";
+  return `Reason: ${error.reason} on ${path} (project ${project})`;
+}
+
+function parseGoogleErrorBody(detail: string): {
+  googleStatus: string | null;
+  googleMessage: string | null;
+} {
+  const text = (detail || "").slice(0, 500);
+  let googleStatus: string | null = null;
+  let googleMessage: string | null = null;
+  try {
+    const jsonStart = text.indexOf("{");
+    if (jsonStart >= 0) {
+      const parsed = JSON.parse(text.slice(jsonStart)) as {
+        error?: { status?: string; message?: string; code?: number };
+      };
+      googleStatus = parsed.error?.status?.slice(0, 80) ?? null;
+      googleMessage = parsed.error?.message?.slice(0, 500) ?? null;
+    }
+  } catch {
+    // plain text body
+  }
+  if (!googleMessage && text) {
+    googleMessage = text.slice(0, 500);
+  }
+  return { googleStatus, googleMessage };
+}
+
+/** Structured denial log — no secrets / tokens. */
+export function logSellerApplicationSaveFailed(
+  meta: Record<string, unknown>
+): void {
+  const reason =
+    typeof meta.reason === "string" ? meta.reason : "unknown";
+  console.info(`[seller-application] save failed reason=${reason}`, {
+    denialPath: meta.denialPath ?? null,
+    httpStatus: meta.httpStatus ?? null,
+    googleStatus: meta.googleStatus ?? null,
+    googleMessage:
+      typeof meta.googleMessage === "string"
+        ? meta.googleMessage.slice(0, 500)
+        : meta.googleMessage ?? null,
+    collection: meta.collection ?? SHOP_APPLICATIONS_COLLECTION,
+    docId: meta.docId ?? null,
+    path: meta.path ?? null,
+    credentialPath: meta.credentialPath ?? null,
+    projectId: meta.projectId ?? resolvedProjectId(),
+    backend: meta.backend ?? null,
+    detail:
+      typeof meta.detail === "string"
+        ? meta.detail.slice(0, 500)
+        : meta.detail ?? null,
+  });
+}
+
+function enrichSaveError(
+  error: ShopApplicationSaveError,
+  opts: {
+    auth?: ShopApplicationAuth | null;
+    backend?: "admin" | "rest" | "none";
+    docId?: string | null;
+    httpStatus?: number | null;
+    detail?: string;
+  }
+): ShopApplicationSaveError {
+  const { googleStatus, googleMessage } = parseGoogleErrorBody(
+    opts.detail || error.detail || ""
+  );
+  const docId = opts.docId ?? error.docId ?? null;
+  const denialPath: ShopApplicationDenialPath =
+    error.denialPath ||
+    (error.reason === "rules_denied"
+      ? "rules"
+      : error.reason === "api_key_restricted"
+        ? "api_key"
+        : error.reason === "app_check_denied"
+          ? "app_check"
+          : error.reason === "service_account_denied" ||
+              error.reason === "service_account_invalid"
+            ? "service_account"
+            : error.reason === "missing_auth"
+              ? "auth"
+              : "unknown");
+  return {
+    ...error,
+    projectId: error.projectId ?? resolvedProjectId(),
+    collection: error.collection ?? SHOP_APPLICATIONS_COLLECTION,
+    docId,
+    path: error.path ?? (docId ? shopApplicationDocPath(docId) : null),
+    credentialPath:
+      error.credentialPath ?? credentialPathFor(opts.auth, opts.backend),
+    httpStatus: opts.httpStatus ?? error.httpStatus ?? null,
+    googleStatus: error.googleStatus ?? googleStatus,
+    googleMessage: error.googleMessage ?? googleMessage,
+    denialPath,
+    detail: (opts.detail || error.detail || "").slice(0, 500) || undefined,
+  };
+}
 
 function restHeaders(auth?: ShopApplicationAuth | null): HeadersInit {
   const headers: Record<string, string> = {
@@ -233,24 +381,56 @@ function restHeaders(auth?: ShopApplicationAuth | null): HeadersInit {
 export function classifyFirestoreRestError(
   status: number,
   detail: string,
-  opts?: { hadAuth?: boolean; operation?: "create" | "update" | "list" | "read" | "cancel" }
+  opts?: {
+    hadAuth?: boolean;
+    operation?: "create" | "update" | "list" | "read" | "cancel";
+    docId?: string | null;
+    auth?: ShopApplicationAuth | null;
+  }
 ): ShopApplicationSaveError {
   const text = detail || "";
   const hadAuth = Boolean(opts?.hadAuth);
   const op = opts?.operation ?? "update";
+  const base = {
+    docId: opts?.docId ?? null,
+    credentialPath: credentialPathFor(
+      opts?.auth,
+      "rest"
+    ) as ShopApplicationCredentialPath,
+  };
 
   if (
     /API_KEY_HTTP_REFERRER_BLOCKED|API_KEY_IP_ADDRESS_BLOCKED|API_KEY_SERVICE_BLOCKED|SERVICE_BLOCKED|API_KEY_INVALID|Requests from referer|Requests from referrer|Requests from this IP|API key not valid|API key.*blocked|blocked.*API key/i.test(
       text
     )
   ) {
-    return {
-      code: "permission_denied",
-      reason: "api_key_restricted",
-      message:
-        "Firebase API key blocked this server request (referrer/IP/service restriction). Prefer FIREBASE_SERVICE_ACCOUNT, or allow this host on the API key / use a server key without HTTP referrer restrictions. Authenticated REST omits the browser key from the URL.",
-      detail: `${status} ${text}`.trim(),
-    };
+    return enrichSaveError(
+      {
+        code: "permission_denied",
+        reason: "api_key_restricted",
+        message:
+          "Firebase API key blocked this server request (referrer/IP/service restriction). Prefer FIREBASE_SERVICE_ACCOUNT, or allow this host on the API key / use a server key without HTTP referrer restrictions. Authenticated REST omits the browser key from the URL.",
+        detail: `${status} ${text}`.trim(),
+        denialPath: "api_key",
+        ...base,
+      },
+      { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
+    );
+  }
+
+  if (/App Check|app_check|FIREBASE_APP_CHECK|Missing or insufficient App Check/i.test(text)) {
+    return enrichSaveError(
+      {
+        code: "permission_denied",
+        reason: "app_check_denied",
+        message:
+          "Firebase App Check blocked this Firestore request. Disable enforcement for shopApplications or configure App Check on the server path.",
+        detail: `${status} ${text}`.trim(),
+        denialPath: "app_check",
+        ...base,
+      },
+      { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
+    );
   }
 
   if (
@@ -259,48 +439,146 @@ export function classifyFirestoreRestError(
       text
     )
   ) {
-    return {
-      code: "permission_denied",
-      reason: "missing_auth",
-      message: hadAuth
-        ? "Firestore rejected the signed-in credentials. Sign in again and retry."
-        : "Sign in required to save a seller application.",
-      detail: `${status} ${text}`.trim(),
-    };
+    return enrichSaveError(
+      {
+        code: "permission_denied",
+        reason: "missing_auth",
+        message: hadAuth
+          ? "Firestore rejected the signed-in credentials. Sign in again and retry."
+          : "Sign in required to save a seller application.",
+        detail: `${status} ${text}`.trim(),
+        denialPath: "auth",
+        ...base,
+      },
+      { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
+    );
   }
 
   if (status === 403 || /PERMISSION_DENIED/i.test(text)) {
     if (!hadAuth) {
-      return {
-        code: "permission_denied",
-        reason: "missing_auth",
-        message:
-          op === "list"
-            ? "Sign in required to load shop applications when Firestore rules require auth."
-            : "Sign in required to save a seller application.",
-        detail: `${status} ${text}`.trim(),
-      };
+      return enrichSaveError(
+        {
+          code: "permission_denied",
+          reason: "missing_auth",
+          message:
+            op === "list"
+              ? "Sign in required to load shop applications when Firestore rules require auth."
+              : "Sign in required to save a seller application.",
+          detail: `${status} ${text}`.trim(),
+          denialPath: "auth",
+          ...base,
+        },
+        { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
+      );
     }
-    return {
-      code: "permission_denied",
-      reason: "rules_denied",
-      message:
-        "Firestore security rules denied this request. Deploy updated firestore.rules (firebase deploy --only firestore:rules). FIREBASE_SERVICE_ACCOUNT remains recommended for server reliability.",
-      detail: `${status} ${text}`.trim(),
-    };
+    return enrichSaveError(
+      {
+        code: "permission_denied",
+        reason: "rules_denied",
+        message:
+          "Firestore security rules denied this request. Deploy updated firestore.rules (npm run deploy:rules). Prefer FIREBASE_SERVICE_ACCOUNT for server reliability. If the create payload includes a `uid` field, older allowlists without `uid` also deny — uid-keyed creates omit that field.",
+        detail: `${status} ${text}`.trim(),
+        denialPath: "rules",
+        ...base,
+      },
+      { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
+    );
   }
 
-  return {
-    code: op === "list" || op === "read" ? "read_failed" : "write_failed",
-    reason: op === "list" || op === "read" ? "read_failed" : "write_failed",
-    message:
-      op === "list"
-        ? "Could not list shop applications."
-        : op === "cancel"
-          ? "Could not cancel the shop application."
-          : "Could not save the shop application.",
-    detail: `${status} ${text}`.trim(),
-  };
+  return enrichSaveError(
+    {
+      code: op === "list" || op === "read" ? "read_failed" : "write_failed",
+      reason: op === "list" || op === "read" ? "read_failed" : "write_failed",
+      message:
+        op === "list"
+          ? "Could not list shop applications."
+          : op === "cancel"
+            ? "Could not cancel the shop application."
+            : "Could not save the shop application.",
+      detail: `${status} ${text}`.trim(),
+      ...base,
+    },
+    { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
+  );
+}
+
+/** Classify Admin SDK / IAM failures (service account roles, bad key, wrong project). */
+export function classifyAdminSdkError(
+  err: unknown,
+  opts?: {
+    operation?: "create" | "update" | "list" | "read" | "cancel";
+    docId?: string | null;
+  }
+): ShopApplicationSaveError {
+  const op = opts?.operation ?? "update";
+  const detail =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : "admin_sdk_failed";
+  const code =
+    err && typeof err === "object" && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  const text = `${code} ${detail}`;
+
+  if (
+    /invalid_grant|DECODER routines|PEM routines|private.?key|Failed to parse private key|error:1E08010C|credential/i.test(
+      text
+    )
+  ) {
+    return enrichSaveError(
+      {
+        code: "permission_denied",
+        reason: "service_account_invalid",
+        message:
+          "FIREBASE_SERVICE_ACCOUNT is malformed (often private_key newlines). Use single-line JSON with \\n escapes, or redeploy the env var.",
+        detail: detail.slice(0, 500),
+        denialPath: "service_account",
+        credentialPath: "admin-sdk",
+        docId: opts?.docId ?? null,
+      },
+      { backend: "admin", docId: opts?.docId, detail }
+    );
+  }
+
+  if (
+    /PERMISSION_DENIED|permission-denied|7 PERMISSION_DENIED|MISSING_OR_INSUFFICIENT_PERMISSIONS|does not have|Cloud Datastore|datastore\.user|datastore\.owner|iam\.serviceAccounts|Wrong project|project id/i.test(
+      text
+    )
+  ) {
+    return enrichSaveError(
+      {
+        code: "permission_denied",
+        reason: "service_account_denied",
+        message:
+          "Firebase Admin service account lacks Datastore/Firestore permissions or targets the wrong project. Grant Cloud Datastore User on rootrewards-76775 (or use REST + ID token).",
+        detail: detail.slice(0, 500),
+        denialPath: "service_account",
+        credentialPath: "admin-sdk",
+        docId: opts?.docId ?? null,
+      },
+      { backend: "admin", docId: opts?.docId, detail }
+    );
+  }
+
+  return enrichSaveError(
+    {
+      code: op === "list" || op === "read" ? "read_failed" : "write_failed",
+      reason: op === "list" || op === "read" ? "read_failed" : "write_failed",
+      message:
+        op === "list"
+          ? "Could not list shop applications via Admin SDK."
+          : op === "cancel"
+            ? "Could not cancel the shop application via Admin SDK."
+            : "Could not save the shop application via Admin SDK.",
+      detail: detail.slice(0, 500),
+      credentialPath: "admin-sdk",
+      docId: opts?.docId ?? null,
+    },
+    { backend: "admin", docId: opts?.docId, detail }
+  );
 }
 
 function configError(
@@ -545,7 +823,7 @@ export async function listStoredShopApplicationsDetailed(
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      const snap = await adminDb.collection("shopApplications").get();
+      const snap = await adminDb.collection(SHOP_APPLICATIONS_COLLECTION).get();
       const applications: StoredShopApplication[] = [];
       for (const doc of snap.docs) {
         const row = fromAdminData(
@@ -702,7 +980,15 @@ export async function createStoredShopApplicationDetailed(
     listings: [],
   };
 
-  /** Fields written on create / reopen — must stay inside firestore.rules allowlist. */
+  /**
+   * Fields written on create / reopen — must stay inside firestore.rules allowlist.
+   *
+   * Intentionally omits `uid` on uid-keyed docs (doc id === lowercased auth uid).
+   * PR #20 stamped `uid`, which is rejected by older deployed rules whose create
+   * allowlist does not include `uid` — that surfaces as rules_denied /
+   * "Your application could not be saved (permissions)". Ownership is already
+   * enforced by doc id + request.auth.uid in rules.
+   */
   const writeFields = (): Record<string, unknown> => {
     const payload: Record<string, unknown> = {
       shopName: created.shopName,
@@ -714,18 +1000,15 @@ export async function createStoredShopApplicationDetailed(
       autoApproved: false,
       appliedAt: created.appliedAt,
     };
-    // Owner docs are uid-keyed; stamp uid for rules. Studio product ids are not auth uids.
-    if (!id.startsWith("studio-product-")) {
-      payload.uid = id;
-    }
     if (created.slug) payload.slug = created.slug;
     return payload;
   };
 
+  let adminPermissionFallback: ShopApplicationSaveError | null = null;
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      const ref = adminDb.collection("shopApplications").doc(id);
+      const ref = adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(id);
       const existingSnap = await ref.get();
       if (existingSnap.exists) {
         const existing = fromAdminData(
@@ -736,11 +1019,14 @@ export async function createStoredShopApplicationDetailed(
           return {
             application: null,
             backend: "admin",
-            error: {
-              code: "read_failed",
-              reason: "read_failed",
-              message: "Existing application could not be read.",
-            },
+            error: enrichSaveError(
+              {
+                code: "read_failed",
+                reason: "read_failed",
+                message: "Existing application could not be read.",
+              },
+              { backend: "admin", docId: id, auth }
+            ),
           };
         }
         if (id.startsWith("studio-product-") && existing.status === "pending") {
@@ -767,18 +1053,39 @@ export async function createStoredShopApplicationDetailed(
       await ref.create(writeFields());
       return { application: created, backend: "admin", existed: false };
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "admin_create_failed";
-      console.error("[shop-applications] admin create failed", detail);
-      return {
-        application: null,
+      const error = classifyAdminSdkError(err, {
+        operation: "create",
+        docId: id,
+      });
+      logSellerApplicationSaveFailed({
+        reason: error.reason,
+        denialPath: error.denialPath,
+        httpStatus: error.httpStatus,
+        googleStatus: error.googleStatus,
+        googleMessage: error.googleMessage,
+        collection: SHOP_APPLICATIONS_COLLECTION,
+        docId: id,
+        path: shopApplicationDocPath(id),
+        credentialPath: "admin-sdk",
+        projectId: resolvedProjectId(),
         backend: "admin",
-        error: {
-          code: "write_failed",
-          reason: "write_failed",
-          message: "Could not save the shop application via Admin SDK.",
-          detail,
-        },
-      };
+        detail: error.detail,
+      });
+      console.error("[shop-applications] admin create failed", error.detail);
+      // Fall through to REST+ID token when the service account cannot write.
+      if (
+        (error.reason === "service_account_denied" ||
+          error.reason === "service_account_invalid") &&
+        hasRestAuth(auth)
+      ) {
+        adminPermissionFallback = error;
+        console.warn(
+          "[seller-application] admin create failed; falling back to REST+idToken",
+          { reason: error.reason, docId: id }
+        );
+      } else {
+        return { application: null, backend: "admin", error };
+      }
     }
   }
 
@@ -786,8 +1093,9 @@ export async function createStoredShopApplicationDetailed(
   if (!endpoints) {
     return {
       application: null,
-      backend: "none",
+      backend: adminPermissionFallback ? "admin" : "none",
       error:
+        adminPermissionFallback ??
         firestoreConfigError(auth) ??
         configError("Firestore is not configured for shop applications."),
     };
@@ -804,9 +1112,6 @@ export async function createStoredShopApplicationDetailed(
     autoApproved: { booleanValue: false },
     appliedAt: { stringValue: created.appliedAt },
   };
-  if (typeof payload.uid === "string") {
-    fields.uid = { stringValue: payload.uid };
-  }
   if (created.slug) {
     fields.slug = { stringValue: created.slug };
   }
@@ -825,11 +1130,14 @@ export async function createStoredShopApplicationDetailed(
       return {
         application: null,
         backend: "rest",
-        error: {
-          code: "read_failed",
-          reason: "read_failed",
-          message: "Application already exists but could not be read.",
-        },
+        error: enrichSaveError(
+          {
+            code: "read_failed",
+            reason: "read_failed",
+            message: "Application already exists but could not be read.",
+          },
+          { backend: "rest", docId: id, auth }
+        ),
       };
     }
     if (id.startsWith("studio-product-") && existing.status === "pending") {
@@ -857,17 +1165,31 @@ export async function createStoredShopApplicationDetailed(
             hadAuth: hasRestAuth(auth),
           })
         );
-        return {
-          application: null,
-          backend: "rest",
-          error:
-            reset.error ??
+        const error =
+          reset.error ??
+          enrichSaveError(
             {
               code: "write_failed",
               reason: "write_failed",
               message: "Could not reopen a cancelled shop application.",
             },
-        };
+            { backend: "rest", docId: id, auth }
+          );
+        logSellerApplicationSaveFailed({
+          reason: error.reason,
+          denialPath: error.denialPath,
+          httpStatus: error.httpStatus,
+          googleStatus: error.googleStatus,
+          googleMessage: error.googleMessage,
+          collection: SHOP_APPLICATIONS_COLLECTION,
+          docId: id,
+          path: shopApplicationDocPath(id),
+          credentialPath: error.credentialPath,
+          projectId: endpoints.projectId,
+          backend: "rest",
+          detail: error.detail,
+        });
+        return { application: null, backend: "rest", error };
       }
       return { application: created, backend: "rest", existed: false };
     }
@@ -879,6 +1201,8 @@ export async function createStoredShopApplicationDetailed(
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "create",
+      docId: id,
+      auth,
     });
     console.info(
       "[seller-application] create denied fields",
@@ -890,11 +1214,20 @@ export async function createStoredShopApplicationDetailed(
         hadAuth: hasRestAuth(auth),
       })
     );
-    console.error(
-      `[seller-application] save failed reason=${error.reason}`,
-      res.status,
-      detail
-    );
+    logSellerApplicationSaveFailed({
+      reason: error.reason,
+      denialPath: error.denialPath,
+      httpStatus: res.status,
+      googleStatus: error.googleStatus,
+      googleMessage: error.googleMessage,
+      collection: SHOP_APPLICATIONS_COLLECTION,
+      docId: id,
+      path: shopApplicationDocPath(id),
+      credentialPath: error.credentialPath,
+      projectId: endpoints.projectId,
+      backend: "rest",
+      detail,
+    });
     console.error("[shop-applications] create failed", res.status, detail);
     return {
       application: null,
@@ -915,7 +1248,7 @@ export async function readStoredShopApplication(
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      const snap = await adminDb.collection("shopApplications").doc(clean).get();
+      const snap = await adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(clean).get();
       if (!snap.exists) return null;
       return fromAdminData(clean, snap.data() as Record<string, unknown>);
     } catch (err) {
@@ -946,7 +1279,7 @@ async function patchStudioTee(
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      await adminDb.collection("shopApplications").doc(STUDIO_TEE_ID).update({
+      await adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(STUDIO_TEE_ID).update({
         [field]: value,
       });
       return true;
@@ -1167,7 +1500,7 @@ export async function cancelStoredShopApplication(opts: {
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      const ref = adminDb.collection("shopApplications").doc(resolved.id);
+      const ref = adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(resolved.id);
       // Transaction avoids racing an admin approve with the applicant cancel.
       const outcome = await adminDb.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
@@ -1231,8 +1564,24 @@ export async function cancelStoredShopApplication(opts: {
         backend: "admin",
       };
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "admin_cancel_failed";
-      console.error("[shop-applications] admin cancel failed", detail);
+      const error = classifyAdminSdkError(err, {
+        operation: "cancel",
+        docId: resolved.id,
+      });
+      logSellerApplicationSaveFailed({
+        reason: error.reason,
+        denialPath: error.denialPath,
+        googleStatus: error.googleStatus,
+        googleMessage: error.googleMessage,
+        collection: SHOP_APPLICATIONS_COLLECTION,
+        docId: resolved.id,
+        path: shopApplicationDocPath(resolved.id),
+        credentialPath: "admin-sdk",
+        projectId: resolvedProjectId(),
+        backend: "admin",
+        detail: error.detail,
+      });
+      console.error("[shop-applications] admin cancel failed", error.detail);
       return {
         ok: false,
         id: resolved.id,
@@ -1240,12 +1589,7 @@ export async function cancelStoredShopApplication(opts: {
         shopName: resolved.shopName,
         alreadyCancelled: false,
         backend: "admin",
-        error: {
-          code: "write_failed",
-          reason: "write_failed",
-          message: "Could not cancel the shop application via Admin SDK.",
-          detail,
-        },
+        error,
       };
     }
   }
@@ -1320,12 +1664,23 @@ export async function cancelStoredShopApplication(opts: {
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
       operation: "cancel",
+      docId: resolved.id,
+      auth,
     });
-    console.error(
-      `[seller-application] save failed reason=${error.reason}`,
-      res.status,
-      detail
-    );
+    logSellerApplicationSaveFailed({
+      reason: error.reason,
+      denialPath: error.denialPath,
+      httpStatus: res.status,
+      googleStatus: error.googleStatus,
+      googleMessage: error.googleMessage,
+      collection: SHOP_APPLICATIONS_COLLECTION,
+      docId: resolved.id,
+      path: shopApplicationDocPath(resolved.id),
+      credentialPath: error.credentialPath,
+      projectId: endpoints.projectId,
+      backend: "rest",
+      detail,
+    });
     console.error("[shop-applications] cancel failed", res.status, detail);
     return {
       ok: false,
@@ -1373,7 +1728,6 @@ async function resetCancelledShopApplicationRest(
     "receivedEmailSentAt",
     "approvalEmailSentAt",
   ];
-  if (!id.startsWith("studio-product-")) paths.push("uid");
   if (created.slug) paths.push("slug");
   const url = restPatchUrl(endpoints.collection, id, paths);
   const fields: Record<string, RestField> = {
@@ -1390,9 +1744,6 @@ async function resetCancelledShopApplicationRest(
     receivedEmailSentAt: { nullValue: null },
     approvalEmailSentAt: { nullValue: null },
   };
-  if (!id.startsWith("studio-product-")) {
-    fields.uid = { stringValue: id };
-  }
   if (created.slug) {
     fields.slug = { stringValue: created.slug };
   }
@@ -1449,7 +1800,7 @@ export async function approveStoredShopApplication(
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      await adminDb.collection("shopApplications").doc(docId).update({
+      await adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(docId).update({
         status: "approved",
         reviewedAt,
       });
@@ -1505,7 +1856,7 @@ export async function markSellerApprovalEmailSent(
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      await adminDb.collection("shopApplications").doc(existing.id).update({
+      await adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(existing.id).update({
         approvalEmailSentAt: stamped,
       });
       return true;
@@ -1564,7 +1915,7 @@ export async function markSellerReceivedEmailSent(
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
-      await adminDb.collection("shopApplications").doc(existing.id).update({
+      await adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(existing.id).update({
         receivedEmailSentAt: stamped,
       });
       return true;

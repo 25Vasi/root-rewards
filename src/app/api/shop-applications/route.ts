@@ -12,6 +12,11 @@ import {
 } from "@/lib/email/messages";
 import { verifyFirebaseIdToken } from "@/lib/firebase/admin";
 import {
+  SHOP_APPLICATIONS_COLLECTION,
+  SHOP_APPLICATIONS_PROJECT_ID,
+  shopApplicationDocPath,
+} from "@/lib/shop-applications-constants";
+import {
   approveStoredShopApplication,
   cancelStoredShopApplication,
   createStoredShopApplicationDetailed,
@@ -19,13 +24,48 @@ import {
   listStoredShopApplicationsDetailed,
   markSellerApprovalEmailSent,
   markSellerReceivedEmailSent,
+  shopApplicationErrorHint,
   type ShopApplicationAuth,
+  type ShopApplicationSaveError,
 } from "@/lib/shop-applications-server";
+import { firebaseConfig } from "@/lib/firebase/config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const noStore = { "Cache-Control": "no-store" };
+
+function resolvedProjectId(): string | null {
+  return firebaseConfig.projectId?.trim() || SHOP_APPLICATIONS_PROJECT_ID || null;
+}
+
+function errorJsonFields(error?: ShopApplicationSaveError | null) {
+  if (!error) return {};
+  const projectId = error.projectId ?? resolvedProjectId();
+  const path =
+    error.path ||
+    (error.docId ? shopApplicationDocPath(error.docId) : null);
+  return {
+    code: error.code,
+    reason: error.reason,
+    projectId,
+    collection: error.collection ?? SHOP_APPLICATIONS_COLLECTION,
+    docId: error.docId ?? null,
+    path,
+    credentialPath: error.credentialPath ?? null,
+    denialPath: error.denialPath ?? null,
+    httpStatus: error.httpStatus ?? null,
+    googleStatus: error.googleStatus ?? null,
+    googleMessage: error.googleMessage ?? null,
+    hint: shopApplicationErrorHint({
+      reason: error.reason,
+      path,
+      docId: error.docId,
+      projectId,
+      collection: error.collection,
+    }),
+  };
+}
 
 function logSellerApplication(
   event:
@@ -44,7 +84,21 @@ function logSellerApplication(
         : typeof meta.code === "string"
           ? meta.code
           : "unknown";
-    console.info(`[seller-application] save failed reason=${reason}`, meta);
+    console.info(`[seller-application] save failed reason=${reason}`, {
+      denialPath: meta.denialPath ?? null,
+      httpStatus: meta.httpStatus ?? null,
+      googleStatus: meta.googleStatus ?? null,
+      googleMessage:
+        typeof meta.googleMessage === "string"
+          ? meta.googleMessage.slice(0, 500)
+          : meta.googleMessage ?? null,
+      collection: meta.collection ?? SHOP_APPLICATIONS_COLLECTION,
+      docId: meta.docId ?? null,
+      path: meta.path ?? null,
+      credentialPath: meta.credentialPath ?? null,
+      projectId: meta.projectId ?? resolvedProjectId(),
+      ...meta,
+    });
     return;
   }
   console.info(`[seller-application] ${event}`, meta);
@@ -237,14 +291,23 @@ export async function POST(request: Request) {
     auth
   );
   if (!save.application) {
+    const fields = errorJsonFields(
+      save.error
+        ? { ...save.error, docId: save.error.docId ?? idClean }
+        : {
+            code: "write_failed",
+            reason: "write_failed",
+            message: "Could not save the shop application.",
+            docId: idClean,
+          }
+    );
     logSellerApplication("failed", {
       uid: id,
       email: email || verified.email || null,
       shopName,
-      reason: save.error?.reason ?? save.error?.code ?? "write_failed",
-      code: save.error?.code ?? "write_failed",
-      detail: save.error?.detail ?? save.error?.message ?? null,
       backend: save.backend,
+      detail: save.error?.detail ?? save.error?.message ?? null,
+      ...fields,
     });
     const status =
       save.error?.code === "not_configured"
@@ -257,9 +320,8 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error: save.error?.message ?? "Could not save the shop application.",
-        code: save.error?.code ?? "write_failed",
-        reason: save.error?.reason ?? save.error?.code ?? "write_failed",
         backend: save.backend,
+        ...fields,
       },
       { status, headers: noStore }
     );
@@ -583,15 +645,24 @@ export async function DELETE(request: Request) {
 
   if (!result.ok) {
     const conflict = Boolean(result.conflictStatus);
+    const fields = errorJsonFields(
+      result.error
+        ? { ...result.error, docId: result.error.docId ?? result.id }
+        : {
+            code: "write_failed",
+            reason: "write_failed",
+            message: "Could not cancel the shop application.",
+            docId: result.id,
+          }
+    );
     logSellerApplication("cancel failed", {
       uid: verified.uid,
       email: verified.email || result.email || null,
       applicationId: result.id,
       conflictStatus: result.conflictStatus ?? null,
-      reason: result.error?.reason ?? result.error?.code ?? "write_failed",
-      code: result.error?.code ?? "write_failed",
-      detail: result.error?.detail ?? result.error?.message ?? null,
       backend: result.backend,
+      detail: result.error?.detail ?? result.error?.message ?? null,
+      ...fields,
     });
     const status =
       result.error?.code === "permission_denied"
@@ -607,10 +678,9 @@ export async function DELETE(request: Request) {
       {
         error:
           result.error?.message ?? "Could not cancel the shop application.",
-        code: result.error?.code ?? "write_failed",
-        reason: result.error?.reason ?? result.error?.code ?? "write_failed",
         conflictStatus: result.conflictStatus,
         backend: result.backend,
+        ...fields,
       },
       { status, headers: noStore }
     );
