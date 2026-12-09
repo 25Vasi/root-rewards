@@ -22,16 +22,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { SERVICE_CATEGORIES } from "@/lib/listing-categories";
+import {
+  OFFERING_OPTIONS,
+  OTHER_OFFERING_LABEL,
+  parseInitialOfferings,
+  toggleOfferingSelection,
+  validateSellerOfferings,
+} from "@/lib/seller-application-offerings";
 import type { SellerApplicationInput, SellerType } from "@/types";
-
-const OFFERING_OPTIONS = [
-  ...SERVICE_CATEGORIES,
-  "Rentals / hire",
-  "Products / goods",
-] as const;
-
-const OTHER_LABEL = "Other";
 
 const FORM_STEPS = [
   { id: 1, title: "About you" },
@@ -40,32 +38,7 @@ const FORM_STEPS = [
 
 type FormStep = 1 | 2;
 
-function parseInitialOfferings(raw?: string): {
-  selected: string[];
-  otherText: string;
-} {
-  if (!raw?.trim()) return { selected: [], otherText: "" };
-  const parts = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const selected: string[] = [];
-  let otherText = "";
-  for (const part of parts) {
-    const otherMatch = /^Other:\s*(.+)$/i.exec(part);
-    if (otherMatch) {
-      if (!selected.includes(OTHER_LABEL)) selected.push(OTHER_LABEL);
-      otherText = otherMatch[1].trim();
-      continue;
-    }
-    if (part.toLowerCase() === "other") {
-      if (!selected.includes(OTHER_LABEL)) selected.push(OTHER_LABEL);
-      continue;
-    }
-    selected.push(part);
-  }
-  return { selected, otherText };
-}
+type FormErrorKind = "validation" | "save";
 
 function FieldLabel({
   children,
@@ -292,7 +265,7 @@ function OfferingPicker({
   onOtherTextChange: (value: string) => void;
   required: boolean;
 }) {
-  const otherOn = selected.includes(OTHER_LABEL);
+  const otherOn = selected.includes(OTHER_OFFERING_LABEL);
 
   return (
     <div>
@@ -313,8 +286,14 @@ function OfferingPicker({
             <button
               key={opt}
               type="button"
-              onClick={() => onToggle(opt)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggle(opt);
+              }}
               aria-pressed={on}
+              data-offering={opt}
+              data-selected={on ? "true" : "false"}
               className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-left text-sm font-medium transition-colors ${
                 on
                   ? "border-primary bg-primary/5 text-primary ring-1 ring-primary/25"
@@ -337,8 +316,14 @@ function OfferingPicker({
         })}
         <button
           type="button"
-          onClick={() => onToggle(OTHER_LABEL)}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onToggle(OTHER_OFFERING_LABEL);
+          }}
           aria-pressed={otherOn}
+          data-offering={OTHER_OFFERING_LABEL}
+          data-selected={otherOn ? "true" : "false"}
           className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-left text-sm font-medium transition-colors sm:col-span-2 ${
             otherOn
               ? "border-primary bg-primary/5 text-primary ring-1 ring-primary/25"
@@ -499,25 +484,30 @@ export function BecomeSellerApplicationForm({
     () => parsedOfferings.otherText
   );
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<FormErrorKind | null>(null);
 
   const isIndividual = sellerType === "individual";
   const isBusiness = sellerType === "business";
 
-  const servicesOffered = useMemo(() => {
-    const labels = selectedOfferings.map((label) => {
-      if (label === OTHER_LABEL) {
-        const detail = otherOfferingText.trim();
-        return detail ? `Other: ${detail}` : OTHER_LABEL;
-      }
-      return label;
-    });
-    return labels.join(", ");
-  }, [selectedOfferings, otherOfferingText]);
+  function setValidationError(message: string) {
+    setErrorKind("validation");
+    setError(message);
+  }
+
+  function setSaveError(message: string) {
+    setErrorKind("save");
+    setError(message);
+  }
+
+  function clearFormError() {
+    setError(null);
+    setErrorKind(null);
+  }
 
   function toggleOffering(label: string) {
-    setSelectedOfferings((prev) =>
-      prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]
-    );
+    setSelectedOfferings((prev) => toggleOfferingSelection(prev, label));
+    // Clear stale "select at least one" after the user actually picks something.
+    clearFormError();
   }
 
   function validateStep1(): string | null {
@@ -539,31 +529,18 @@ export function BecomeSellerApplicationForm({
     return null;
   }
 
-  function validateStep2(): string | null {
-    if (isIndividual && selectedOfferings.length === 0) {
-      return "Select at least one service or product offering.";
-    }
-    if (
-      selectedOfferings.includes(OTHER_LABEL) &&
-      !otherOfferingText.trim()
-    ) {
-      return "Describe your Other offering, or uncheck Other.";
-    }
-    return null;
-  }
-
   function goNext() {
     const stepError = validateStep1();
     if (stepError) {
-      setError(stepError);
+      setValidationError(stepError);
       return;
     }
-    setError(null);
+    clearFormError();
     setStep(2);
   }
 
   function goBack() {
-    setError(null);
+    clearFormError();
     setStep(1);
   }
 
@@ -576,13 +553,17 @@ export function BecomeSellerApplicationForm({
 
     const step1Error = validateStep1();
     if (step1Error) {
-      setError(step1Error);
+      setValidationError(step1Error);
       setStep(1);
       return;
     }
-    const step2Error = validateStep2();
-    if (step2Error) {
-      setError(step2Error);
+    const offerings = validateSellerOfferings({
+      selected: selectedOfferings,
+      otherText: otherOfferingText,
+      requireOfferings: isIndividual,
+    });
+    if (!offerings.ok) {
+      setValidationError(offerings.error);
       return;
     }
     if (!sellerType) return;
@@ -592,7 +573,7 @@ export function BecomeSellerApplicationForm({
         ? tradingName.trim() || shopName.trim()
         : companyName.trim() || shopName.trim()) || "";
 
-    setError(null);
+    clearFormError();
     setSubmitting(true);
     try {
       await onSubmit({
@@ -604,7 +585,7 @@ export function BecomeSellerApplicationForm({
         tradingName: isIndividual
           ? tradingName.trim() || resolvedShop
           : undefined,
-        servicesOffered: servicesOffered || undefined,
+        servicesOffered: offerings.servicesOffered || undefined,
         professionalBackground: isIndividual
           ? professionalBackground
           : undefined,
@@ -614,11 +595,15 @@ export function BecomeSellerApplicationForm({
       });
       // Parent flips to the pending confirmation screen (Step done).
     } catch (err) {
-      const message =
+      const raw =
         err instanceof Error && err.message.trim()
           ? err.message
-          : "Something went wrong submitting your application. Please try again.";
-      setError(message);
+          : "Something went wrong saving your application. Please try again.";
+      // Distinguish save failures from field validation (above).
+      const message = raw.startsWith("Could not save")
+        ? raw
+        : `Could not save your application.\n\n${raw}`;
+      setSaveError(message);
       setSubmitting(false);
     }
   }
@@ -647,7 +632,7 @@ export function BecomeSellerApplicationForm({
                 sellerType={sellerType}
                 onSelect={(type) => {
                   setSellerType(type);
-                  setError(null);
+                  clearFormError();
                 }}
               />
 
@@ -801,19 +786,42 @@ export function BecomeSellerApplicationForm({
                 selected={selectedOfferings}
                 otherText={otherOfferingText}
                 onToggle={toggleOffering}
-                onOtherTextChange={setOtherOfferingText}
+                onOtherTextChange={(value) => {
+                  setOtherOfferingText(value);
+                  clearFormError();
+                }}
                 required={isIndividual}
               />
             </div>
           )}
 
           {error ? (
-            <p
-              className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            <div
+              className={
+                errorKind === "save"
+                  ? "rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+                  : "rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+              }
               role="alert"
             >
-              {error}
-            </p>
+              {errorKind === "save" ? (
+                <p className="font-medium">Application not saved</p>
+              ) : (
+                <p className="font-medium">Please fix the form</p>
+              )}
+              {error.split("\n\n").map((part, index) => (
+                <p
+                  key={`form-err-${index}`}
+                  className={
+                    index === 0
+                      ? "mt-1 whitespace-pre-wrap"
+                      : "mt-2 font-mono text-xs leading-relaxed opacity-90"
+                  }
+                >
+                  {part}
+                </p>
+              ))}
+            </div>
           ) : null}
 
           <div className="flex flex-col gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center">

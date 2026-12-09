@@ -25,9 +25,9 @@ const OTHER_UID = "otherUserUid000000000000001";
 const ADMIN_EMAIL = "cvasi.crisan@gmail.com";
 
 /**
- * Exact field set written by createStoredShopApplicationDetailed REST create.
- * Uid-keyed creates intentionally omit `uid` (doc id === lowercased auth uid)
- * so older deployed allowlists without `uid` still accept the write.
+ * Exact field set written by createStoredShopApplicationDetailed REST create
+ * for uid-keyed docs. Intentionally omits `uid` and `slug` (doc id ===
+ * lowercased auth uid) so older deployed allowlists still accept the write.
  */
 function appCreatePayload(overrides = {}) {
   return {
@@ -36,7 +36,6 @@ function appCreatePayload(overrides = {}) {
     companyName: "Moss & Thread",
     servicesOffered: "Repair & Upcycling, Other: ceramic mending",
     email: "seller@example.com",
-    slug: "moss-thread",
     status: "pending",
     autoApproved: false,
     appliedAt: "2026-12-08T15:54:00.000Z",
@@ -117,11 +116,31 @@ describe("shopApplications rules", function () {
       );
     });
 
-    it("owner create without optional slug is allowed", async () => {
-      const payload = appCreatePayload();
-      delete payload.slug;
+    it("owner create with optional slug is still allowed by current rules", async () => {
       await assertSucceeds(
-        ownerDb().collection("shopApplications").doc(OWNER_UID_DOC).set(payload)
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set(appCreatePayload({ slug: "moss-thread" }))
+      );
+    });
+
+    it("owner create with older minimal allowlist fields only is allowed", async () => {
+      // Maximal production-compat shape (no uid/slug/bio extras).
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .set({
+            shopName: "Moss & Thread",
+            sellerType: "individual",
+            companyName: "Moss & Thread",
+            servicesOffered: "Legal, Other: contract clinics",
+            email: "seller@example.com",
+            status: "pending",
+            autoApproved: false,
+            appliedAt: "2026-12-08T15:54:00.000Z",
+          })
       );
     });
 

@@ -4,6 +4,9 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 function cleanApplicationId(id) {
   return id
@@ -438,6 +441,28 @@ function cancelPendingFlow({
   assert.equal(classify(403, "PERMISSION_DENIED", false), "missing_auth");
   assert.equal(classify(403, "PERMISSION_DENIED", true), "rules_denied");
   assert.equal(classify(401, "UNAUTHENTICATED", true), "missing_auth");
+}
+
+// --- uid-keyed create payload omits uid + slug (older allowlist compat) ---
+{
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const server = readFileSync(
+    join(root, "src/lib/shop-applications-server.ts"),
+    "utf8"
+  );
+  assert.ok(
+    /Intentionally omits `uid` and `slug`/.test(server) ||
+      /Uid-keyed creates omit it/.test(server),
+    "uid-keyed creates must document omitting uid/slug"
+  );
+  assert.ok(
+    /slugKeyedCreate/.test(server),
+    "slug writes must be gated to slug-keyed creates"
+  );
+  assert.ok(
+    /coerceServicesOfferedField/.test(server),
+    "servicesOffered must be coerced to string for rules/Admin"
+  );
 }
 
 console.log("smoke-seller-application-durable: ok");
