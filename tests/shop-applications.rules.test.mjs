@@ -25,8 +25,9 @@ const OTHER_UID = "otherUserUid000000000000001";
 const ADMIN_EMAIL = "cvasi.crisan@gmail.com";
 
 /**
- * Exact field set written by createStoredShopApplicationDetailed REST create
- * (before this fix may omit uid; after fix includes uid).
+ * Exact field set written by createStoredShopApplicationDetailed REST create.
+ * Uid-keyed creates intentionally omit `uid` (doc id === lowercased auth uid)
+ * so older deployed allowlists without `uid` still accept the write.
  */
 function appCreatePayload(overrides = {}) {
   return {
@@ -168,6 +169,59 @@ describe("shopApplications rules", function () {
           .set(appCreatePayload({ hackerField: "nope" }))
       );
     });
+
+    it("slug-keyed owner create with matching uid field is allowed", async () => {
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc("moss-thread")
+          .set(
+            appCreatePayload({
+              uid: OWNER_UID_DOC,
+              slug: "moss-thread",
+            })
+          )
+      );
+    });
+
+    it("slug-keyed create with forged uid denied", async () => {
+      await assertFails(
+        ownerDb()
+          .collection("shopApplications")
+          .doc("moss-thread")
+          .set(
+            appCreatePayload({
+              uid: OTHER_UID.toLowerCase(),
+              slug: "moss-thread",
+            })
+          )
+      );
+    });
+  });
+
+  describe("diagnostics subpath", () => {
+    it("owner can write and delete diagnostics/ping", async () => {
+      const ref = ownerDb()
+        .collection("shopApplications")
+        .doc(OWNER_UID_DOC)
+        .collection("diagnostics")
+        .doc("ping");
+      await assertSucceeds(
+        ref.set({ ok: true, at: "2026-12-09T00:00:00.000Z" })
+      );
+      await assertSucceeds(ref.delete());
+    });
+
+    it("other user cannot write owner diagnostics/ping", async () => {
+      await assertFails(
+        otherDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .collection("diagnostics")
+          .doc("ping")
+          .set({ ok: true })
+      );
+    });
   });
 
   describe("admin / cancel / reopen", () => {
@@ -235,6 +289,7 @@ describe("shopApplications rules", function () {
         receivedEmailSentAt: "2026-12-08T15:55:00.000Z",
       });
 
+      // Matches resetCancelledShopApplicationRest (no uid stamp on uid-keyed docs).
       await assertSucceeds(
         ownerDb()
           .collection("shopApplications")
@@ -246,7 +301,6 @@ describe("shopApplications rules", function () {
             servicesOffered: "Workshops",
             email: "seller@example.com",
             slug: "moss-thread",
-            uid: OWNER_UID_DOC,
             status: "pending",
             autoApproved: false,
             appliedAt: "2026-12-08T17:00:00.000Z",

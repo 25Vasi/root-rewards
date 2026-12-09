@@ -16,6 +16,10 @@ const server = readFileSync(
   join(root, "src/lib/shop-applications-server.ts"),
   "utf8"
 );
+const constants = readFileSync(
+  join(root, "src/lib/shop-applications-constants.ts"),
+  "utf8"
+);
 
 const matchStart = rules.indexOf("match /shopApplications/{applicationId}");
 assert.ok(matchStart >= 0, "shopApplications match block missing");
@@ -30,11 +34,36 @@ function mustInclude(haystack, needle, label) {
   );
 }
 
-// Collection + id conventions from server code
-mustInclude(server, 'collection("shopApplications")', "server Admin path");
-mustInclude(server, "/documents/shopApplications", "server REST path");
-mustInclude(server, "cleanApplicationId", "server id cleaner");
-mustInclude(server, ".toLowerCase()", "server lowercases doc ids");
+// Single source of truth for collection + id
+mustInclude(
+  constants,
+  'SHOP_APPLICATIONS_COLLECTION = "shopApplications"',
+  "constants collection"
+);
+mustInclude(
+  constants,
+  'SHOP_APPLICATIONS_PROJECT_ID = "rootrewards-76775"',
+  "constants project"
+);
+mustInclude(constants, "cleanShopApplicationId", "constants id cleaner");
+mustInclude(server, "SHOP_APPLICATIONS_COLLECTION", "server uses shared collection");
+mustInclude(server, "cleanShopApplicationId", "server uses shared id cleaner");
+mustInclude(
+  server,
+  "`/${SHOP_APPLICATIONS_COLLECTION}",
+  "server REST path uses constant"
+);
+// Uid-keyed creates must NOT stamp uid (older allowlists reject it → rules_denied).
+assert.ok(
+  /Intentionally omits `uid` on uid-keyed docs/.test(server) ||
+    /omit `uid` on uid-keyed/.test(server) ||
+    /omits `uid`/.test(server),
+  "server documents omitting uid on uid-keyed creates"
+);
+assert.ok(
+  !/payload\.uid = id/.test(server),
+  "server must not assign payload.uid = id (breaks older rules)"
+);
 
 // Auth gates — no public write
 mustInclude(block, "isSignedIn()", "rules require sign-in for writes");

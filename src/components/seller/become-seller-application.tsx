@@ -437,7 +437,18 @@ export function BecomeSellerApplicationConfirmation({
         {syncError ? (
           <div className="mt-4 rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-3 text-sm text-amber-950">
             <p className="font-medium">Review queue sync needed</p>
-            <p className="mt-1 text-amber-900/90">{syncError}</p>
+            {syncError.split("\n\n").map((part, index) => (
+              <p
+                key={`sync-err-${index}`}
+                className={
+                  index === 0
+                    ? "mt-1 text-amber-900/90"
+                    : "mt-2 font-mono text-xs leading-relaxed text-amber-900/80"
+                }
+              >
+                {part}
+              </p>
+            ))}
             {onResubmit ? (
               <button
                 type="button"

@@ -227,7 +227,8 @@ service cloud.firestore {
     // Seller applications (uid-keyed docs; legacy slug ids + studio-product-* also).
     // Next.js API prefers Admin SDK (FIREBASE_SERVICE_ACCOUNT). REST fallback must
     // forward the caller's Firebase ID token so request.auth is set.
-    // Deploy: firebase deploy --only firestore:rules
+    // Collection name + doc id conventions: src/lib/shop-applications-constants.ts
+    // Deploy: firebase deploy --only firestore:rules  (npm run deploy:rules)
     match /shopApplications/{applicationId} {
       function isExistingShopId() {
         return applicationId == 'demo-green-grove'
@@ -239,22 +240,44 @@ service cloud.firestore {
           || applicationId == 'demo-lea-valley-cycle-hire';
       }
 
-      // Doc ids are lowercased Firebase uids (see cleanApplicationId).
+      // Doc ids are lowercased Firebase uids (see cleanShopApplicationId).
       function isApplicationOwner() {
         return isSignedIn()
           && request.auth.uid.lower() == applicationId;
       }
 
       // Optional data.uid must match auth when present (never trust a forged owner).
-      function createUidFieldOk() {
+      // On uid-keyed docs, uid (if present) must equal the doc id. On slug-keyed
+      // creates, uid must equal auth.uid while applicationId equals slug.
+      function createUidMatchesAuth() {
         return !( 'uid' in request.resource.data )
           || (
             request.resource.data.uid is string
             && request.resource.data.uid.size() > 0
             && request.resource.data.uid.size() <= 128
             && request.resource.data.uid.lower() == request.auth.uid.lower()
-            && request.resource.data.uid.lower() == applicationId
           );
+      }
+
+      function createUidFieldOk() {
+        return createUidMatchesAuth()
+          && (
+            !( 'uid' in request.resource.data )
+            || request.resource.data.uid.lower() == applicationId
+          );
+      }
+
+      // Slug-keyed owner create: doc id is the slug, uid field is the auth uid.
+      function isSlugKeyedOwnerCreate() {
+        return isSignedIn()
+          && 'uid' in request.resource.data
+          && request.resource.data.uid is string
+          && request.resource.data.uid.lower() == request.auth.uid.lower()
+          && 'slug' in request.resource.data
+          && request.resource.data.slug is string
+          && request.resource.data.slug.size() > 0
+          && request.resource.data.slug.lower() == applicationId
+          && request.auth.uid.lower() != applicationId;
       }
 
       // Legacy slug-keyed docs: match applicant email on the stored fields.
@@ -284,6 +307,8 @@ service cloud.firestore {
 
       // Generous known-field allowlist: blocks public/random keys + self-approval
       // fields, without rejecting legitimate app payloads (uid/slug/email/…).
+      // `uid` is optional — current API omits it on uid-keyed creates so older
+      // allowlists without `uid` still accept the write after app deploy.
       function shopApplicationKnownKeys() {
         return [
           'uid',
@@ -320,7 +345,6 @@ service cloud.firestore {
           && request.resource.data.sellerType in ['business', 'individual']
           && request.resource.data.status == 'pending'
           && request.resource.data.autoApproved == false
-          && createUidFieldOk()
           && optionalNullableString('companyName', 120)
           && optionalNullableString('servicesOffered', 2000)
           && optionalNullableString('email', 320)
@@ -340,11 +364,19 @@ service cloud.firestore {
       allow create: if !isExistingShopId()
         && isSignedIn()
         && (
-          isApplicationOwner()
+          (isApplicationOwner() && createUidFieldOk())
+          || (isSlugKeyedOwnerCreate() && createUidMatchesAuth())
           || (isStudioProductId() && (isCatalogAdmin() || isStudioAccount()))
         )
         && shopApplicationCreateKeysOk()
         && shopApplicationCreateFieldsOk();
+
+      // Diagnostics dry-run subpath (owner write+delete of ping only).
+      match /diagnostics/{diagId} {
+        allow read, create, update, delete: if isSignedIn()
+          && request.auth.uid.lower() == applicationId
+          && diagId == 'ping';
+      }
 
       allow update: if !isExistingShopId() && isSignedIn() && (
         // Admin approve Pending → Approved.
