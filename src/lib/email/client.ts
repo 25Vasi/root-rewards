@@ -1,24 +1,23 @@
 /** Browser helpers for transactional email APIs. */
 
-export type WelcomeSignupMethodClient =
-  | "email_password"
-  | "google"
-  | "auth_bootstrap"
-  | "debug";
+export type WelcomeSignupMethodClient = "email_password" | "google" | "debug";
 
 export async function requestWelcomeEmail(opts: {
   email: string;
   name?: string | null;
   userId: string;
-  signupMethod?: WelcomeSignupMethodClient;
+  signupMethod: WelcomeSignupMethodClient;
+  /** Firebase ID token — required; server verifies uid + email match. */
+  idToken: string;
 }): Promise<{
   ok: boolean;
   mode?: "live" | "demo";
   id?: string;
   skipped?: boolean;
+  reason?: string;
   error?: string;
 }> {
-  const signupMethod = opts.signupMethod ?? "auth_bootstrap";
+  const signupMethod = opts.signupMethod;
   const to = opts.email.trim().toLowerCase();
   console.info(
     `[welcome-email] client-request ${JSON.stringify({
@@ -29,12 +28,13 @@ export async function requestWelcomeEmail(opts: {
     })}`
   );
   try {
-    // Awaited by register/Google before router.replace. keepalive is only a
-    // belt-and-suspenders for unexpected soft navigations — do not rely on it
-    // alone (prior fire-and-forget + redirect never reached Vercel).
+    // Awaited by register / first-time Google before router.replace.
     const res = await fetch("/api/email/welcome", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${opts.idToken}`,
+      },
       keepalive: true,
       body: JSON.stringify({
         email: to,
@@ -49,6 +49,7 @@ export async function requestWelcomeEmail(opts: {
       mode?: "live" | "demo";
       id?: string;
       skipped?: boolean;
+      reason?: string;
       error?: string;
     };
     if (!res.ok) {
@@ -58,9 +59,15 @@ export async function requestWelcomeEmail(opts: {
           to,
           status: res.status,
           message: data.error ?? null,
+          reason: data.reason ?? null,
         })}`
       );
-      return { ok: false, error: data.error ?? "Welcome email failed." };
+      return {
+        ok: false,
+        skipped: data.skipped === true,
+        reason: data.reason,
+        error: data.error ?? "Welcome email failed.",
+      };
     }
     console.info(
       `[welcome-email] client-complete ${JSON.stringify({
@@ -69,6 +76,7 @@ export async function requestWelcomeEmail(opts: {
         mode: data.mode ?? null,
         id: data.id ?? null,
         skipped: data.skipped === true,
+        reason: data.reason ?? null,
       })}`
     );
     return {
@@ -76,6 +84,7 @@ export async function requestWelcomeEmail(opts: {
       mode: data.mode,
       id: data.id,
       skipped: data.skipped,
+      reason: data.reason,
     };
   } catch (err) {
     console.warn(
