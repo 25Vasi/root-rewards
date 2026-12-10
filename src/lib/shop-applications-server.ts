@@ -248,6 +248,8 @@ export type ShopApplicationSaveError = {
   googleStatus?: string | null;
   googleMessage?: string | null;
   denialPath?: ShopApplicationDenialPath;
+  /** When set (listing / listing_status), hints include listings remediation. */
+  operation?: "listing" | "listing_status" | "create" | "update" | "cancel";
 };
 
 /** Non-secret technical hint for UI under the friendly message. */
@@ -255,15 +257,29 @@ export function shopApplicationErrorHint(
   error: Pick<
     ShopApplicationSaveError,
     "reason" | "path" | "docId" | "projectId" | "collection"
-  >
+  > & { operation?: string }
 ): string {
   const collection = error.collection || SHOP_APPLICATIONS_COLLECTION;
   const path =
     error.path ||
     (error.docId ? `${collection}/${error.docId}` : collection);
   const project = error.projectId || resolvedProjectId() || "unknown";
-  return `Reason: ${error.reason} on ${path} (project ${project})`;
+  const base = `Reason: ${error.reason} on ${path} (project ${project})`;
+  if (
+    error.operation === "listing" ||
+    error.operation === "listing_status"
+  ) {
+    return `${base}. Denied field: listings. Fix: set Vercel env FIREBASE_SERVICE_ACCOUNT to single-line service-account JSON (Cloud Datastore User on rootrewards-76775) and redeploy, OR run: firebase login && firebase use rootrewards-76775 && npm run deploy:rules`;
+  }
+  if (error.reason === "rules_denied") {
+    return `${base}. Deploy rules: firebase login && firebase use rootrewards-76775 && npm run deploy:rules (or set FIREBASE_SERVICE_ACCOUNT).`;
+  }
+  return base;
 }
+
+/** Exact ops steps when listing REST writes hit stale rules / missing Admin SDK. */
+export const LISTING_RULES_REMEDIATION =
+  "Listing writes update shopApplications.listings only. Pre-#24 Firestore rulesets have no owner/admin listings update clause, so REST fails with PERMISSION_DENIED. Fix either: (1) Vercel → Environment Variables → FIREBASE_SERVICE_ACCOUNT = single-line service account JSON with Cloud Datastore User on project rootrewards-76775, then redeploy; or (2) firebase login && firebase use rootrewards-76775 && npm run deploy:rules. Confirm with signed-in GET /api/shop-applications/diagnostics → adminSdk.initOk true and/or listingsDryRun.allowed true.";
 
 function parseGoogleErrorBody(detail: string): {
   googleStatus: string | null;
@@ -386,14 +402,23 @@ export function classifyFirestoreRestError(
   detail: string,
   opts?: {
     hadAuth?: boolean;
-    operation?: "create" | "update" | "list" | "read" | "cancel";
+    operation?:
+      | "create"
+      | "update"
+      | "list"
+      | "read"
+      | "cancel"
+      | "listing"
+      | "listing_status";
     docId?: string | null;
     auth?: ShopApplicationAuth | null;
+    affectedField?: string | null;
   }
 ): ShopApplicationSaveError {
   const text = detail || "";
   const hadAuth = Boolean(opts?.hadAuth);
   const op = opts?.operation ?? "update";
+  const listingOp = op === "listing" || op === "listing_status";
   const base = {
     docId: opts?.docId ?? null,
     credentialPath: credentialPathFor(
@@ -474,14 +499,17 @@ export function classifyFirestoreRestError(
         { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
       );
     }
+    const rulesMessage = listingOp
+      ? `Firestore rules denied updating field "${opts?.affectedField || "listings"}" on shopApplications (owner/admin listings clause missing on the deployed ruleset, or wrong owner). ${LISTING_RULES_REMEDIATION}`
+      : "Firestore security rules denied this request. Deploy updated firestore.rules: firebase login && firebase use rootrewards-76775 && npm run deploy:rules. Prefer FIREBASE_SERVICE_ACCOUNT (single-line JSON, Cloud Datastore User on rootrewards-76775) for server reliability. If the create payload includes a `uid` field, older allowlists without `uid` also deny — uid-keyed creates omit that field.";
     return enrichSaveError(
       {
         code: "permission_denied",
         reason: "rules_denied",
-        message:
-          "Firestore security rules denied this request. Deploy updated firestore.rules (npm run deploy:rules). Prefer FIREBASE_SERVICE_ACCOUNT for server reliability. If the create payload includes a `uid` field, older allowlists without `uid` also deny — uid-keyed creates omit that field.",
+        message: rulesMessage,
         detail: `${status} ${text}`.trim(),
         denialPath: "rules",
+        ...(listingOp ? { operation: op as "listing" | "listing_status" } : {}),
         ...base,
       },
       { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
@@ -497,8 +525,11 @@ export function classifyFirestoreRestError(
           ? "Could not list shop applications."
           : op === "cancel"
             ? "Could not cancel the shop application."
-            : "Could not save the shop application.",
+            : listingOp
+              ? "Could not save the listing for admin review."
+              : "Could not save the shop application.",
       detail: `${status} ${text}`.trim(),
+      ...(listingOp ? { operation: op as "listing" | "listing_status" } : {}),
       ...base,
     },
     { httpStatus: status, detail: text, backend: "rest", auth: opts?.auth, docId: opts?.docId }
@@ -2093,6 +2124,11 @@ export type UpsertShopListingResult = {
 /**
  * Durable seller listing write onto shopApplications/{id}.listings.
  * Prefer Admin SDK; REST+ID token fallback for hosts without a service account.
+ *
+ * Write footprint (REST-compat): PATCH updateMask=listings only — never touches
+ * uid/slug/status/email stamps. Nested listing maps use the minimal field set
+ * the Admin UI + marketplace need. Older deployed rules without a listings
+ * update clause still deny this write; Admin SDK or deploy:rules is required.
  */
 export async function upsertStoredShopListing(
   applicationId: string,
@@ -2102,7 +2138,11 @@ export async function upsertStoredShopListing(
 ): Promise<UpsertShopListingResult> {
   const requireApproved = opts?.requireApprovedShop !== false;
   const verifyRead = opts?.verifyReadAfterWrite === true;
-  const listing = normalizeStoredShopListing(listingInput);
+  // Seller path never accepts client-supplied liveEmailSentAt (admin stamp only).
+  const listing = normalizeStoredShopListing({
+    ...listingInput,
+    liveEmailSentAt: undefined,
+  });
   if (!listing) {
     return {
       application: null,
@@ -2148,17 +2188,20 @@ export async function upsertStoredShopListing(
   // New rows are always pending for Admin; keep prior review decision on edit.
   const prior = existing.listings.find((row) => row.id === listing.id);
   const enforced: StoredShopListing = {
-    ...listing,
+    id: listing.id,
+    name: listing.name,
+    price: listing.price,
+    category: listing.category,
+    listingType: listing.listingType,
+    stock: listing.stock,
     status:
       prior?.status === "approved" || prior?.status === "rejected"
         ? prior.status
         : "pending",
-    // Never clear the live-email dedupe stamp on seller edits.
+    // Preserve prior live-email dedupe only — never invent from seller input.
     ...(prior?.liveEmailSentAt
       ? { liveEmailSentAt: prior.liveEmailSentAt }
-      : listing.liveEmailSentAt
-        ? { liveEmailSentAt: listing.liveEmailSentAt }
-        : {}),
+      : {}),
   };
 
   const listings = mergeListingIntoRows(existing.listings, enforced);
@@ -2169,7 +2212,13 @@ export async function upsertStoredShopListing(
       application: null,
       listing: null,
       backend: "none",
-      error: enrichSaveError(cfgError, { docId: existing.id, auth }),
+      error: enrichSaveError(
+        {
+          ...cfgError,
+          message: `${cfgError.message} ${LISTING_RULES_REMEDIATION}`,
+        },
+        { docId: existing.id, auth }
+      ),
     };
   }
 
@@ -2200,8 +2249,7 @@ export async function upsertStoredShopListing(
         {
           code: "write_failed",
           reason: "write_failed",
-          message:
-            "Listing write did not stick in Firestore (read-after-write missed the row). Check FIREBASE_SERVICE_ACCOUNT and deploy:rules.",
+          message: `Listing write did not stick in Firestore (read-after-write missed the row). ${LISTING_RULES_REMEDIATION}`,
         },
         { docId: existing.id, auth, backend }
       ),
@@ -2211,6 +2259,7 @@ export async function upsertStoredShopListing(
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
+      // Field-scoped update — listings only (same footprint as REST mask).
       await adminDb
         .collection(SHOP_APPLICATIONS_COLLECTION)
         .doc(existing.id)
@@ -2245,7 +2294,14 @@ export async function upsertStoredShopListing(
           application: null,
           listing: null,
           backend: "admin",
-          error,
+          error: {
+            ...error,
+            message:
+              error.reason === "service_account_denied" ||
+              error.reason === "service_account_invalid"
+                ? `${error.message} ${LISTING_RULES_REMEDIATION}`
+                : error.message,
+          },
         };
       }
     }
@@ -2259,13 +2315,15 @@ export async function upsertStoredShopListing(
       backend: "none",
       error: enrichSaveError(
         configError(
-          "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred) or sign in so REST can write with your ID token."
+          `Firestore is not configured for listing writes. ${LISTING_RULES_REMEDIATION}`
         ),
         { docId: existing.id, auth }
       ),
     };
   }
 
+  // Minimal REST write: updateMask=listings only (compatible with current rules
+  // owner/admin clauses; still denied by pre-#24 rulesets that lack them).
   const url = restPatchUrl(endpoints.collection, existing.id, ["listings"]);
   const res = await fetch(url, {
     method: "PATCH",
@@ -2284,12 +2342,13 @@ export async function upsertStoredShopListing(
     const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
-      operation: "update",
+      operation: "listing",
+      affectedField: "listings",
       docId: existing.id,
       auth,
     });
     console.error(
-      `[seller-listing] upsert failed reason=${error.reason}`,
+      `[seller-listing] upsert failed reason=${error.reason} field=listings`,
       res.status,
       detail
     );
@@ -2501,12 +2560,13 @@ export async function setStoredShopListingStatus(
     const detail = (await res.text()).slice(0, 2000);
     const error = classifyFirestoreRestError(res.status, detail, {
       hadAuth: hasRestAuth(auth),
-      operation: "update",
+      operation: "listing_status",
+      affectedField: "listings",
       docId: existing.id,
       auth,
     });
     console.error(
-      `[seller-listing] status update failed reason=${error.reason}`,
+      `[seller-listing] status update failed reason=${error.reason} field=listings`,
       res.status,
       detail
     );
@@ -2595,5 +2655,149 @@ export async function markListingLiveEmailSent(
     return false;
   }
   return true;
+}
+
+export type ListingsWriteProbeResult = {
+  attempted: boolean;
+  allowed: boolean | null;
+  adminSdkConfigured: boolean;
+  adminSdkInitOk: boolean;
+  credentialPath: ShopApplicationCredentialPath;
+  applicationId: string | null;
+  applicationStatus: string | null;
+  deniedField: string | null;
+  deniedClause: string | null;
+  rulesLikelyStale: boolean | null;
+  missingServiceAccount: boolean;
+  detail: string | null;
+  remediation: string;
+};
+
+/**
+ * Diagnostics probe: can this host write shopApplications.listings?
+ * Prefer Admin SDK (bypasses rules). REST path does a no-op listings PATCH on
+ * an approved owner doc when available — denial ⇒ stale rules missing the
+ * owner/admin listings update clause (pre-#24).
+ */
+export async function probeListingsWriteAccess(
+  application: StoredShopApplication | null,
+  auth?: ShopApplicationAuth | null
+): Promise<ListingsWriteProbeResult> {
+  const adminConfigured = isFirebaseAdminConfigured();
+  const adminDb = getAdminFirestore();
+  const remediation = LISTING_RULES_REMEDIATION;
+  const base: ListingsWriteProbeResult = {
+    attempted: false,
+    allowed: null,
+    adminSdkConfigured: adminConfigured,
+    adminSdkInitOk: Boolean(adminDb),
+    credentialPath: credentialPathFor(auth, adminDb ? "admin" : "rest"),
+    applicationId: application?.id ?? null,
+    applicationStatus: application?.status ?? null,
+    deniedField: null,
+    deniedClause: null,
+    rulesLikelyStale: null,
+    missingServiceAccount: !adminConfigured || !adminDb,
+    detail: null,
+    remediation,
+  };
+
+  if (adminDb) {
+    return {
+      ...base,
+      attempted: true,
+      allowed: true,
+      rulesLikelyStale: false,
+      missingServiceAccount: false,
+      detail:
+        "Admin SDK initialised — listing writes bypass security rules (FIREBASE_SERVICE_ACCOUNT ok).",
+    };
+  }
+
+  if (!application) {
+    return {
+      ...base,
+      detail:
+        "No shopApplications doc for this account — cannot dry-run listings update. Finish Become a seller (and Admin approve) first, or set FIREBASE_SERVICE_ACCOUNT.",
+      rulesLikelyStale: null,
+    };
+  }
+
+  if (application.status !== "approved") {
+    return {
+      ...base,
+      detail: `Shop application status is "${application.status}" — owner listings updates require status approved (even with current rules). Set FIREBASE_SERVICE_ACCOUNT to bypass rules, or approve the shop then re-check.`,
+      rulesLikelyStale: null,
+    };
+  }
+
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints || !hasRestAuth(auth)) {
+    return {
+      ...base,
+      detail:
+        "REST listing probe needs a signed-in ID token (and project id). Set FIREBASE_SERVICE_ACCOUNT for the preferred path.",
+    };
+  }
+
+  // No-op PATCH of the current listings array — exercises the same field mask
+  // as upsertStoredShopListing without inventing durable rows.
+  base.attempted = true;
+  const url = restPatchUrl(endpoints.collection, application.id, ["listings"]);
+  try {
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: restHeaders(auth),
+      body: JSON.stringify({
+        fields: {
+          listings: {
+            arrayValue: {
+              values: application.listings.map(restListingValue),
+            },
+          },
+        },
+      }),
+      cache: "no-store",
+    });
+    if (res.ok) {
+      return {
+        ...base,
+        allowed: true,
+        rulesLikelyStale: false,
+        detail:
+          "REST owner listings update allowed — deployed rules include the listings clause (or equivalent).",
+      };
+    }
+    const detail = (await res.text()).slice(0, 800);
+    const classified = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: true,
+      operation: "listing",
+      affectedField: "listings",
+      docId: application.id,
+      auth,
+    });
+    const stale =
+      classified.reason === "rules_denied" ||
+      classified.denialPath === "rules";
+    return {
+      ...base,
+      allowed: false,
+      deniedField: "listings",
+      deniedClause: stale
+        ? "shopApplications/{id} allow update: owner/admin affectedKeys().hasOnly(['listings']) — missing on deployed (stale/pre-#24) ruleset"
+        : `listing update denied (${classified.reason})`,
+      rulesLikelyStale: stale,
+      detail: `${res.status} ${classified.reason}: ${classified.message}`,
+    };
+  } catch (err) {
+    return {
+      ...base,
+      allowed: false,
+      detail:
+        err instanceof Error
+          ? err.message.slice(0, 500)
+          : "listings_dry_run_failed",
+    };
+  }
 }
 

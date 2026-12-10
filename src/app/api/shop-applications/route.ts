@@ -72,6 +72,7 @@ function errorJsonFields(error?: ShopApplicationSaveError | null) {
       docId: error.docId,
       projectId,
       collection: error.collection,
+      operation: error.operation,
     }),
   };
 }

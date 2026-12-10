@@ -19,6 +19,7 @@ import {
 import {
   findStoredShopApplication,
   listStoredShopApplicationsDetailed,
+  probeListingsWriteAccess,
 } from "@/lib/shop-applications-server";
 
 export const runtime = "nodejs";
@@ -161,6 +162,8 @@ export async function GET(request: Request) {
       )
     : null;
 
+  const listingsDryRun = await probeListingsWriteAccess(ownApplication, auth);
+
   const listingsProbe = {
     applicationFound: Boolean(ownApplication),
     applicationId: ownApplication?.id ?? null,
@@ -183,6 +186,7 @@ export async function GET(request: Request) {
       .map((row) => row.id),
     canUpsertListings: ownApplication?.status === "approved",
     writePath: "POST /api/shop-applications action=upsert-listing",
+    writeFootprint: "PATCH updateMask=listings only (nested: id,name,price,category,listingType,status,stock[,liveEmailSentAt])",
     readPath: "GET /api/shop-applications → application.listings",
     adminUiPath: "Admin → Sellers → [shop name] → Pending products",
     note:
@@ -191,6 +195,26 @@ export async function GET(request: Request) {
         : ownApplication
           ? "Shop application is not approved yet — listing upserts are rejected until Admin approves the shop."
           : "No shopApplications doc found for this uid/email. Finish Become a seller first.",
+  };
+
+  const opsAlert = {
+    show:
+      listingsDryRun.missingServiceAccount ||
+      listingsDryRun.rulesLikelyStale === true ||
+      listingsDryRun.allowed === false,
+    missingServiceAccount: listingsDryRun.missingServiceAccount,
+    rulesLikelyStale: listingsDryRun.rulesLikelyStale,
+    deniedField: listingsDryRun.deniedField,
+    deniedClause: listingsDryRun.deniedClause,
+    message:
+      listingsDryRun.rulesLikelyStale === true
+        ? "Deployed Firestore rules look stale (listings update denied). Seller listing saves will fail until rules are deployed or FIREBASE_SERVICE_ACCOUNT is set."
+        : listingsDryRun.missingServiceAccount
+          ? "FIREBASE_SERVICE_ACCOUNT is missing or failed to init. Listing saves fall back to REST + rules — deploy rules if production still runs a pre-#24 ruleset."
+          : listingsDryRun.allowed === false
+            ? "Listing write probe failed. Check diagnostics.listingsDryRun for the denied field/clause."
+            : null,
+    remediation: listingsDryRun.remediation,
   };
 
   let adminListingsSummary: {
@@ -273,6 +297,8 @@ export async function GET(request: Request) {
     ]),
     dryCheck,
     listings: listingsProbe,
+    listingsDryRun,
+    opsAlert,
     adminListingsSummary,
     createFieldAllowlist: [
       "shopName",
@@ -287,9 +313,23 @@ export async function GET(request: Request) {
       // uid optional — omitted on uid-keyed API creates for older-rules compat
       "uid",
     ],
+    listingUpdateField: "listings",
+    listingNestedFields: [
+      "id",
+      "name",
+      "price",
+      "category",
+      "listingType",
+      "status",
+      "stock",
+      "liveEmailSentAt",
+    ],
     note:
-      "Uid-keyed creates omit the uid field (doc id is the lowercased auth uid). Deploy rules with npm run deploy:rules after merging. Listing submits require an approved shop + FIREBASE_SERVICE_ACCOUNT (preferred) or REST rules that allow owner listings updates.",
-    rulesDeploy: "firebase deploy --only firestore:rules (npm run deploy:rules)",
+      "Uid-keyed creates omit the uid field (doc id is the lowercased auth uid). Listing upserts PATCH listings only. Deploy rules: firebase login && firebase use rootrewards-76775 && npm run deploy:rules. Prefer Vercel FIREBASE_SERVICE_ACCOUNT (single-line JSON, Cloud Datastore User on rootrewards-76775) so Admin SDK bypasses rules. Healthy check: adminSdk.initOk true and/or listingsDryRun.allowed true.",
+    rulesDeploy:
+      "firebase login && firebase use rootrewards-76775 && npm run deploy:rules",
+    rulesDeployCi:
+      "GitHub Actions workflow .github/workflows/deploy-firestore-rules.yml (needs repo secret FIREBASE_TOKEN or FIREBASE_SERVICE_ACCOUNT)",
   };
 
   console.info("[seller-application] diagnostics", {
@@ -302,6 +342,9 @@ export async function GET(request: Request) {
     listingsCount: listingsProbe.listingsCount,
     pendingListings: listingsProbe.pendingCount,
     applicationStatus: listingsProbe.applicationStatus,
+    listingsDryRunAllowed: listingsDryRun.allowed,
+    rulesLikelyStale: listingsDryRun.rulesLikelyStale,
+    opsAlert: opsAlert.show,
   });
 
   return NextResponse.json(body, { headers: noStore });

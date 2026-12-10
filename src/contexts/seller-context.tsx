@@ -1235,15 +1235,26 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         };
         if (!res.ok) {
           const reason = data.reason || data.code || null;
+          const serverMessage =
+            typeof data.error === "string" && data.error.trim()
+              ? data.error.trim()
+              : null;
           const friendly =
             reason === "api_key_restricted"
               ? "We could not reach the review queue from this server (API key restriction). Please try again later or ask an admin to check Firebase API key settings."
               : reason === "missing_auth"
                 ? "Please sign in again, then resubmit your listing."
-                : reason === "rules_denied" || reason === "permission_denied"
-                  ? "Your listing could not be saved (permissions). Ask an admin to deploy Firestore rules or set FIREBASE_SERVICE_ACCOUNT."
-                  : data.error ||
-                    "Could not save your listing for admin review. Please try again.";
+                : reason === "rules_denied" ||
+                    reason === "service_account_denied" ||
+                    reason === "service_account_invalid" ||
+                    reason === "not_configured"
+                  ? serverMessage ||
+                    "Your listing could not be saved (permissions). Admin must either set Vercel env FIREBASE_SERVICE_ACCOUNT (single-line JSON, Cloud Datastore User on rootrewards-76775) and redeploy, or run: firebase login && firebase use rootrewards-76775 && npm run deploy:rules. Check GET /api/shop-applications/diagnostics → listingsDryRun."
+                  : reason === "permission_denied"
+                    ? serverMessage ||
+                      "Your listing could not be saved (permissions). Ask an admin to deploy Firestore rules or set FIREBASE_SERVICE_ACCOUNT."
+                    : serverMessage ||
+                      "Could not save your listing for admin review. Please try again.";
           console.warn("[seller-listing] save failed", {
             uid: user.uid,
             listingId: product.id,

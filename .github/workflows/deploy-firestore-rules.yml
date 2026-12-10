@@ -34,7 +34,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping rules deploy: set repository secret FIREBASE_TOKEN (firebase login:ci) or FIREBASE_SERVICE_ACCOUNT (service account JSON)."
+            echo "::notice::Skipping rules deploy: set repository secret FIREBASE_TOKEN (firebase login:ci) or FIREBASE_SERVICE_ACCOUNT (service account JSON). Seller listing upserts need current rules (listings update clause) or Vercel FIREBASE_SERVICE_ACCOUNT. Manual: firebase login && firebase use rootrewards-76775 && npm run deploy:rules"
           fi
 
       - name: Install Firebase CLI

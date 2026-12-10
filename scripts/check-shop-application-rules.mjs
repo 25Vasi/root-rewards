@@ -132,6 +132,27 @@ mustInclude(block, "receivedEmailSentAt", "received email flag");
 mustInclude(block, "reviewedAt", "approve stamp");
 mustInclude(block, "studio-product-", "studio product id pattern");
 
+// Listing upsert / admin review (REST fallback) — missing on pre-#24 rulesets
+mustInclude(block, "'listings'", "listings in known keys / update clauses");
+mustInclude(
+  block,
+  "hasOnly(['listings'])",
+  "owner/admin listings-only update mask"
+);
+mustInclude(
+  block,
+  "Owner upserts catalog listings on an approved shop",
+  "owner listings update comment"
+);
+mustInclude(
+  block,
+  "Admin approve/reject (and live-email stamp) on listing rows",
+  "admin listings update comment"
+);
+mustInclude(server, "probeListingsWriteAccess", "listings dry-run probe");
+mustInclude(server, "LISTING_RULES_REMEDIATION", "listing remediation copy");
+mustInclude(server, 'operation: "listing"', "listing REST classifier op");
+
 // REST auth forwarding helpers in server
 mustInclude(server, "Authorization", "REST forwards Authorization");
 mustInclude(server, "Bearer", "REST uses Bearer token");

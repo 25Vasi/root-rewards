@@ -41,6 +41,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { useModeration } from "@/contexts/moderation-context";
 import { useSeller } from "@/contexts/seller-context";
 import { AdminCausesPanel } from "@/components/admin/admin-causes-panel";
+import { AdminFirestoreOpsBanner } from "@/components/admin/admin-firestore-ops-banner";
 import { AdminMembersPanel } from "@/components/admin/admin-members-panel";
 import { AdminOrdersPanel } from "@/components/admin/admin-orders-panel";
 import { AdminOverviewPanel } from "@/components/admin/admin-overview-panel";
@@ -721,6 +722,7 @@ export default function AdminDashboard() {
       </header>
 
       <main className="mx-auto max-w-7xl px-3 py-6 sm:px-6 sm:py-8">
+        <AdminFirestoreOpsBanner />
         {tab === "overview" && (
           <AdminOverviewPanel
             onNavigate={(t, shopUid) => {
