@@ -349,6 +349,10 @@ function SellerPageInner() {
   ]);
   const [bulkMessage, setBulkMessage] = useState<string | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [listingSubmitError, setListingSubmitError] = useState<string | null>(
+    null
+  );
+  const [listingSubmitting, setListingSubmitting] = useState(false);
   const [catalogFilter, setCatalogFilter] = useState<
     "All" | ProductApprovalStatus
   >("All");
@@ -1001,6 +1005,7 @@ function SellerPageInner() {
   function openAdd(listingType: ListingType = "product") {
     setEditingId(null);
     setListingPhotos([]);
+    setListingSubmitError(null);
     setForm({
       ...emptyForm,
       listingType,
@@ -1028,10 +1033,13 @@ function SellerPageInner() {
     setListingPhotos([]);
     setBulkMessage(null);
     setBulkError(null);
+    setListingSubmitError(null);
+    setListingSubmitting(false);
   }
 
   function openEdit(product: SellerProduct) {
     setEditingId(product.id);
+    setListingSubmitError(null);
     setListingPhotos(listingPhotosFromProduct(product));
     const listingType: ListingType =
       product.listingType === "service"
@@ -1085,8 +1093,10 @@ function SellerPageInner() {
     setForm((f) => ({ ...f, tags: f.tags.filter((t) => t !== tag) }));
   }
 
-  function saveProduct(e: React.FormEvent) {
+  async function saveProduct(e: React.FormEvent) {
     e.preventDefault();
+    if (listingSubmitting) return;
+    setListingSubmitError(null);
     const existing = editingId
       ? seller?.products.find((p) => p.id === editingId)
       : undefined;
@@ -1166,17 +1176,28 @@ function SellerPageInner() {
     };
     if (!payload.name) return;
 
-    if (editingId) {
-      updateProduct(editingId, {
-        ...payload,
-        views: existing?.views ?? 0,
-        sales: existing?.sales ?? 0,
-        status: existing?.status ?? "pending",
-      });
-    } else {
-      addProduct(payload);
+    setListingSubmitting(true);
+    try {
+      if (editingId) {
+        await updateProduct(editingId, {
+          ...payload,
+          views: existing?.views ?? 0,
+          sales: existing?.sales ?? 0,
+          status: existing?.status ?? "pending",
+        });
+      } else {
+        await addProduct(payload);
+      }
+      closePanel();
+    } catch (err) {
+      setListingSubmitError(
+        err instanceof Error
+          ? err.message
+          : "Could not save your listing for admin review. Please try again."
+      );
+    } finally {
+      setListingSubmitting(false);
     }
-    closePanel();
   }
 
   function draftToPayload(
@@ -1200,7 +1221,7 @@ function SellerPageInner() {
     };
   }
 
-  function saveBulkForm(e: React.FormEvent) {
+  async function saveBulkForm(e: React.FormEvent) {
     e.preventDefault();
     setBulkError(null);
     const payloads = bulkDrafts
@@ -1212,9 +1233,19 @@ function SellerPageInner() {
       return;
     }
 
-    const count = addProducts(payloads);
-    setBulkMessage(`Listed ${count} sustainable product${count === 1 ? "" : "s"}.`);
-    setBulkDrafts([emptyDraft(), emptyDraft()]);
+    try {
+      const count = await addProducts(payloads);
+      setBulkMessage(
+        `Listed ${count} sustainable product${count === 1 ? "" : "s"}.`
+      );
+      setBulkDrafts([emptyDraft(), emptyDraft()]);
+    } catch (err) {
+      setBulkError(
+        err instanceof Error
+          ? err.message
+          : "Could not save your listings for admin review. Please try again."
+      );
+    }
   }
 
   async function handleCsvFile(file: File) {
@@ -1227,13 +1258,17 @@ function SellerPageInner() {
         setBulkError(errors[0] || "No valid products found in CSV.");
         return;
       }
-      const count = addProducts(products);
+      const count = await addProducts(products);
       setBulkMessage(
         `Imported ${count} product${count === 1 ? "" : "s"} from CSV.` +
           (errors.length ? ` (${errors.length} row${errors.length === 1 ? "" : "s"} skipped)` : "")
       );
-    } catch {
-      setBulkError("Could not read that CSV file. Try the template format.");
+    } catch (err) {
+      setBulkError(
+        err instanceof Error
+          ? err.message
+          : "Could not read that CSV file. Try the template format."
+      );
     }
   }
 
@@ -1390,6 +1425,8 @@ function SellerPageInner() {
                   addTagFromInput={addTagFromInput}
                   removeTag={removeTag}
                   defaultCategoryFor={defaultCategoryFor}
+                  submitError={listingSubmitError}
+                  submitting={listingSubmitting}
                 />
               </CardContent>
             </Card>

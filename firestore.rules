@@ -446,6 +446,21 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['servicesOffered'])
         )
+        || (
+          // Owner upserts catalog listings on an approved shop (REST fallback).
+          // Production prefers Admin SDK (bypasses rules); API clamps fields.
+          (isApplicationOwner() || ownsByEmail())
+          && resource.data.status == 'approved'
+          && request.resource.data.status == 'approved'
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['listings'])
+        )
+        || (
+          // Admin reviews listing status on the application doc (REST fallback).
+          isCatalogAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['listings'])
+        )
       );
 
       allow delete: if false;

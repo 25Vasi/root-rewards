@@ -92,11 +92,13 @@ type SellerListingFormProps = {
   listingPhotos: ListingPhoto[];
   setListingPhotos: (photos: ListingPhoto[]) => void;
   editingId: string | null;
-  onSubmit: (e: React.FormEvent) => void;
+  onSubmit: (e: React.FormEvent) => void | Promise<void>;
   onCancel: () => void;
   addTagFromInput: () => void;
   removeTag: (tag: string) => void;
   defaultCategoryFor: (listingType: ListingType) => string;
+  submitError?: string | null;
+  submitting?: boolean;
 };
 
 export function SellerListingForm({
@@ -110,6 +112,8 @@ export function SellerListingForm({
   addTagFromInput,
   removeTag,
   defaultCategoryFor,
+  submitError = null,
+  submitting = false,
 }: SellerListingFormProps) {
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -790,12 +794,27 @@ export function SellerListingForm({
         imageUrl={previewImage}
       />
 
+      {submitError ? (
+        <div
+          role="alert"
+          className="sm:col-span-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          <p className="font-medium">Listing not saved</p>
+          <p className="mt-1 text-destructive/90">{submitError}</p>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap gap-2 sm:col-span-2">
-        <Button type="submit" className="gap-1.5">
+        <Button type="submit" className="gap-1.5" disabled={submitting}>
           <Leaf className="size-4" />
-          {submitLabel}
+          {submitting ? "Saving…" : submitLabel}
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onCancel}
+          disabled={submitting}
+        >
           Cancel
         </Button>
       </div>

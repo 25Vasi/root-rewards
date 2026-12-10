@@ -353,6 +353,90 @@ describe("shopApplications rules", function () {
           .update({ receivedEmailSentAt: "2026-12-08T15:56:00.000Z" })
       );
     });
+
+    it("owner can upsert listings on approved shop", async () => {
+      await seedPending({
+        status: "approved",
+        reviewedAt: "2026-12-08T16:00:00.000Z",
+        listings: [],
+      });
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            listings: [
+              {
+                id: "sp-1",
+                name: "Hemp tote",
+                price: 24,
+                category: "Apparel",
+                listingType: "product",
+                status: "pending",
+                stock: 10,
+              },
+            ],
+          })
+      );
+    });
+
+    it("owner cannot upsert listings while still pending", async () => {
+      await seedPending({ listings: [] });
+      await assertFails(
+        ownerDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            listings: [
+              {
+                id: "sp-1",
+                name: "Hemp tote",
+                price: 24,
+                category: "Apparel",
+                listingType: "product",
+                status: "pending",
+                stock: 10,
+              },
+            ],
+          })
+      );
+    });
+
+    it("admin can update listing status", async () => {
+      await seedPending({
+        status: "approved",
+        reviewedAt: "2026-12-08T16:00:00.000Z",
+        listings: [
+          {
+            id: "sp-1",
+            name: "Hemp tote",
+            price: 24,
+            category: "Apparel",
+            listingType: "product",
+            status: "pending",
+            stock: 10,
+          },
+        ],
+      });
+      await assertSucceeds(
+        adminDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            listings: [
+              {
+                id: "sp-1",
+                name: "Hemp tote",
+                price: 24,
+                category: "Apparel",
+                listingType: "product",
+                status: "approved",
+                stock: 10,
+              },
+            ],
+          })
+      );
+    });
   });
 
   describe("sanity", () => {

@@ -106,10 +106,17 @@ interface SellerContextValue {
     productId: string,
     status: ProductApprovalStatus,
     reviewNote?: string
-  ) => void;
-  addProduct: (product: Omit<SellerProduct, "id" | "createdAt">) => void;
-  addProducts: (products: Omit<SellerProduct, "id" | "createdAt">[]) => number;
-  updateProduct: (id: string, product: Omit<SellerProduct, "id" | "createdAt">) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
+  addProduct: (
+    product: Omit<SellerProduct, "id" | "createdAt">
+  ) => Promise<void>;
+  addProducts: (
+    products: Omit<SellerProduct, "id" | "createdAt">[]
+  ) => Promise<number>;
+  updateProduct: (
+    id: string,
+    product: Omit<SellerProduct, "id" | "createdAt">
+  ) => Promise<void>;
   deleteProduct: (id: string) => void;
   requestPayout: (amount?: number) => boolean;
 }
@@ -589,32 +596,65 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
 
   // Pending sellers: adopt Firestore approval so seller UI flips to Approved
   // after admin approve (same device or another browser).
+  // Approved sellers: overlay listing review status from application.listings.
   useEffect(() => {
-    if (!user?.uid || !seller || seller.status !== "pending") return;
+    if (!user?.uid || !seller) return;
+    if (seller.status !== "pending" && seller.status !== "approved") return;
     const uid = user.uid;
     const uidKey = uid.trim().toLowerCase();
     const email = (user.email ?? seller.email ?? "").trim().toLowerCase();
     const slug = (seller.slug || slugifyShopName(seller.shopName)).toLowerCase();
     const shop = seller.shopName.trim().toLowerCase();
+    const watchingPending = seller.status === "pending";
     return watchShopApplications({
       onRows: (rows) => {
         const match = rows.find((row) => {
-          if (row.status !== "approved") return false;
           const rowId = row.id.trim().toLowerCase();
           const rowSlug = (row.slug || "").trim().toLowerCase();
           const rowEmail = (row.email ?? "").trim().toLowerCase();
           const rowName = row.shopName.trim().toLowerCase();
-          return (
+          const identity =
             rowId === uidKey ||
             rowId === slug ||
             (Boolean(slug) && rowSlug === slug) ||
             (Boolean(email) && rowEmail === email) ||
-            (Boolean(shop) && rowName === shop)
-          );
+            (Boolean(shop) && rowName === shop);
+          if (!identity) return false;
+          if (watchingPending) return row.status === "approved";
+          return row.status === "approved" || row.status === "pending";
         });
         if (!match) return;
-        storageSetSellerAccountStatus(uid, "approved");
-        refreshSellers();
+        if (watchingPending && match.status === "approved") {
+          storageSetSellerAccountStatus(uid, "approved");
+          refreshSellers();
+          return;
+        }
+        if (!watchingPending || match.status === "approved") {
+          const listings = match.listings ?? [];
+          if (listings.length === 0) return;
+          const all = loadAllSellers();
+          const mine = all[uid];
+          if (!mine) return;
+          let changed = false;
+          const products = mine.products.map((product) => {
+            const listing = listings.find((row) => row.id === product.id);
+            if (!listing || listing.status === product.status) return product;
+            changed = true;
+            return {
+              ...product,
+              status: listing.status,
+              reviewedAt:
+                listing.status === "pending"
+                  ? product.reviewedAt
+                  : new Date().toISOString(),
+              autoApproved: false,
+            };
+          });
+          if (!changed) return;
+          all[uid] = { ...mine, products };
+          saveAllSellers(all);
+          refreshSellers();
+        }
       },
       getAccessToken: async () => {
         try {
@@ -1138,13 +1178,156 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     [refreshSellers]
   );
 
+  const postShopListing = useCallback(
+    async (
+      profile: SellerProfile,
+      product: SellerProduct
+    ): Promise<{ ok: boolean; error?: string; hint?: string }> => {
+      if (!user) {
+        return { ok: false, error: "You must be signed in to submit a listing." };
+      }
+      console.info("[seller-listing] save attempt", {
+        uid: user.uid,
+        email: profile.email || user.email || null,
+        listingId: product.id,
+        status: product.status ?? "pending",
+        source: "client",
+      });
+      try {
+        const idToken = await user.getIdToken(true);
+        const res = await fetch("/api/shop-applications", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            action: "upsert-listing",
+            applicationId: profile.uid,
+            slug: profile.slug || slugifyShopName(profile.shopName),
+            email: profile.email || user.email || "",
+            listing: {
+              id: product.id,
+              name: product.name,
+              price: product.price,
+              category: product.category,
+              listingType: product.listingType ?? "product",
+              status: product.status ?? "pending",
+              stock: product.stock,
+            },
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          reason?: string;
+          code?: string;
+          hint?: string;
+        };
+        if (!res.ok) {
+          const reason = data.reason || data.code || null;
+          const friendly =
+            reason === "api_key_restricted"
+              ? "We could not reach the review queue from this server (API key restriction). Please try again later or ask an admin to check Firebase API key settings."
+              : reason === "missing_auth"
+                ? "Please sign in again, then resubmit your listing."
+                : reason === "rules_denied" || reason === "permission_denied"
+                  ? "Your listing could not be saved (permissions). Ask an admin to deploy Firestore rules or set FIREBASE_SERVICE_ACCOUNT."
+                  : data.error ||
+                    "Could not save your listing for admin review. Please try again.";
+          console.warn("[seller-listing] save failed", {
+            uid: user.uid,
+            listingId: product.id,
+            reason,
+            error: data.error,
+          });
+          return { ok: false, error: friendly, hint: data.hint };
+        }
+        console.info("[seller-listing] save succeeded", {
+          uid: user.uid,
+          listingId: product.id,
+          status: product.status ?? "pending",
+        });
+        return { ok: true };
+      } catch (err) {
+        console.warn("[seller-listing] save failed", err);
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Could not save your listing for admin review. Please try again.",
+        };
+      }
+    },
+    [user]
+  );
+
+  const patchListingStatus = useCallback(
+    async (
+      sellerUid: string,
+      productId: string,
+      status: ProductApprovalStatus
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!user) {
+        return { ok: false, error: "Sign in required to review listings." };
+      }
+      try {
+        const idToken = await user.getIdToken(true);
+        const all = loadAllSellers();
+        const profile = all[sellerUid];
+        const res = await fetch("/api/shop-applications", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            id: sellerUid,
+            slug: profile?.slug,
+            email: profile?.email,
+            shopName: profile?.shopName,
+            listingId: productId,
+            listingStatus: status,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: data.error || "Could not update listing status.",
+          };
+        }
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Could not update listing status.",
+        };
+      }
+    },
+    [user]
+  );
+
   const setProductApproval = useCallback(
-    (
+    async (
       sellerUid: string,
       productId: string,
       status: ProductApprovalStatus,
       reviewNote?: string
     ) => {
+      const durable = await patchListingStatus(sellerUid, productId, status);
+      if (!durable.ok) {
+        console.warn("[seller-listing] status update failed", durable.error);
+        return {
+          ok: false,
+          error: durable.error || "Could not update listing status.",
+        };
+      }
       storageSetProductApproval(sellerUid, productId, status, reviewNote);
       if (status === "approved" || status === "rejected") {
         resolveFlagsForProduct(productId, "resolved");
@@ -1163,19 +1346,22 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           console.warn("[seller] Rejection marketplace sync failed", err);
         });
       }
+      return { ok: true };
     },
-    [refreshSellers]
+    [refreshSellers, patchListingStatus]
   );
 
   const addProduct = useCallback(
-    (product: Omit<SellerProduct, "id" | "createdAt">) => {
+    async (product: Omit<SellerProduct, "id" | "createdAt">) => {
       const current = sellerForSignedInAccount(
         seller,
         allSellers,
         user?.email,
         user?.uid
       );
-      if (!current || current.status !== "approved") return;
+      if (!current || current.status !== "approved") {
+        throw new Error("Your shop must be approved before you can list items.");
+      }
       const prepared = prepareProduct(current, product, `sp-${Date.now()}`);
       const next =
         prepared.listingType === "rental"
@@ -1187,6 +1373,16 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
               reviewedAt: undefined,
             }
           : prepared;
+
+      // Durable Firestore write first — never show Pending locally if save fails.
+      const save = await postShopListing(current, next);
+      if (!save.ok) {
+        throw new Error(
+          save.error ||
+            "Could not save your listing for admin review. Please try again."
+        );
+      }
+
       persistCurrent({
         ...current,
         products: [next, ...current.products],
@@ -1203,15 +1399,18 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         });
       }
       publishHireListingTerms(next);
-      void saveSellerFirstPartyListing(current.uid, next).catch((err) => {
-        console.warn("[seller] Marketplace sync failed", err);
-      });
+      // Marketplace catalog only after approval (or auto-approve).
+      if ((next.status ?? "pending") === "approved") {
+        void saveSellerFirstPartyListing(current.uid, next).catch((err) => {
+          console.warn("[seller] Marketplace sync failed", err);
+        });
+      }
     },
-    [seller, allSellers, user, persistCurrent]
+    [seller, allSellers, user, persistCurrent, postShopListing]
   );
 
   const addProducts = useCallback(
-    (products: Omit<SellerProduct, "id" | "createdAt">[]) => {
+    async (products: Omit<SellerProduct, "id" | "createdAt">[]) => {
       if (!seller || seller.status !== "approved" || products.length === 0) {
         return 0;
       }
@@ -1219,23 +1418,36 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       const nextItems = products.map((product, index) =>
         prepareProduct(seller, product, `sp-${now}-${index}`)
       );
+      for (const item of nextItems) {
+        const save = await postShopListing(seller, item);
+        if (!save.ok) {
+          throw new Error(
+            save.error ||
+              "Could not save your listings for admin review. Please try again."
+          );
+        }
+      }
       persistCurrent({
         ...seller,
         products: [...nextItems, ...seller.products],
       });
       for (const item of nextItems) {
-        void saveSellerFirstPartyListing(seller.uid, item).catch((err) => {
-          console.warn("[seller] Marketplace sync failed", err);
-        });
+        if ((item.status ?? "pending") === "approved") {
+          void saveSellerFirstPartyListing(seller.uid, item).catch((err) => {
+            console.warn("[seller] Marketplace sync failed", err);
+          });
+        }
       }
       return nextItems.length;
     },
-    [seller, persistCurrent]
+    [seller, persistCurrent, postShopListing]
   );
 
   const updateProduct = useCallback(
-    (id: string, product: Omit<SellerProduct, "id" | "createdAt">) => {
-      if (!seller) return;
+    async (id: string, product: Omit<SellerProduct, "id" | "createdAt">) => {
+      if (!seller) {
+        throw new Error("No seller profile loaded.");
+      }
       const existing = seller.products.find((p) => p.id === id);
       const prepared = prepareProduct(seller, product, id, {
         keepApprovedHire:
@@ -1249,7 +1461,15 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           prepared.createdAt,
         views: seller.products.find((p) => p.id === id)?.views ?? 0,
         sales: seller.products.find((p) => p.id === id)?.sales ?? 0,
+        status: existing?.status ?? prepared.status,
       };
+      const save = await postShopListing(seller, nextProduct);
+      if (!save.ok) {
+        throw new Error(
+          save.error ||
+            "Could not save your listing for admin review. Please try again."
+        );
+      }
       persistCurrent({
         ...seller,
         products: seller.products.map((p) =>
@@ -1263,11 +1483,15 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         void rememberStudioListingAuthed(nextProduct, () => user.getIdToken());
       }
       publishHireListingTerms(nextProduct);
-      void saveSellerFirstPartyListing(seller.uid, nextProduct).catch((err) => {
-        console.warn("[seller] Marketplace sync failed", err);
-      });
+      if ((nextProduct.status ?? "pending") === "approved") {
+        void saveSellerFirstPartyListing(seller.uid, nextProduct).catch(
+          (err) => {
+            console.warn("[seller] Marketplace sync failed", err);
+          }
+        );
+      }
     },
-    [seller, user, persistCurrent]
+    [seller, user, persistCurrent, postShopListing]
   );
 
   const deleteProduct = useCallback(
