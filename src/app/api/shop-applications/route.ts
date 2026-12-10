@@ -16,6 +16,7 @@ import {
   sendSellerApprovedEmail,
 } from "@/lib/email/messages";
 import { verifyFirebaseIdToken } from "@/lib/firebase/admin";
+import { buildProductLiveListingUrl } from "@/lib/product-live-url";
 import {
   SHOP_APPLICATIONS_COLLECTION,
   SHOP_APPLICATIONS_PROJECT_ID,
@@ -139,6 +140,14 @@ function parseListingBody(
   const id = typeof listingRaw.id === "string" ? listingRaw.id.trim() : "";
   const name = typeof listingRaw.name === "string" ? listingRaw.name.trim() : "";
   if (!id || !name) return null;
+  const tags = Array.isArray(listingRaw.tags)
+    ? listingRaw.tags
+        .filter((t): t is string => typeof t === "string")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 12)
+    : undefined;
+  const ecoRaw = Number(listingRaw.ecoScore);
   return {
     id,
     name,
@@ -157,6 +166,26 @@ function parseListingBody(
         ? listingRaw.status
         : "pending",
     stock: Math.max(0, Math.round(Number(listingRaw.stock) || 0)),
+    ...(typeof listingRaw.imageUrl === "string" && listingRaw.imageUrl.trim()
+      ? { imageUrl: listingRaw.imageUrl.trim() }
+      : {}),
+    ...(typeof listingRaw.description === "string" &&
+    listingRaw.description.trim()
+      ? { description: listingRaw.description.trim() }
+      : {}),
+    ...(typeof listingRaw.subtitle === "string" && listingRaw.subtitle.trim()
+      ? { subtitle: listingRaw.subtitle.trim() }
+      : {}),
+    ...(typeof listingRaw.materials === "string" && listingRaw.materials.trim()
+      ? { materials: listingRaw.materials.trim() }
+      : {}),
+    ...(tags?.length ? { tags } : {}),
+    ...(Number.isFinite(ecoRaw) && ecoRaw > 0
+      ? { ecoScore: Math.min(100, Math.max(0, Math.round(ecoRaw))) }
+      : {}),
+    ...(typeof listingRaw.madeIn === "string" && listingRaw.madeIn.trim()
+      ? { madeIn: listingRaw.madeIn.trim() }
+      : {}),
   };
 }
 
@@ -385,6 +414,13 @@ export async function POST(request: Request) {
         listingType: listing.listingType,
         status: safeStatus,
         stock: listing.stock,
+        imageUrl: listing.imageUrl,
+        description: listing.description,
+        subtitle: listing.subtitle,
+        materials: listing.materials,
+        tags: listing.tags,
+        ecoScore: listing.ecoScore,
+        madeIn: listing.madeIn,
       },
       auth,
       { requireApprovedShop: true, verifyReadAfterWrite: true }
@@ -827,7 +863,11 @@ export async function PATCH(request: Request) {
         (save.application.slug || save.application.id || "").trim() ||
         save.application.id;
       const appUrl = getAppUrlForEmail();
-      const productUrl = `${appUrl}/shop/${encodeURIComponent(shopSlug)}`;
+      const productUrl = buildProductLiveListingUrl(
+        appUrl,
+        shopSlug,
+        save.listing.id
+      );
       const sellerHubUrl = `${appUrl}/seller`;
 
       if (save.listing.liveEmailSentAt) {

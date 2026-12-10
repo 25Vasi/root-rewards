@@ -329,6 +329,12 @@ export interface Product {
   amazonAsin?: string;
   /** Rich listing details — shown in product detail to reduce returns */
   materials?: string;
+  /** Search keywords from seller listings (optional on affiliate rows) */
+  tags?: string[];
+  /** Public shop name for first-party / seller rows */
+  shopName?: string;
+  /** Public shop slug — /shop/[slug]?listing=… */
+  shopSlug?: string;
   madeIn?: string;
   careNotes?: string;
   fitGuide?: string;

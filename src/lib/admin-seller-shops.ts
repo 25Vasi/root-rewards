@@ -30,6 +30,13 @@ export type AdminShopApplication = {
     listingType: "product" | "service" | "rental";
     status: "pending" | "approved" | "rejected";
     stock: number;
+    imageUrl?: string;
+    description?: string;
+    subtitle?: string;
+    materials?: string;
+    tags?: string[];
+    ecoScore?: number;
+    madeIn?: string;
     liveEmailSentAt?: string;
   }[];
 };
@@ -162,15 +169,20 @@ function applicationToSellerProfile(
     products: (application.listings ?? []).map((listing) => ({
       id: listing.id,
       name: listing.name,
-      subtitle: "",
-      description: "",
+      subtitle: listing.subtitle ?? "",
+      description: listing.description ?? "",
       category: listing.category,
-      tags: [],
+      tags: listing.tags ?? [],
       price: listing.price,
-      ecoScore: isStudioTeeName(listing.name) ? STUDIO_TEE_ECO : 0,
+      ecoScore: isStudioTeeName(listing.name)
+        ? STUDIO_TEE_ECO
+        : listing.ecoScore ?? 0,
       stock: listing.stock,
       listingType: listing.listingType,
       status: listing.status,
+      imageUrl: listing.imageUrl,
+      materials: listing.materials,
+      madeIn: listing.madeIn,
       views: 0,
       sales: 0,
       createdAt: application.appliedAt,
@@ -211,6 +223,16 @@ export function mergeProductsWithApplicationListings(
         price: existing.price || listing.price,
         stock: existing.stock || listing.stock,
         listingType: existing.listingType || listing.listingType,
+        imageUrl: listing.imageUrl?.trim() || existing.imageUrl,
+        description: listing.description?.trim() || existing.description,
+        subtitle: listing.subtitle?.trim() || existing.subtitle,
+        materials: listing.materials?.trim() || existing.materials,
+        tags: listing.tags?.length ? listing.tags : existing.tags,
+        ecoScore:
+          listing.ecoScore && listing.ecoScore > 0
+            ? listing.ecoScore
+            : existing.ecoScore,
+        madeIn: listing.madeIn?.trim() || existing.madeIn,
         // Firestore is the cross-device source of truth for review status.
         status: listing.status,
       });
@@ -219,15 +241,20 @@ export function mergeProductsWithApplicationListings(
     byId.set(listing.id, {
       id: listing.id,
       name: listing.name,
-      subtitle: "",
-      description: "",
+      subtitle: listing.subtitle ?? "",
+      description: listing.description ?? "",
       category: listing.category,
-      tags: [],
+      tags: listing.tags ?? [],
       price: listing.price,
-      ecoScore: isStudioTeeName(listing.name) ? STUDIO_TEE_ECO : 0,
+      ecoScore: isStudioTeeName(listing.name)
+        ? STUDIO_TEE_ECO
+        : listing.ecoScore ?? 0,
       stock: listing.stock,
       listingType: listing.listingType,
       status: listing.status,
+      imageUrl: listing.imageUrl,
+      materials: listing.materials,
+      madeIn: listing.madeIn,
       views: 0,
       sales: 0,
       createdAt: appliedAt || new Date().toISOString(),

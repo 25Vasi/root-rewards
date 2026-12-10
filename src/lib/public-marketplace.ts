@@ -14,6 +14,13 @@ export type PublicMarketplaceListing = {
   listingType: "product" | "service" | "rental";
   status: "approved";
   stock: number;
+  imageUrl?: string;
+  description?: string;
+  subtitle?: string;
+  materials?: string;
+  tags?: string[];
+  ecoScore?: number;
+  madeIn?: string;
 };
 
 export type PublicMarketplaceShop = {
@@ -28,6 +35,8 @@ export type PublicMarketplaceShop = {
 export type PublicMarketplaceProduct = Product & {
   sellerUid: string;
   sellerId: string;
+  shopName: string;
+  shopSlug: string;
 };
 
 type ApplicationLike = {
@@ -45,8 +54,22 @@ type ApplicationLike = {
     listingType: "product" | "service" | "rental";
     status: string;
     stock: number;
+    imageUrl?: string;
+    description?: string;
+    subtitle?: string;
+    materials?: string;
+    tags?: string[];
+    ecoScore?: number;
+    madeIn?: string;
   }[];
 };
+
+const PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
+
+function listingHeroImage(imageUrl?: string): string {
+  const trimmed = String(imageUrl ?? "").trim();
+  return trimmed || PLACEHOLDER_IMAGE;
+}
 
 /** Filter durable applications down to public-safe shops + approved listings. */
 export function publicShopsFromApplications(
@@ -69,6 +92,17 @@ export function publicShopsFromApplications(
           listingType: row.listingType,
           status: "approved",
           stock: row.stock,
+          ...(row.imageUrl?.trim() ? { imageUrl: row.imageUrl.trim() } : {}),
+          ...(row.description?.trim()
+            ? { description: row.description.trim() }
+            : {}),
+          ...(row.subtitle?.trim() ? { subtitle: row.subtitle.trim() } : {}),
+          ...(row.materials?.trim() ? { materials: row.materials.trim() } : {}),
+          ...(row.tags?.length ? { tags: row.tags } : {}),
+          ...(typeof row.ecoScore === "number" && row.ecoScore > 0
+            ? { ecoScore: row.ecoScore }
+            : {}),
+          ...(row.madeIn?.trim() ? { madeIn: row.madeIn.trim() } : {}),
         })
       );
     if (listings.length === 0) continue;
@@ -101,15 +135,18 @@ export function publicShopToSellerProfile(
       (listing): SellerProduct => ({
         id: listing.id,
         name: listing.name,
-        subtitle: "",
-        description: "",
+        subtitle: listing.subtitle ?? "",
+        description: listing.description ?? "",
         category: listing.category,
-        tags: [],
+        tags: listing.tags ?? [],
         price: listing.price,
-        ecoScore: 0,
+        ecoScore: listing.ecoScore ?? 0,
         stock: listing.stock,
         listingType: listing.listingType,
         status: "approved",
+        imageUrl: listing.imageUrl,
+        materials: listing.materials,
+        madeIn: listing.madeIn,
         views: 0,
         sales: 0,
         createdAt: new Date().toISOString(),
@@ -142,17 +179,25 @@ export function publicListingToMarketplaceProduct(
   return {
     id: listing.id,
     name: listing.name,
-    description: shop.shopName,
+    description:
+      listing.description?.trim() ||
+      listing.subtitle?.trim() ||
+      shop.shopName,
     price: listing.price,
-    imageUrl: "/shop/cover-grove.svg",
+    imageUrl: listingHeroImage(listing.imageUrl),
     category: listing.category,
-    sustainabilityScore: 0,
+    sustainabilityScore: listing.ecoScore ?? 0,
     affiliateCommissionPercent: 10,
     sellerUid: shop.id,
     sellerId: shop.id,
+    shopName: shop.shopName,
+    shopSlug: shop.slug,
     commerceType: "first_party",
     listingType,
     stock: listing.stock,
+    materials: listing.materials,
+    tags: listing.tags,
+    madeIn: listing.madeIn,
     providerType: isSolo ? "self_employed" : "company",
     providerName: shop.companyName || shop.shopName,
   };

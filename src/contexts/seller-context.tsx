@@ -1224,6 +1224,13 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
               listingType: product.listingType ?? "product",
               status: product.status ?? "pending",
               stock: product.stock,
+              imageUrl: product.imageUrl,
+              description: product.description,
+              subtitle: product.subtitle,
+              materials: product.materials,
+              tags: product.tags,
+              ecoScore: product.ecoScore,
+              madeIn: product.madeIn,
             },
           }),
         });
@@ -1311,21 +1318,31 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           );
         });
         if (!match) return;
-        const remoteIds = new Set((match.listings ?? []).map((row) => row.id));
+        const remoteById = new Map(
+          (match.listings ?? []).map((row) => [row.id, row])
+        );
         const all = loadAllSellers();
         const mine = all[uid];
         if (!mine?.products?.length) return;
         for (const product of mine.products) {
-          if (remoteIds.has(product.id)) continue;
-          const attemptKey = `${uidKey}:${product.id}`;
+          const remote = remoteById.get(product.id);
+          const needsCreate = !remote;
+          const needsImageBackfill =
+            Boolean(product.imageUrl?.trim()) &&
+            Boolean(remote) &&
+            !(remote as { imageUrl?: string } | undefined)?.imageUrl?.trim();
+          if (!needsCreate && !needsImageBackfill) continue;
+          const attemptKey = `${uidKey}:${product.id}:${needsImageBackfill ? "img" : "new"}`;
           if (listingResyncAttempted.current.has(attemptKey)) continue;
           listingResyncAttempted.current.add(attemptKey);
           const payload = {
             ...product,
             status:
-              product.status === "approved" || product.status === "rejected"
-                ? product.status
-                : ("pending" as const),
+              remote?.status === "approved" || remote?.status === "rejected"
+                ? remote.status
+                : product.status === "approved" || product.status === "rejected"
+                  ? product.status
+                  : ("pending" as const),
             autoApproved: false,
           };
           void postShopListing(mine, payload).then((save) => {

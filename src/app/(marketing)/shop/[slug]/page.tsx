@@ -2,8 +2,8 @@
 
 import { Leaf } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
 import { ShopHero } from "@/components/shop/shop-hero";
@@ -39,6 +39,7 @@ import {
   fetchPublicMarketplace,
   publicShopToSellerProfile,
 } from "@/lib/public-marketplace";
+import { listingIdFromSearchParams } from "@/lib/product-live-url";
 import {
   emptyAnalytics,
   emptyEarnings,
@@ -48,6 +49,19 @@ import {
   listPublicShops,
 } from "@/lib/seller-storage";
 import type { Product, SellerProfile, SellerProduct } from "@/types";
+
+const PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
+
+function preferListingImage(
+  preferred?: string | null,
+  fallback?: string | null
+): string | undefined {
+  const a = preferred?.trim();
+  const b = fallback?.trim();
+  if (a && a !== PLACEHOLDER_IMAGE) return a;
+  if (b && b !== PLACEHOLDER_IMAGE) return b;
+  return a || b || undefined;
+}
 
 function shopNameKey(name?: string) {
   return (name ?? "")
@@ -143,8 +157,24 @@ function sellerProductToCartItem(
 }
 
 export default function SellerShopPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-6xl px-4 py-16 text-muted-foreground">
+          Loading shop…
+        </div>
+      }
+    >
+      <SellerShopPageInner />
+    </Suspense>
+  );
+}
+
+function SellerShopPageInner() {
   const params = useParams<{ slug: string }>();
+  const searchParams = useSearchParams();
   const slug = params.slug;
+  const deepListingId = listingIdFromSearchParams(searchParams);
   const { addToCart } = useCart();
   const [shop, setShop] = useState<SellerProfile | null>(null);
   const [others, setOthers] = useState<SellerProfile[]>([]);
@@ -204,6 +234,27 @@ export default function SellerShopPage() {
             mergedProducts.set(product.id, {
               ...(existing ?? product),
               ...product,
+              imageUrl: preferListingImage(
+                product.imageUrl,
+                existing?.imageUrl
+              ),
+              description:
+                product.description?.trim() ||
+                existing?.description ||
+                product.description,
+              subtitle:
+                product.subtitle?.trim() ||
+                existing?.subtitle ||
+                product.subtitle,
+              materials: product.materials || existing?.materials,
+              tags:
+                product.tags && product.tags.length > 0
+                  ? product.tags
+                  : existing?.tags ?? [],
+              ecoScore:
+                product.ecoScore && product.ecoScore > 0
+                  ? product.ecoScore
+                  : existing?.ecoScore ?? product.ecoScore,
               status: "approved",
             });
           }
@@ -289,6 +340,18 @@ export default function SellerShopPage() {
     if (!isStudioShop(shop)) return products;
     return products.map((product) => presentStudioTee(product));
   }, [shop, slug, serverHires]);
+
+  // Deep-link from product-live email (?listing=id). Legacy /shop/slug with a
+  // single approved listing also opens that product so older emails still work.
+  useEffect(() => {
+    if (!ready || !shop || approved.length === 0) return;
+    const targetId =
+      deepListingId ||
+      (approved.length === 1 ? approved[0].id : null);
+    if (!targetId) return;
+    const match = approved.find((product) => product.id === targetId);
+    if (match) setActiveProduct(match);
+  }, [ready, shop, approved, deepListingId]);
 
   function addProduct(product: SellerProduct) {
     if (!shop) return;
