@@ -106,6 +106,26 @@ function resolveListingHeroImage(input) {
   return existing || undefined;
 }
 
+const LISTING_PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
+
+function isDurableListingPhoto(url) {
+  const value = String(url ?? "").trim();
+  if (!value) return false;
+  if (value === LISTING_PLACEHOLDER_IMAGE) return false;
+  return true;
+}
+
+function localListingPhotoCandidate(product) {
+  const hero = String(product.imageUrl ?? "").trim();
+  if (isDurableListingPhoto(hero)) return hero;
+  const gallery = product.gallery ?? [];
+  for (const entry of gallery) {
+    const value = String(entry ?? "").trim();
+    if (isDurableListingPhoto(value)) return value;
+  }
+  return undefined;
+}
+
 describe("listing-photo-validation source wiring", () => {
   for (const name of [
     "validateListingPhotoFile",
@@ -113,6 +133,9 @@ describe("listing-photo-validation source wiring", () => {
     "validateListingPhotoDataUrl",
     "resolveListingHeroImage",
     "fileToListingDataUrl",
+    "prepareDurableListingImage",
+    "isDurableListingPhoto",
+    "localListingPhotoCandidate",
     "MAX_LISTING_PHOTOS",
   ]) {
     it(`exports / defines ${name}`, () => {
@@ -141,9 +164,30 @@ describe("listing-photo-validation source wiring", () => {
     assert.match(formSource, /Image URL/);
   });
 
-  it("seller page wires form + hero image helper", () => {
+  it("seller page wires form + hero image helper + missing-photo prompt", () => {
     assert.match(pageSource, /SellerListingForm/);
     assert.match(pageSource, /resolveListingHeroImage/);
+    assert.match(pageSource, /listingsMissingDurableImage/);
+    assert.match(pageSource, /Re-upload your photo to show it on the marketplace/);
+    assert.match(pageSource, /backfillListingPhoto/);
+  });
+});
+
+describe("isDurableListingPhoto + localListingPhotoCandidate", () => {
+  it("rejects empty and placeholder paths", () => {
+    assert.equal(isDurableListingPhoto(""), false);
+    assert.equal(isDurableListingPhoto(LISTING_PLACEHOLDER_IMAGE), false);
+    assert.equal(isDurableListingPhoto("data:image/jpeg;base64,abc"), true);
+  });
+
+  it("falls back to gallery[0] when imageUrl is missing", () => {
+    assert.equal(
+      localListingPhotoCandidate({
+        imageUrl: "",
+        gallery: ["data:image/jpeg;base64,gallery"],
+      }),
+      "data:image/jpeg;base64,gallery"
+    );
   });
 });
 

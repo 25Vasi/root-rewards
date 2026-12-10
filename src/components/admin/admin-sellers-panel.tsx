@@ -28,6 +28,12 @@ import { useAuth } from "@/contexts/auth-context";
 import { useSeller } from "@/contexts/seller-context";
 import { requestSellerApprovedEmail } from "@/lib/email/client";
 import { listingTypeLabel } from "@/lib/listing-categories";
+import {
+  fileToListingDataUrl,
+  isDurableListingPhoto,
+  validateListingPhotoDataUrl,
+  validateListingPhotoFile,
+} from "@/lib/listing-photo-validation";
 import { TRUST_CONFIG } from "@/lib/moderation";
 import {
   isLeaValleyHireListing,
@@ -463,6 +469,87 @@ export function AdminSellersPanel({
       );
     }
     return true;
+  }
+
+  async function replaceListingPhoto(
+    ownerUid: string,
+    product: SellerProduct,
+    file: File
+  ): Promise<boolean> {
+    if (!user) {
+      showSuccess("Sign in required", "Admin must be signed in to replace photos.");
+      return false;
+    }
+    const check = validateListingPhotoFile(file);
+    if (!check.ok) {
+      setListingReviewError(check.error);
+      return false;
+    }
+    try {
+      const dataUrl = await fileToListingDataUrl(file);
+      const dataCheck = validateListingPhotoDataUrl(dataUrl);
+      if (!dataCheck.ok) {
+        setListingReviewError(dataCheck.error);
+        return false;
+      }
+      const idToken = await user.getIdToken(true);
+      const shop =
+        shopsForAdmin.find((row) => row.uid === ownerUid) ||
+        allSellers.find((row) => row.uid === ownerUid);
+      const res = await fetch("/api/shop-applications", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          action: "replace-listing-image",
+          replaceImage: true,
+          id: ownerUid,
+          slug: shop?.slug,
+          email: shop?.email,
+          shopName: shop?.shopName,
+          listingId: product.id,
+          imageUrl: dataUrl,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        listing?: { imageUrl?: string; status?: string };
+      };
+      if (!res.ok) {
+        setListingReviewError(
+          body.error || "Could not update the listing photo."
+        );
+        return false;
+      }
+      setShopApplications((prev) =>
+        prev.map((row) => {
+          if (!row.listings?.some((item) => item.id === product.id)) return row;
+          return {
+            ...row,
+            listings: row.listings.map((item) =>
+              item.id === product.id
+                ? { ...item, imageUrl: body.listing?.imageUrl || dataUrl }
+                : item
+            ),
+          };
+        })
+      );
+      showSuccess(
+        "Photo updated",
+        `${product.name} stays ${body.listing?.status || product.status || "live"} — marketplace photo replaced.`
+      );
+      refreshShopApplicationsNow();
+      return true;
+    } catch (err) {
+      setListingReviewError(
+        err instanceof Error
+          ? err.message
+          : "Could not update the listing photo."
+      );
+      return false;
+    }
   }
 
   useEffect(() => {
@@ -1278,6 +1365,9 @@ export function AdminSellersPanel({
               reviewedDetailRows.map(({ product, ownerUid }) => {
                 const lb = listingBadge(product.status ?? "pending");
                 const key = `${ownerUid}-${product.id}`;
+                const missingPhoto =
+                  product.status === "approved" &&
+                  !isDurableListingPhoto(product.imageUrl);
                 return (
                   <div key={key} className="space-y-3 px-5 py-4">
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -1285,6 +1375,11 @@ export function AdminSellersPanel({
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium">{product.name}</span>
                           <Badge className={lb.className}>{lb.label}</Badge>
+                          {missingPhoto ? (
+                            <Badge className="bg-amber-100 text-amber-900">
+                              No photo
+                            </Badge>
+                          ) : null}
                           <Badge
                             variant="secondary"
                             className={listingTypeBadgeClass(product.listingType)}
@@ -1302,11 +1397,32 @@ export function AdminSellersPanel({
                               : "stock"}
                         </p>
                       </div>
-                      {openedLea &&
-                        product.status === "approved" &&
-                        !isLeaValleyLiveBike(product) &&
-                        serverHires.some((row) => row.id === product.id) && (
-                          <div className="flex shrink-0 flex-wrap gap-2">
+                      <div className="flex shrink-0 flex-wrap gap-2">
+                        {product.status === "approved" ? (
+                          <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-input bg-background px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                            {missingPhoto ? "Upload photo" : "Replace photo"}
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,image/gif"
+                              className="sr-only"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!file) return;
+                                setListingReviewError(null);
+                                void replaceListingPhoto(
+                                  ownerUid,
+                                  product,
+                                  file
+                                );
+                              }}
+                            />
+                          </label>
+                        ) : null}
+                        {openedLea &&
+                          product.status === "approved" &&
+                          !isLeaValleyLiveBike(product) &&
+                          serverHires.some((row) => row.id === product.id) && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -1340,8 +1456,8 @@ export function AdminSellersPanel({
                               <XCircle className="size-3.5" />
                               Reject
                             </Button>
-                          </div>
-                        )}
+                          )}
+                      </div>
                     </div>
                   </div>
                 );
