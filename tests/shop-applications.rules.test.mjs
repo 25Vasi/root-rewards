@@ -437,6 +437,132 @@ describe("shopApplications rules", function () {
           })
       );
     });
+
+    it("other user cannot upsert listings on owner shop", async () => {
+      await seedPending({
+        status: "approved",
+        reviewedAt: "2026-12-08T16:00:00.000Z",
+        listings: [],
+      });
+      await assertFails(
+        otherDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            listings: [
+              {
+                id: "sp-hack",
+                name: "Forged listing",
+                price: 1,
+                category: "Apparel",
+                listingType: "product",
+                status: "pending",
+                stock: 1,
+              },
+            ],
+          })
+      );
+    });
+
+    it("unauthenticated cannot upsert listings", async () => {
+      await seedPending({
+        status: "approved",
+        reviewedAt: "2026-12-08T16:00:00.000Z",
+        listings: [],
+      });
+      await assertFails(
+        unauthDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            listings: [
+              {
+                id: "sp-1",
+                name: "Hemp tote",
+                price: 24,
+                category: "Apparel",
+                listingType: "product",
+                status: "pending",
+                stock: 10,
+              },
+            ],
+          })
+      );
+    });
+
+    it("non-admin cannot approve listing status (admin only)", async () => {
+      await seedPending({
+        status: "approved",
+        reviewedAt: "2026-12-08T16:00:00.000Z",
+        listings: [
+          {
+            id: "sp-1",
+            name: "Hemp tote",
+            price: 24,
+            category: "Apparel",
+            listingType: "product",
+            status: "pending",
+            stock: 10,
+          },
+        ],
+      });
+      // Owner may touch listings (API forces Pending for new rows / keeps prior
+      // Admin decisions). A different signed-in user must not approve.
+      await assertFails(
+        otherDb()
+          .collection("shopApplications")
+          .doc(OWNER_UID_DOC)
+          .update({
+            listings: [
+              {
+                id: "sp-1",
+                name: "Hemp tote",
+                price: 24,
+                category: "Apparel",
+                listingType: "product",
+                status: "approved",
+                stock: 10,
+              },
+            ],
+          })
+      );
+    });
+
+    it("slug-keyed owner can upsert listings via email ownership", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx
+          .firestore()
+          .collection("shopApplications")
+          .doc("moss-thread")
+          .set(
+            appCreatePayload({
+              uid: OWNER_UID_DOC,
+              slug: "moss-thread",
+              status: "approved",
+              reviewedAt: "2026-12-08T16:00:00.000Z",
+              listings: [],
+            })
+          );
+      });
+      await assertSucceeds(
+        ownerDb()
+          .collection("shopApplications")
+          .doc("moss-thread")
+          .update({
+            listings: [
+              {
+                id: "sp-slug-1",
+                name: "Slug tote",
+                price: 18,
+                category: "Apparel",
+                listingType: "product",
+                status: "pending",
+                stock: 3,
+              },
+            ],
+          })
+      );
+    });
   });
 
   describe("sanity", () => {

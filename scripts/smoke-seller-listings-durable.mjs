@@ -238,8 +238,23 @@ assert.match(
 );
 assert.match(
   rules,
-  /Admin reviews listing status on the application doc/,
+  /Admin approve\/reject \(and live-email stamp\) on listing rows/,
   "rules allow admin listing status updates"
+);
+assert.match(
+  server,
+  /probeListingsWriteAccess/,
+  "diagnostics listings dry-run probe exists"
+);
+assert.match(
+  server,
+  /LISTING_RULES_REMEDIATION/,
+  "precise listing remediation copy"
+);
+assert.match(
+  server,
+  /updateMask=listings only/,
+  "listing upsert documents listings-only write footprint"
 );
 
 const form = readFileSync(
@@ -266,6 +281,16 @@ const diagnostics = readFileSync(
 );
 assert.match(diagnostics, /adminListingsSummary/);
 assert.match(diagnostics, /canUpsertListings/);
+assert.match(diagnostics, /listingsDryRun/);
+assert.match(diagnostics, /opsAlert/);
+assert.match(diagnostics, /probeListingsWriteAccess/);
+
+const adminPage = readFileSync(join(root, "src/app/admin/page.tsx"), "utf8");
+assert.match(
+  adminPage,
+  /AdminFirestoreOpsBanner/,
+  "Admin shows Firestore ops banner when diagnostics flag stale rules / missing SA"
+);
 
 // Reject path: Admin reject → pending queue empty; seller edit keeps rejected.
 const rejectedApp = {

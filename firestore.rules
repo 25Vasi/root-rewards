@@ -309,6 +309,11 @@ service cloud.firestore {
       // fields, without rejecting legitimate app payloads (uid/slug/email/…).
       // `uid` is optional — current API omits it on uid-keyed creates so older
       // allowlists without `uid` still accept the write after app deploy.
+      // Nested listing maps may include: id, name, price, category, listingType,
+      // status, stock, liveEmailSentAt (validated by the API, not deep in rules).
+      // Pre-#24 deployed rulesets lack the owner/admin `listings` update clauses
+      // below — REST listing upserts then fail until npm run deploy:rules (or
+      // FIREBASE_SERVICE_ACCOUNT / Admin SDK, which bypasses rules).
       function shopApplicationKnownKeys() {
         return [
           'uid',
@@ -451,18 +456,26 @@ service cloud.firestore {
         )
         || (
           // Owner upserts catalog listings on an approved shop (REST fallback).
-          // Production prefers Admin SDK (bypasses rules); API clamps fields.
+          // Covers uid-keyed docs (isApplicationOwner) and legacy slug-keyed
+          // docs (ownsByEmail). Write mask must be listings-only so older
+          // unrelated fields are never touched. API forces new rows to
+          // status pending; Admin SDK is preferred in production.
           (isApplicationOwner() || ownsByEmail())
           && resource.data.status == 'approved'
           && request.resource.data.status == 'approved'
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['listings'])
+          && request.resource.data.listings is list
         )
         || (
-          // Admin reviews listing status on the application doc (REST fallback).
+          // Admin approve/reject (and live-email stamp) on listing rows.
+          // Non-admins must not use this path — owner clause above is the
+          // only non-admin listings write, and the API keeps Pending for new
+          // submits / preserves prior Admin decisions on edits.
           isCatalogAdmin()
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['listings'])
+          && request.resource.data.listings is list
         )
       );
 
