@@ -466,5 +466,257 @@ describe("seller listings → Admin Pending → approve/reject", () => {
       "utf8"
     );
     assert.match(hubUtils, /label:\s*"Live"/);
+
+    const routeLive = readFileSync(
+      join(root, "src/app/api/shop-applications/route.ts"),
+      "utf8"
+    );
+    assert.match(routeLive, /buildProductLiveListingUrl/);
+    assert.match(routeLive, /imageUrl:\s*listing\.imageUrl/);
+
+    const publicLib = readFileSync(
+      join(root, "src/lib/public-marketplace.ts"),
+      "utf8"
+    );
+    assert.match(publicLib, /imageUrl:\s*listingHeroImage/);
+    assert.match(publicLib, /shopSlug:\s*shop\.slug/);
+  });
+});
+
+function buildProductLiveListingUrl(appUrl, shopSlug, listingId) {
+  const origin = String(appUrl ?? "").trim().replace(/\/$/, "");
+  const slug = String(shopSlug ?? "")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+  const id = String(listingId ?? "").trim();
+  if (!slug) {
+    const path = "/shop";
+    return origin ? `${origin}${path}` : path;
+  }
+  const base = `/shop/${encodeURIComponent(slug)}`;
+  const path = id ? `${base}?listing=${encodeURIComponent(id)}` : base;
+  return origin ? `${origin}${path}` : path;
+}
+
+function matchesMarketplaceSearch(product, rawTerm) {
+  const term = String(rawTerm ?? "").trim().toLowerCase();
+  if (!term) return true;
+  const haystacks = [
+    product.name,
+    product.description,
+    product.category,
+    product.materials ?? "",
+    product.providerName ?? "",
+    product.shopName ?? "",
+    ...(Array.isArray(product.tags) ? product.tags : []),
+  ];
+  return haystacks.some((value) =>
+    String(value ?? "")
+      .toLowerCase()
+      .includes(term)
+  );
+}
+
+function passesMarketplaceEcoFilter(product, minEcoScore, opts = {}) {
+  const applyEco = opts.applyEco !== false;
+  if (!applyEco) return true;
+  if (product.listingType === "service" || product.listingType === "rental") {
+    return true;
+  }
+  const isAffiliate =
+    product.commerceType === "affiliate" ||
+    Boolean(product.amazonAffiliateUrl?.trim());
+  if (!isAffiliate && (product.sellerUid || product.shopName)) return true;
+  return (product.sustainabilityScore ?? 0) >= minEcoScore;
+}
+
+function publicProductsFromShops(shops) {
+  const out = [];
+  for (const shop of shops) {
+    for (const listing of shop.listings) {
+      if (listing.status !== "approved") continue;
+      out.push({
+        id: listing.id,
+        name: listing.name,
+        description: listing.description || shop.shopName,
+        category: listing.category,
+        materials: listing.materials,
+        tags: listing.tags,
+        shopName: shop.shopName,
+        shopSlug: shop.slug,
+        sellerUid: shop.id,
+        commerceType: "first_party",
+        sustainabilityScore: listing.ecoScore ?? 0,
+        imageUrl: listing.imageUrl || "/shop/cover-grove.svg",
+        listingType: listing.listingType || "product",
+        status: listing.status,
+      });
+    }
+  }
+  return out;
+}
+
+describe("product-live email URL builder", () => {
+  it("builds /shop/{slug}?listing={id} absolute URLs", () => {
+    const url = buildProductLiveListingUrl(
+      "https://www.forestbuddies.com",
+      "moss-thread",
+      "sp-bamboo-1"
+    );
+    assert.equal(
+      url,
+      "https://www.forestbuddies.com/shop/moss-thread?listing=sp-bamboo-1"
+    );
+  });
+
+  it("encodes slug and listing id", () => {
+    const url = buildProductLiveListingUrl(
+      "https://www.forestbuddies.com/",
+      "moss & thread",
+      "sp 1"
+    );
+    assert.equal(
+      url,
+      "https://www.forestbuddies.com/shop/moss%20%26%20thread?listing=sp%201"
+    );
+  });
+
+  it("source wires builder into product-live email", () => {
+    const source = readFileSync(
+      join(root, "src/lib/product-live-url.ts"),
+      "utf8"
+    );
+    assert.match(source, /buildProductLiveListingUrl/);
+    assert.match(source, /\?listing=/);
+
+    const route = readFileSync(
+      join(root, "src/app/api/shop-applications/route.ts"),
+      "utf8"
+    );
+    assert.match(route, /buildProductLiveListingUrl\(/);
+    assert.doesNotMatch(
+      route,
+      /productUrl = `\$\{appUrl\}\/shop\/\$\{encodeURIComponent\(shopSlug\)\}`/
+    );
+
+    const shopPage = readFileSync(
+      join(root, "src/app/(marketing)/shop/[slug]/page.tsx"),
+      "utf8"
+    );
+    assert.match(shopPage, /listingIdFromSearchParams/);
+    assert.match(shopPage, /deepListingId/);
+  });
+});
+
+describe("marketplace search includes approved seller listings", () => {
+  const shops = publicShopsFromApplications([
+    {
+      id: "seller-1",
+      shopName: "Bamboo Grove",
+      slug: "bamboo-grove",
+      status: "approved",
+      listings: [
+        {
+          id: "sell-bamboo",
+          name: "Bamboo utensil set",
+          description: "Zero-waste kitchen tools",
+          category: "Kitchen",
+          materials: "organic bamboo",
+          tags: ["bamboo", "kitchen"],
+          ecoScore: 0,
+          status: "approved",
+          listingType: "product",
+          imageUrl: "data:image/jpeg;base64,abc",
+        },
+        {
+          id: "sell-pending",
+          name: "Bamboo pending bowl",
+          status: "pending",
+          listingType: "product",
+        },
+        {
+          id: "sell-rejected",
+          name: "Bamboo rejected bowl",
+          status: "rejected",
+          listingType: "product",
+        },
+      ],
+    },
+  ]);
+
+  const sellerProducts = publicProductsFromShops(shops);
+  const affiliate = {
+    id: "amz-bamboo",
+    name: "Bamboo cutting board",
+    description: "Amazon kitchen",
+    category: "Kitchen",
+    commerceType: "affiliate",
+    amazonAffiliateUrl: "https://amazon.example/x",
+    sustainabilityScore: 92,
+    listingType: "product",
+  };
+  const catalog = [...sellerProducts, affiliate];
+
+  it("exposes only approved seller listings from public shops", () => {
+    assert.equal(shops.length, 1);
+    assert.equal(shops[0].listings.length, 1);
+    assert.equal(shops[0].listings[0].id, "sell-bamboo");
+    assert.equal(sellerProducts.length, 1);
+    assert.equal(sellerProducts[0].imageUrl, "data:image/jpeg;base64,abc");
+  });
+
+  it("search 'bamboo' returns seller + affiliate; never pending/rejected", () => {
+    const hits = catalog.filter((product) =>
+      matchesMarketplaceSearch(product, "bamboo")
+    );
+    assert.ok(hits.some((p) => p.id === "sell-bamboo"));
+    assert.ok(hits.some((p) => p.id === "amz-bamboo"));
+    assert.ok(!hits.some((p) => p.id === "sell-pending"));
+    assert.ok(!hits.some((p) => p.id === "sell-rejected"));
+  });
+
+  it("seller rows pass eco filter even with sustainabilityScore 0", () => {
+    const seller = sellerProducts[0];
+    assert.equal(seller.sustainabilityScore, 0);
+    assert.equal(passesMarketplaceEcoFilter(seller, 70, { applyEco: true }), true);
+    assert.equal(
+      passesMarketplaceEcoFilter(
+        { ...affiliate, sustainabilityScore: 40 },
+        70,
+        { applyEco: true }
+      ),
+      false
+    );
+  });
+
+  it("matches shop name, materials, and tags case-insensitively", () => {
+    assert.equal(
+      matchesMarketplaceSearch(sellerProducts[0], "BAMBOO GROVE"),
+      true
+    );
+    assert.equal(
+      matchesMarketplaceSearch(sellerProducts[0], "Organic Bamboo"),
+      true
+    );
+    assert.equal(matchesMarketplaceSearch(sellerProducts[0], "kitchen"), true);
+  });
+
+  it("source wires search helpers + seller badge", () => {
+    const searchLib = readFileSync(
+      join(root, "src/lib/marketplace-search.ts"),
+      "utf8"
+    );
+    assert.match(searchLib, /matchesMarketplaceSearch/);
+    assert.match(searchLib, /passesMarketplaceEcoFilter/);
+    assert.match(searchLib, /isSellerMarketplaceListing/);
+
+    const marketplace = readFileSync(
+      join(root, "src/app/(marketing)/marketplace/MarketplaceClient.tsx"),
+      "utf8"
+    );
+    assert.match(marketplace, /matchesMarketplaceSearch/);
+    assert.match(marketplace, /passesMarketplaceEcoFilter/);
+    assert.match(marketplace, /isSellerMarketplaceListing/);
+    assert.match(marketplace, /openListingDetail/);
   });
 });

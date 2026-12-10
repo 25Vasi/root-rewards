@@ -10,8 +10,15 @@ export const MAX_LISTING_PHOTOS = 4;
 /** Raw file size cap before we attempt compression. */
 export const LISTING_PHOTO_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
-/** Soft cap on stored data URL length after compression (~0.9 MB payload). */
-export const LISTING_PHOTO_MAX_DATA_URL_CHARS = 1_200_000;
+/**
+ * Soft cap on stored data URL length after compression.
+ * Kept well under Firestore’s 1 MiB document limit so a shop application can
+ * hold several listings with hero images (gallery stays local-only).
+ */
+export const LISTING_PHOTO_MAX_DATA_URL_CHARS = 400_000;
+
+/** Alias used by durable write path / tests. */
+export const LISTING_PHOTO_DURABLE_MAX_CHARS = LISTING_PHOTO_MAX_DATA_URL_CHARS;
 
 export const LISTING_PHOTO_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
 
@@ -122,27 +129,31 @@ export function resolveListingHeroImage(input: {
 export async function fileToListingDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   try {
-    const maxEdge = 1600;
-    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
-    const w = Math.max(1, Math.round(bitmap.width * scale));
-    const h = Math.max(1, Math.round(bitmap.height * scale));
     const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       throw new Error("Could not prepare the listing photo.");
     }
-    ctx.drawImage(bitmap, 0, 0, w, h);
 
-    let quality = 0.85;
-    let dataUrl = canvas.toDataURL("image/jpeg", quality);
-    while (
-      dataUrl.length > LISTING_PHOTO_MAX_DATA_URL_CHARS &&
-      quality > 0.45
-    ) {
-      quality -= 0.1;
+    const maxEdgePasses = [1200, 900, 700, 520];
+    let dataUrl = "";
+    for (const edge of maxEdgePasses) {
+      const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.width = w;
+      canvas.height = h;
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      let quality = edge >= 900 ? 0.78 : 0.68;
       dataUrl = canvas.toDataURL("image/jpeg", quality);
+      while (
+        dataUrl.length > LISTING_PHOTO_MAX_DATA_URL_CHARS &&
+        quality > 0.4
+      ) {
+        quality -= 0.08;
+        dataUrl = canvas.toDataURL("image/jpeg", quality);
+      }
+      if (dataUrl.length <= LISTING_PHOTO_MAX_DATA_URL_CHARS) break;
     }
     return dataUrl;
   } finally {

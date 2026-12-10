@@ -19,6 +19,9 @@ import {
 } from "@/lib/shop-applications-constants";
 import { coerceServicesOfferedField } from "@/lib/seller-application-offerings";
 
+/** Cap hero image payloads so shopApplications docs stay under Firestore 1 MiB. */
+export const DURABLE_LISTING_IMAGE_MAX_CHARS = 400_000;
+
 export type StoredShopListing = {
   id: string;
   name: string;
@@ -27,6 +30,14 @@ export type StoredShopListing = {
   listingType: "product" | "service" | "rental";
   status: "pending" | "approved" | "rejected";
   stock: number;
+  /** Hero image — http(s) URL or compressed data URL. */
+  imageUrl?: string;
+  description?: string;
+  subtitle?: string;
+  materials?: string;
+  tags?: string[];
+  ecoScore?: number;
+  madeIn?: string;
   /** Durable dedupe for “Your product is now live” email. */
   liveEmailSentAt?: string;
 };
@@ -693,6 +704,7 @@ function fromAdminData(
       typeof row.liveEmailSentAt === "string" && row.liveEmailSentAt.trim()
         ? row.liveEmailSentAt.trim()
         : undefined;
+    const details = normalizeListingDetails(row);
     listings.push({
       id: listingId,
       name,
@@ -710,6 +722,7 @@ function fromAdminData(
           ? listingStatus
           : "pending",
       stock: Math.max(0, Math.round(Number(row.stock) || 0)),
+      ...details,
       ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
     });
   }
@@ -793,6 +806,20 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
     const listingType = map?.listingType?.stringValue;
     const status = map?.status?.stringValue;
     const liveEmailSentAt = map?.liveEmailSentAt?.stringValue?.trim() || "";
+    const tagValues = map?.tags?.arrayValue?.values ?? [];
+    const tags = tagValues
+      .map((v) => v.stringValue?.trim().toLowerCase() || "")
+      .filter(Boolean)
+      .slice(0, 12);
+    const details = normalizeListingDetails({
+      imageUrl: map?.imageUrl?.stringValue,
+      description: map?.description?.stringValue,
+      subtitle: map?.subtitle?.stringValue,
+      materials: map?.materials?.stringValue,
+      tags,
+      ecoScore: restNumber(map?.ecoScore) || undefined,
+      madeIn: map?.madeIn?.stringValue,
+    });
     rows.push({
       id,
       name,
@@ -805,6 +832,7 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
       status:
         status === "approved" || status === "rejected" ? status : "pending",
       stock: Math.max(0, Math.round(restNumber(map?.stock))),
+      ...details,
       ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
     });
   }
@@ -2047,8 +2075,91 @@ export type ShopListingInput = {
   listingType?: string;
   status?: string;
   stock?: number;
+  imageUrl?: string;
+  description?: string;
+  subtitle?: string;
+  materials?: string;
+  tags?: string[];
+  ecoScore?: number;
+  madeIn?: string;
   liveEmailSentAt?: string;
 };
+
+function normalizeListingImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (!value) return undefined;
+  if (value.startsWith("data:image/")) {
+    if (value.length > DURABLE_LISTING_IMAGE_MAX_CHARS) return undefined;
+    return value;
+  }
+  if (/^https?:\/\//i.test(value) || value.startsWith("/")) {
+    return value.slice(0, 2000);
+  }
+  return undefined;
+}
+
+function normalizeListingTags(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const tags = raw
+    .filter((t): t is string => typeof t === "string")
+    .map((t) => t.trim().toLowerCase().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 12);
+  return tags.length > 0 ? tags : undefined;
+}
+
+function normalizeListingDetails(input: {
+  imageUrl?: unknown;
+  description?: unknown;
+  subtitle?: unknown;
+  materials?: unknown;
+  tags?: unknown;
+  ecoScore?: unknown;
+  madeIn?: unknown;
+}): Pick<
+  StoredShopListing,
+  | "imageUrl"
+  | "description"
+  | "subtitle"
+  | "materials"
+  | "tags"
+  | "ecoScore"
+  | "madeIn"
+> {
+  const imageUrl = normalizeListingImageUrl(input.imageUrl);
+  const description =
+    typeof input.description === "string" && input.description.trim()
+      ? input.description.trim().slice(0, 4000)
+      : undefined;
+  const subtitle =
+    typeof input.subtitle === "string" && input.subtitle.trim()
+      ? input.subtitle.trim().slice(0, 240)
+      : undefined;
+  const materials =
+    typeof input.materials === "string" && input.materials.trim()
+      ? input.materials.trim().slice(0, 1000)
+      : undefined;
+  const tags = normalizeListingTags(input.tags);
+  const ecoRaw = Number(input.ecoScore);
+  const ecoScore =
+    Number.isFinite(ecoRaw) && ecoRaw > 0
+      ? Math.min(100, Math.max(0, Math.round(ecoRaw)))
+      : undefined;
+  const madeIn =
+    typeof input.madeIn === "string" && input.madeIn.trim()
+      ? input.madeIn.trim().slice(0, 120)
+      : undefined;
+  return {
+    ...(imageUrl ? { imageUrl } : {}),
+    ...(description ? { description } : {}),
+    ...(subtitle ? { subtitle } : {}),
+    ...(materials ? { materials } : {}),
+    ...(tags ? { tags } : {}),
+    ...(ecoScore != null ? { ecoScore } : {}),
+    ...(madeIn ? { madeIn } : {}),
+  };
+}
 
 function normalizeStoredShopListing(
   input: ShopListingInput,
@@ -2072,6 +2183,7 @@ function normalizeStoredShopListing(
     typeof input.liveEmailSentAt === "string" && input.liveEmailSentAt.trim()
       ? input.liveEmailSentAt.trim().slice(0, 40)
       : undefined;
+  const details = normalizeListingDetails(input);
   return {
     id: id.slice(0, 128),
     name: name.slice(0, 200),
@@ -2083,6 +2195,7 @@ function normalizeStoredShopListing(
     listingType,
     status,
     stock: Math.max(0, Math.round(Number(input.stock) || 0)),
+    ...details,
     ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
   };
 }
@@ -2108,6 +2221,23 @@ function restListingValue(listing: StoredShopListing): RestField {
     status: { stringValue: listing.status },
     stock: { integerValue: String(Math.trunc(listing.stock)) },
   };
+  if (listing.imageUrl) fields.imageUrl = { stringValue: listing.imageUrl };
+  if (listing.description) {
+    fields.description = { stringValue: listing.description };
+  }
+  if (listing.subtitle) fields.subtitle = { stringValue: listing.subtitle };
+  if (listing.materials) fields.materials = { stringValue: listing.materials };
+  if (listing.madeIn) fields.madeIn = { stringValue: listing.madeIn };
+  if (listing.ecoScore != null) {
+    fields.ecoScore = { integerValue: String(Math.trunc(listing.ecoScore)) };
+  }
+  if (listing.tags?.length) {
+    fields.tags = {
+      arrayValue: {
+        values: listing.tags.map((tag) => ({ stringValue: tag })),
+      },
+    };
+  }
   if (listing.liveEmailSentAt) {
     fields.liveEmailSentAt = { stringValue: listing.liveEmailSentAt };
   }
@@ -2198,6 +2328,14 @@ export async function upsertStoredShopListing(
       prior?.status === "approved" || prior?.status === "rejected"
         ? prior.status
         : "pending",
+    // Prefer new detail fields; keep prior image/copy when the client omits them.
+    imageUrl: listing.imageUrl || prior?.imageUrl,
+    description: listing.description || prior?.description,
+    subtitle: listing.subtitle || prior?.subtitle,
+    materials: listing.materials || prior?.materials,
+    tags: listing.tags?.length ? listing.tags : prior?.tags,
+    ecoScore: listing.ecoScore ?? prior?.ecoScore,
+    madeIn: listing.madeIn || prior?.madeIn,
     // Preserve prior live-email dedupe only — never invent from seller input.
     ...(prior?.liveEmailSentAt
       ? { liveEmailSentAt: prior.liveEmailSentAt }

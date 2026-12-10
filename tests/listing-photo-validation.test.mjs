@@ -27,7 +27,7 @@ const pageSource = readFileSync(join(root, "src/app/seller/page.tsx"), "utf8");
 
 const MAX_LISTING_PHOTOS = 4;
 const LISTING_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
-const LISTING_PHOTO_MAX_DATA_URL_CHARS = 1_200_000;
+const LISTING_PHOTO_MAX_DATA_URL_CHARS = 400_000;
 
 const ALLOWED_TYPES = new Set([
   "image/jpeg",
@@ -119,6 +119,10 @@ describe("listing-photo-validation source wiring", () => {
       assert.match(source, new RegExp(name));
     });
   }
+
+  it("caps durable data URLs under Firestore doc budget", () => {
+    assert.match(source, /LISTING_PHOTO_MAX_DATA_URL_CHARS\s*=\s*400_000/);
+  });
 
   it("photo upload uses shared validators", () => {
     assert.match(uploadSource, /validateListingPhotoFile/);

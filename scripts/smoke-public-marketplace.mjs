@@ -68,6 +68,9 @@ assert.equal(publicShops[0].listings[0].id, "live-1");
 const lib = readFileSync(join(root, "src/lib/public-marketplace.ts"), "utf8");
 assert.match(lib, /status !== "approved"/);
 assert.match(lib, /row\.status === "approved"/);
+assert.match(lib, /imageUrl/);
+assert.match(lib, /listingHeroImage/);
+assert.match(lib, /shopSlug/);
 
 const route = readFileSync(
   join(root, "src/app/api/marketplace/public/route.ts"),
@@ -81,5 +84,11 @@ const marketplace = readFileSync(
   "utf8"
 );
 assert.match(marketplace, /fetchPublicMarketplace/);
+assert.match(marketplace, /matchesMarketplaceSearch/);
+assert.match(marketplace, /isSellerMarketplaceListing/);
+
+const liveUrl = readFileSync(join(root, "src/lib/product-live-url.ts"), "utf8");
+assert.match(liveUrl, /buildProductLiveListingUrl/);
+assert.match(liveUrl, /\?listing=/);
 
 console.log("smoke-public-marketplace: ok");

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { ReportProductButton } from "@/components/marketplace/ReportProductButton";
@@ -57,12 +58,28 @@ import {
 import { hasProductSpecs } from "@/lib/product-details";
 import { mergeLeaValleyHires, isLeaValleyHireListing } from "@/lib/lea-valley-guest";
 import { isStudioOrganicTee, STUDIO_TEE_ECO } from "@/lib/studio-listing";
+import {
+  isSellerMarketplaceListing,
+  matchesMarketplaceSearch,
+  passesMarketplaceEcoFilter,
+} from "@/lib/marketplace-search";
+import { buildProductLiveListingUrl } from "@/lib/product-live-url";
 import { fetchPublicMarketplace } from "@/lib/public-marketplace";
 import {
   ensureDemoShops,
   listApprovedSellerMarketplaceProducts,
 } from "@/lib/seller-storage";
 import type { CartItem, Product } from "@/types";
+
+const PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
+
+function preferCatalogImage(a?: string, b?: string): string {
+  const left = a?.trim() || "";
+  const right = b?.trim() || "";
+  if (left && left !== PLACEHOLDER_IMAGE) return left;
+  if (right && right !== PLACEHOLDER_IMAGE) return right;
+  return left || right || PLACEHOLDER_IMAGE;
+}
 
 function withLeaValleyHires(catalog: Product[]): Promise<Product[]> {
   return Promise.race([
@@ -155,6 +172,7 @@ function formatResultsLabel(
 }
 
 export default function MarketplaceClient() {
+  const router = useRouter();
   const { addToCart, cart } = useCart();
   const { t, lang } = useI18n(); // lang forces re-render on change
   const [catalog, setCatalog] = useState<Product[]>([]);
@@ -215,8 +233,29 @@ export default function MarketplaceClient() {
           const byId = new Map<string, Product>();
           for (const row of sellerNow) byId.set(row.id, row);
           for (const row of live) byId.set(row.id, row);
-          // Durable approved listings win for cross-visitor visibility.
-          for (const row of durableProducts) byId.set(row.id, row);
+          // Durable approved listings win for cross-visitor visibility,
+          // but keep a real uploaded image when the durable row still has a placeholder.
+          for (const row of durableProducts) {
+            const prev = byId.get(row.id);
+            byId.set(row.id, {
+              ...(prev ?? row),
+              ...row,
+              imageUrl: preferCatalogImage(row.imageUrl, prev?.imageUrl),
+              materials: row.materials || prev?.materials,
+              tags: row.tags?.length ? row.tags : prev?.tags,
+              shopName: row.shopName || prev?.shopName,
+              shopSlug: row.shopSlug || prev?.shopSlug,
+              description:
+                row.description?.trim() &&
+                row.description.trim() !== (row.shopName || "")
+                  ? row.description
+                  : prev?.description || row.description,
+              sustainabilityScore:
+                row.sustainabilityScore > 0
+                  ? row.sustainabilityScore
+                  : prev?.sustainabilityScore ?? row.sustainabilityScore,
+            });
+          }
           const base =
             byId.size > 0
               ? Array.from(byId.values())
@@ -299,29 +338,23 @@ export default function MarketplaceClient() {
   const pool = poolForSection(section, pools);
 
   const filteredListings = useMemo(() => {
-    const term = debouncedSearchTerm.toLowerCase();
     const applyEcoAndDeals =
       section === "products" || section === "all";
     return pool
       .filter((product) => {
         const isSvcOrRental =
           isServiceListing(product) || isRentalListing(product);
-        const matchesSearch =
-          product.name.toLowerCase().includes(term) ||
-          product.description.toLowerCase().includes(term) ||
-          product.category.toLowerCase().includes(term) ||
-          (product.materials?.toLowerCase().includes(term) ?? false) ||
-          (product.availabilityNote?.toLowerCase().includes(term) ?? false) ||
-          (product.areaServed?.toLowerCase().includes(term) ?? false) ||
-          (product.providerName?.toLowerCase().includes(term) ?? false);
+        const matchesSearch = matchesMarketplaceSearch(
+          product,
+          debouncedSearchTerm
+        );
         const matchesCategory =
           selectedCategory === "All" || product.category === selectedCategory;
         const matchesMinPrice = !minPrice || product.price >= Number(minPrice);
         const matchesMaxPrice = !maxPrice || product.price <= Number(maxPrice);
-        const matchesEco =
-          !applyEcoAndDeals ||
-          isSvcOrRental ||
-          product.sustainabilityScore >= minEcoScore;
+        const matchesEco = passesMarketplaceEcoFilter(product, minEcoScore, {
+          applyEco: applyEcoAndDeals,
+        });
         const comparison = getPriceComparison(product);
         const matchesBestDeal =
           !bestDealsOnly ||
@@ -392,6 +425,22 @@ export default function MarketplaceClient() {
     addToCart(product);
     setJustAddedId(product.id);
     setTimeout(() => setJustAddedId(null), 1400);
+  };
+
+  const openListingDetail = (product: Product) => {
+    if (
+      isSellerMarketplaceListing(product) &&
+      (product.shopSlug?.trim() || product.sellerUid?.trim())
+    ) {
+      const href = buildProductLiveListingUrl(
+        "",
+        product.shopSlug?.trim() || product.sellerUid?.trim() || "",
+        product.id
+      );
+      router.push(href);
+      return;
+    }
+    setDetailProduct(product);
   };
 
   const cleanVoiceTranscript = (text: string): string => {
@@ -673,7 +722,7 @@ export default function MarketplaceClient() {
               justAddedId={justAddedId}
               cart={cart}
               t={t}
-              onDetail={setDetailProduct}
+              onDetail={openListingDetail}
               onAdd={handleAddToCart}
             />
           ) : (
@@ -685,7 +734,7 @@ export default function MarketplaceClient() {
               justAddedId={justAddedId}
               cart={cart}
               t={t}
-              onDetail={setDetailProduct}
+              onDetail={openListingDetail}
               onAdd={handleAddToCart}
             />
           )}
@@ -750,7 +799,7 @@ export default function MarketplaceClient() {
             justAddedId={justAddedId}
             cart={cart}
             t={t}
-            onDetail={setDetailProduct}
+            onDetail={openListingDetail}
             onAdd={handleAddToCart}
           />
         </>
@@ -816,7 +865,7 @@ export default function MarketplaceClient() {
             justAddedId={justAddedId}
             cart={cart}
             t={t}
-            onDetail={setDetailProduct}
+            onDetail={openListingDetail}
             onAdd={handleAddToCart}
           />
         </>
@@ -872,7 +921,7 @@ export default function MarketplaceClient() {
             justAddedId={justAddedId}
             cart={cart}
             t={t}
-            onDetail={setDetailProduct}
+            onDetail={openListingDetail}
             onAdd={handleAddToCart}
           />
         </>
@@ -1303,6 +1352,12 @@ function ListingGrid({
                 {isAffiliateProduct(product) && !isService && !isRental && !studioTee ? (
                   <Badge className="bg-emerald-100 text-xs text-emerald-900">
                     Amazon
+                  </Badge>
+                ) : isSellerMarketplaceListing(product) ? (
+                  <Badge className="bg-primary/10 text-xs text-primary">
+                    {product.shopName?.trim() ||
+                      product.providerName?.trim() ||
+                      "Seller"}
                   </Badge>
                 ) : (
                   <Badge
