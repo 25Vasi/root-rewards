@@ -2,7 +2,7 @@
 
 import { Leaf } from "lucide-react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
@@ -15,6 +15,7 @@ import { ShopStoryAndImpact } from "@/components/shop/shop-story";
 import { ShopTrustBar } from "@/components/shop/shop-trust-bar";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/contexts/cart-context";
+import { preferListingImageUrl } from "@/lib/listing-photo-validation";
 import { defaultProductImage } from "@/lib/shop-presentation";
 import {
   isStudioOrganicTee,
@@ -39,7 +40,11 @@ import {
   fetchPublicMarketplace,
   publicShopToSellerProfile,
 } from "@/lib/public-marketplace";
-import { listingIdFromSearchParams } from "@/lib/product-live-url";
+import {
+  listingIdFromSearchParams,
+  shopListingPath,
+} from "@/lib/product-live-url";
+import { dedupeShopsBySellerIdentity } from "@/lib/shop-dedupe";
 import {
   emptyAnalytics,
   emptyEarnings,
@@ -49,19 +54,6 @@ import {
   listPublicShops,
 } from "@/lib/seller-storage";
 import type { Product, SellerProfile, SellerProduct } from "@/types";
-
-const PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
-
-function preferListingImage(
-  preferred?: string | null,
-  fallback?: string | null
-): string | undefined {
-  const a = preferred?.trim();
-  const b = fallback?.trim();
-  if (a && a !== PLACEHOLDER_IMAGE) return a;
-  if (b && b !== PLACEHOLDER_IMAGE) return b;
-  return a || b || undefined;
-}
 
 function shopNameKey(name?: string) {
   return (name ?? "")
@@ -173,6 +165,7 @@ export default function SellerShopPage() {
 function SellerShopPageInner() {
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
+  const router = useRouter();
   const slug = params.slug;
   const deepListingId = listingIdFromSearchParams(searchParams);
   const { addToCart } = useCart();
@@ -182,12 +175,20 @@ function SellerShopPageInner() {
   const [activeProduct, setActiveProduct] = useState<SellerProduct | null>(
     null
   );
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [hireRequestProduct, setHireRequestProduct] =
     useState<SellerProduct | null>(null);
   const [serviceRequest, setServiceRequest] = useState<SellerProduct | null>(
     null
   );
   const [serverHires, setServerHires] = useState<SellerProduct[]>([]);
+
+  // Legacy email links used /shop/{slug}?listing={id}. Send them to the
+  // dedicated product route — never auto-open a modal from the query string.
+  useEffect(() => {
+    if (!deepListingId || !slug) return;
+    router.replace(shopListingPath(slug, deepListingId));
+  }, [deepListingId, slug, router]);
 
   useEffect(() => {
     let cancelled = false;
@@ -204,10 +205,15 @@ function SellerShopPageInner() {
     next = getSellerBySlug(slug);
     const studioPage = slug === "forest-buddies-studio" || isStudioShop(next);
     try {
-      setOthers(listPublicShops().filter((s) => s.slug !== slug).slice(0, 4));
+      setOthers(
+        dedupeShopsBySellerIdentity(
+          listPublicShops().filter((s) => s.slug !== slug)
+        ).slice(0, 4)
+      );
     } catch {
       setOthers([]);
     }
+    // Plain shop URLs must load with no modal. Modal state is in-memory only.
     setActiveProduct(null);
     if (!studioPage) {
       setShop(next);
@@ -234,7 +240,7 @@ function SellerShopPageInner() {
             mergedProducts.set(product.id, {
               ...(existing ?? product),
               ...product,
-              imageUrl: preferListingImage(
+              imageUrl: preferListingImageUrl(
                 product.imageUrl,
                 existing?.imageUrl
               ),
@@ -269,10 +275,11 @@ function SellerShopPageInner() {
           setShop(merged);
           setOthers((prev) => {
             if (prev.length > 0) return prev;
-            return durable.shops
-              .filter((shop) => shop.slug !== slug && shop.id !== slug)
-              .slice(0, 4)
-              .map(publicShopToSellerProfile);
+            return dedupeShopsBySellerIdentity(
+              durable.shops
+                .filter((shop) => shop.slug !== slug && shop.id !== slug)
+                .map(publicShopToSellerProfile)
+            ).slice(0, 4);
           });
           if (merged.uid) recordShopView(merged.uid);
         })
@@ -341,17 +348,16 @@ function SellerShopPageInner() {
     return products.map((product) => presentStudioTee(product));
   }, [shop, slug, serverHires]);
 
-  // Deep-link from product-live email (?listing=id). Legacy /shop/slug with a
-  // single approved listing also opens that product so older emails still work.
-  useEffect(() => {
-    if (!ready || !shop || approved.length === 0) return;
-    const targetId =
-      deepListingId ||
-      (approved.length === 1 ? approved[0].id : null);
-    if (!targetId) return;
-    const match = approved.find((product) => product.id === targetId);
-    if (match) setActiveProduct(match);
-  }, [ready, shop, approved, deepListingId]);
+  function openProduct(product: SellerProduct) {
+    // In-shop browsing keeps a transient modal (never written to the URL /
+    // localStorage / sessionStorage). Deep links use /shop/{slug}/{id}.
+    setActiveProduct(product);
+    setHighlightedId(product.id);
+  }
+
+  function closeProductModal() {
+    setActiveProduct(null);
+  }
 
   function addProduct(product: SellerProduct) {
     if (!shop) return;
@@ -453,12 +459,17 @@ function SellerShopPageInner() {
               {approved.map((product, i) => (
                 <div
                   key={product.id}
-                  className="animate-fb-fade-up"
+                  id={`listing-${product.id}`}
+                  className={`animate-fb-fade-up rounded-2xl transition ring-offset-2 ${
+                    highlightedId === product.id
+                      ? "ring-2 ring-emerald-600/70"
+                      : ""
+                  }`}
                   style={{ animationDelay: `${Math.min(i, 5) * 70}ms` }}
                 >
                   <ShopProductCard
                     product={product}
-                    onOpen={() => setActiveProduct(product)}
+                    onOpen={() => openProduct(product)}
                     onQuickAdd={() => addProduct(product)}
                   />
                 </div>
@@ -523,10 +534,10 @@ function SellerShopPageInner() {
           product={activeProduct}
           shopName={shop.shopName}
           shopLocation={shop.location}
-          onClose={() => setActiveProduct(null)}
+          onClose={closeProductModal}
           onAdd={() => {
             addProduct(activeProduct);
-            setActiveProduct(null);
+            closeProductModal();
           }}
         />
       )}

@@ -1,7 +1,7 @@
 /**
  * Canonical public URL for an approved seller listing (product-live email + shop deep links).
- * Path: /shop/{slug}?listing={listingId}
- * Legacy /shop/{slug} (no query) still resolves on the shop page (images + optional auto-open).
+ * Path: /shop/{slug}/{listingId}
+ * Legacy /shop/{slug}?listing={id} still works via shop-page redirect.
  */
 
 export function normalizeShopSlug(slug: string): string {
@@ -30,13 +30,11 @@ export function buildProductLiveListingUrl(
     return origin ? `${origin}${path}` : path;
   }
   const base = `/shop/${encodeURIComponent(slug)}`;
-  const path = id
-    ? `${base}?listing=${encodeURIComponent(id)}`
-    : base;
+  const path = id ? `${base}/${encodeURIComponent(id)}` : base;
   return origin ? `${origin}${path}` : path;
 }
 
-/** Read listing id from a shop page search string or URLSearchParams. */
+/** Legacy query deep-link still accepted on /shop/{slug}. */
 export function listingIdFromSearchParams(
   params: URLSearchParams | { get(name: string): string | null }
 ): string | null {
@@ -46,4 +44,9 @@ export function listingIdFromSearchParams(
     params.get("id")?.trim() ||
     "";
   return raw || null;
+}
+
+/** Path helper for client redirects from ?listing= to /shop/{slug}/{id}. */
+export function shopListingPath(shopSlug: string, listingId: string): string {
+  return buildProductLiveListingUrl("", shopSlug, listingId);
 }

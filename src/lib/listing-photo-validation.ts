@@ -157,6 +157,34 @@ export function resolveListingHeroImage(input: {
   return existing || undefined;
 }
 
+/**
+ * Prefer a real listing photo over the marketplace placeholder / empty string.
+ * Used when merging durable + local rows so an imageless twin cannot win.
+ */
+export function preferListingImageUrl(
+  preferred?: string | null,
+  fallback?: string | null
+): string | undefined {
+  const a = String(preferred ?? "").trim();
+  const b = String(fallback ?? "").trim();
+  if (isDurableListingPhoto(a)) return a;
+  if (isDurableListingPhoto(b)) return b;
+  return a || b || undefined;
+}
+
+/**
+ * Canonical public image for cards / detail / search:
+ * imageUrl → gallery[0] → placeholder only when truly none.
+ */
+export function resolvePublicListingImage(product: {
+  imageUrl?: string | null;
+  gallery?: Array<string | null | undefined> | null;
+}): string {
+  const candidate = localListingPhotoCandidate(product);
+  if (candidate) return candidate;
+  return LISTING_PLACEHOLDER_IMAGE;
+}
+
 async function compressBitmapToDurableDataUrl(
   bitmap: ImageBitmap
 ): Promise<string> {

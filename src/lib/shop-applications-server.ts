@@ -1051,6 +1051,34 @@ export async function createStoredShopApplicationDetailed(
   }
   const sellerType = input.sellerType === "individual" ? "individual" : "business";
   const slug = input.slug ? cleanApplicationId(input.slug) : undefined;
+
+  // Write-time dedupe: if this seller already has an active application under a
+  // different doc id (legacy slug-keyed vs uid-keyed), reuse that record instead
+  // of creating a twin shop in Admin / marketplace.
+  const emailForLookup = (input.email ?? "").trim();
+  if (emailForLookup || slug) {
+    const twin = await findStoredShopApplication(
+      {
+        email: emailForLookup || null,
+        slug: slug || null,
+      },
+      auth
+    );
+    if (
+      twin &&
+      twin.id !== id &&
+      twin.status !== "cancelled" &&
+      !DEMO_SHOP_IDS.has(twin.id)
+    ) {
+      const backend = isFirebaseAdminConfigured()
+        ? "admin"
+        : buildRestEndpoints(auth)
+          ? "rest"
+          : "none";
+      return { application: twin, backend, existed: true };
+    }
+  }
+
   const created: StoredShopApplication = {
     id,
     shopName: shopName.slice(0, 120),

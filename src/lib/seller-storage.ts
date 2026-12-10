@@ -12,6 +12,7 @@ import {
   countOpenReportsForSeller,
   deriveTrustTier,
 } from "@/lib/moderation";
+import { resolvePublicListingImage } from "@/lib/listing-photo-validation";
 import { PLATFORM_FEE_RATE } from "@/lib/platform-fee";
 import { isStudioOrganicTee } from "@/lib/studio-listing";
 
@@ -419,9 +420,7 @@ function sellerProductToMarketplaceProduct(
     price: product.price,
     imageUrl: isStudioOrganicTee(product)
       ? product.imageUrl?.trim() || ""
-      : product.imageUrl?.trim() ||
-        product.gallery?.[0]?.trim() ||
-        "/shop/cover-grove.svg",
+      : resolvePublicListingImage(product),
     category: product.category,
     sustainabilityScore: product.ecoScore,
     affiliateCommissionPercent: 10,

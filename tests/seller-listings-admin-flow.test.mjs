@@ -494,7 +494,7 @@ function buildProductLiveListingUrl(appUrl, shopSlug, listingId) {
     return origin ? `${origin}${path}` : path;
   }
   const base = `/shop/${encodeURIComponent(slug)}`;
-  const path = id ? `${base}?listing=${encodeURIComponent(id)}` : base;
+  const path = id ? `${base}/${encodeURIComponent(id)}` : base;
   return origin ? `${origin}${path}` : path;
 }
 
@@ -557,7 +557,7 @@ function publicProductsFromShops(shops) {
 }
 
 describe("product-live email URL builder", () => {
-  it("builds /shop/{slug}?listing={id} absolute URLs", () => {
+  it("builds /shop/{slug}/{id} absolute URLs", () => {
     const url = buildProductLiveListingUrl(
       "https://www.forestbuddies.com",
       "moss-thread",
@@ -565,7 +565,7 @@ describe("product-live email URL builder", () => {
     );
     assert.equal(
       url,
-      "https://www.forestbuddies.com/shop/moss-thread?listing=sp-bamboo-1"
+      "https://www.forestbuddies.com/shop/moss-thread/sp-bamboo-1"
     );
   });
 
@@ -577,7 +577,7 @@ describe("product-live email URL builder", () => {
     );
     assert.equal(
       url,
-      "https://www.forestbuddies.com/shop/moss%20%26%20thread?listing=sp%201"
+      "https://www.forestbuddies.com/shop/moss%20%26%20thread/sp%201"
     );
   });
 
@@ -587,7 +587,7 @@ describe("product-live email URL builder", () => {
       "utf8"
     );
     assert.match(source, /buildProductLiveListingUrl/);
-    assert.match(source, /\?listing=/);
+    assert.match(source, /\/shop\/\{slug\}\/\{listingId\}/);
 
     const route = readFileSync(
       join(root, "src/app/api/shop-applications/route.ts"),
@@ -605,6 +605,7 @@ describe("product-live email URL builder", () => {
     );
     assert.match(shopPage, /listingIdFromSearchParams/);
     assert.match(shopPage, /deepListingId/);
+    assert.match(shopPage, /shopListingPath/);
   });
 });
 

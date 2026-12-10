@@ -13,6 +13,7 @@ import {
   fetchPublicMarketplace,
   publicShopToSellerProfile,
 } from "@/lib/public-marketplace";
+import { mergeLocalAndDurableShops } from "@/lib/shop-dedupe";
 import {
   SELLERS_STORAGE_KEY,
   ensureDemoShops,
@@ -45,19 +46,13 @@ export function SellerShopsStrip() {
       ]).then(([studio, durable]) => {
         if (cancelled) return;
         const durableShops = durable.shops.map(publicShopToSellerProfile);
-        const byKey = new Map<string, SellerProfile>();
-        for (const shop of local) byKey.set(shop.slug || shop.uid, shop);
-        for (const shop of durableShops) {
-          const key = shop.slug || shop.uid;
-          if (!byKey.has(key)) byKey.set(key, shop);
-        }
-        let next = Array.from(byKey.values());
+        let next = mergeLocalAndDurableShops(local, durableShops);
         if (
           studio &&
           (studio.products?.length ?? 0) > 0 &&
           !next.some((shop) => isForestBuddiesStudio(shop))
         ) {
-          next = [...next, studio];
+          next = mergeLocalAndDurableShops([...next, studio], []);
         }
         setShops(
           next.sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)))

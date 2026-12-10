@@ -1,4 +1,6 @@
 import { isLeaValleySeller } from "@/lib/lea-valley-guest";
+import { preferListingImageUrl } from "@/lib/listing-photo-validation";
+import { dedupeShopsBySellerIdentity } from "@/lib/shop-dedupe";
 import {
   STUDIO_TEE_ECO,
   isStudioTeeName,
@@ -223,7 +225,10 @@ export function mergeProductsWithApplicationListings(
         price: existing.price || listing.price,
         stock: existing.stock || listing.stock,
         listingType: existing.listingType || listing.listingType,
-        imageUrl: listing.imageUrl?.trim() || existing.imageUrl,
+        imageUrl: preferListingImageUrl(
+          listing.imageUrl,
+          existing.imageUrl
+        ),
         description: listing.description?.trim() || existing.description,
         subtitle: listing.subtitle?.trim() || existing.subtitle,
         materials: listing.materials?.trim() || existing.materials,
@@ -385,7 +390,11 @@ export function buildShopsForAdmin(
     visibleSellers,
     options?.studioFallback !== false
   );
-  const combined = [...visibleSellers, ...applicationShops];
+  // Collapse uid-keyed + legacy slug-keyed rows for the same seller.
+  const combined = dedupeShopsBySellerIdentity([
+    ...visibleSellers,
+    ...applicationShops,
+  ]);
   const studioRows = combined.filter((shop) => isForestBuddiesStudio(shop));
   if (studioRows.length === 0) {
     return { shops: combined, applicationShops };
