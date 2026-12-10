@@ -197,6 +197,16 @@ assert.match(
   /throw new Error\(\s*save\.error/,
   "listing save failures throw to the Seller Hub form"
 );
+assert.match(
+  sellerContext,
+  /status:\s*"pending"\s*as const/,
+  "new Seller Hub listings force Pending (no trusted auto-approve skip)"
+);
+assert.match(
+  sellerContext,
+  /local→firestore resync failed/,
+  "local-only products are resynced onto shopApplications.listings"
+);
 
 const route = readFileSync(
   join(root, "src/app/api/shop-applications/route.ts"),
@@ -205,6 +215,12 @@ const route = readFileSync(
 assert.match(route, /upsertStoredShopListing/);
 assert.match(route, /setStoredShopListingStatus/);
 assert.match(route, /listingStatus/);
+assert.match(route, /verifyReadAfterWrite:\s*true/);
+assert.match(
+  route,
+  /prior\?\.status === "approved"/,
+  "API keeps Admin decisions; new rows stay Pending"
+);
 
 const server = readFileSync(
   join(root, "src/lib/shop-applications-server.ts"),
@@ -212,6 +228,7 @@ const server = readFileSync(
 );
 assert.match(server, /export async function upsertStoredShopListing/);
 assert.match(server, /export async function setStoredShopListingStatus/);
+assert.match(server, /upsert verify failed/);
 
 const rules = readFileSync(join(root, "firestore.rules"), "utf8");
 assert.match(
@@ -231,5 +248,32 @@ const form = readFileSync(
 );
 assert.match(form, /Listing not saved/);
 assert.match(form, /submitError/);
+
+const adminPanel = readFileSync(
+  join(root, "src/components/admin/admin-sellers-panel.tsx"),
+  "utf8"
+);
+assert.match(adminPanel, /Pending products/);
+assert.match(
+  adminPanel,
+  /shopsForAdmin\.flatMap/,
+  "Listings tab reads shopsForAdmin (Firestore merge), not localStorage alone"
+);
+
+const diagnostics = readFileSync(
+  join(root, "src/app/api/shop-applications/diagnostics/route.ts"),
+  "utf8"
+);
+assert.match(diagnostics, /adminListingsSummary/);
+assert.match(diagnostics, /canUpsertListings/);
+
+// Reject path: Admin reject → pending queue empty; seller edit keeps rejected.
+const rejectedApp = {
+  ...application,
+  listings: [{ ...application.listings[0], status: "rejected", name: "Hemp tote" }],
+};
+const afterReject = buildShops([localShop], [rejectedApp]);
+assert.equal(afterReject[0].products[0].status, "rejected");
+assert.equal(pendingOnAdminShops(afterReject).length, 0);
 
 console.log("smoke-seller-listings-durable: ok");

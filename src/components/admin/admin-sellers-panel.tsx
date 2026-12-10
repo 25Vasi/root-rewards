@@ -45,7 +45,6 @@ import {
   isLeaValleyCycleHireShop,
   pendingOnAdminShops,
   refreshShopApplicationsNow,
-  visibleAdminSellers,
   watchShopApplications,
   type AdminShopApplication,
 } from "@/lib/admin-seller-shops";
@@ -465,11 +464,6 @@ export function AdminSellersPanel({
     });
   }, [user]);
 
-  const visibleSellers = useMemo(
-    () => visibleAdminSellers(allSellers),
-    [allSellers]
-  );
-
   const { shops: shopsForAdmin, applicationShops } = useMemo(
     () =>
       buildShopsForAdmin(allSellers, shopApplications, {
@@ -715,14 +709,16 @@ export function AdminSellersPanel({
     return { total, pending, approved, paused };
   }, [shopsForAdmin]);
 
+  // Prefer shopsForAdmin so Firestore application.listings (cross-device
+  // Seller Hub submits) appear in the Listings tab — not localStorage alone.
   const allListings = useMemo(
     () =>
-      visibleSellers.flatMap((s) =>
-        s.products
+      shopsForAdmin.flatMap((s) =>
+        (s.products ?? [])
           .filter(isAdminListingRow)
           .map((product) => ({ seller: s, product }))
       ),
-    [visibleSellers]
+    [shopsForAdmin]
   );
 
   const pendingFromOpened = useMemo(() => {
@@ -781,9 +777,13 @@ export function AdminSellersPanel({
 
   const selectedShop = useMemo(() => {
     if (selectedShopUid == null) return null;
+    const key = selectedShopUid.trim().toLowerCase();
     return (
-      shopsForAdmin.find((s) => s.uid === selectedShopUid) ??
-      allSellers.find((s) => s.uid === selectedShopUid) ??
+      shopsForAdmin.find((s) => s.uid.trim().toLowerCase() === key) ??
+      allSellers.find((s) => s.uid.trim().toLowerCase() === key) ??
+      shopsForAdmin.find(
+        (s) => (s.slug || "").trim().toLowerCase() === key
+      ) ??
       null
     );
   }, [selectedShopUid, allSellers, shopsForAdmin]);
@@ -888,6 +888,12 @@ export function AdminSellersPanel({
       (row) => row.product.status === "approved"
     ).length;
     const listingTotal = detailRows.length;
+    const pendingDetailRows = detailRows.filter(
+      (row) => (row.product.status ?? "pending") === "pending"
+    );
+    const reviewedDetailRows = detailRows.filter(
+      (row) => (row.product.status ?? "pending") !== "pending"
+    );
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1050,15 +1056,15 @@ export function AdminSellersPanel({
           </Card>
         ) : null}
 
-        <Card className="overflow-hidden border-primary/20">
-          <CardHeader className="border-b border-primary/10 bg-emerald-50/40">
+        <Card className="overflow-hidden border-amber-300/60">
+          <CardHeader className="border-b border-amber-200/80 bg-amber-50/70">
             <CardTitle className="font-heading">
-              Listings for this shop
+              Pending products
             </CardTitle>
             <CardDescription>
-              {isLeaValleyApplication(selectedShop)
-                ? `Hire listings stored for this shop (same seller record as Seller Hub). ${listingTotal} listed.`
-                : `${listingTotal} listing${listingTotal === 1 ? "" : "s"} on ${selectedShop.shopName}.`}
+              {pendingDetailRows.length === 0
+                ? `No products waiting for review on ${selectedShop.shopName}. New Seller Hub submits appear here as Pending.`
+                : `${pendingDetailRows.length} product${pendingDetailRows.length === 1 ? "" : "s"} awaiting Approve / Reject.`}
             </CardDescription>
           </CardHeader>
           <CardContent className="divide-y p-0">
@@ -1067,26 +1073,19 @@ export function AdminSellersPanel({
                 {leaDetail.error}
               </p>
             ) : null}
-            {isLeaValleyApplication(selectedShop) ? (
-              <p className="px-6 py-2 text-xs text-muted-foreground">
-                Notes: hire@leavalleycycles.demo is not a separate shop.
-              </p>
-            ) : null}
-            {detailRows.length === 0 ? (
-              <div className="px-6 py-10 text-center text-sm text-muted-foreground">
-                No listings yet for this shop.
+            {pendingDetailRows.length === 0 ? (
+              <div className="px-6 py-8 text-center text-sm text-muted-foreground">
+                No pending products for this shop.
               </div>
             ) : (
-              detailRows.map(({ product, ownerUid }) => {
+              pendingDetailRows.map(({ product, ownerUid }) => {
                 const lb = listingBadge(product.status ?? "pending");
                 const key = `${ownerUid}-${product.id}`;
                 const isRejecting = rejectingKey === key;
                 return (
                   <div
                     key={key}
-                    className={`space-y-3 px-5 py-4 ${
-                      product.status === "pending" ? "bg-gold/10" : ""
-                    }`}
+                    className="space-y-3 bg-gold/10 px-5 py-4"
                   >
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div className="min-w-0">
@@ -1110,117 +1109,71 @@ export function AdminSellersPanel({
                               : "stock"}
                         </p>
                       </div>
-                      {!isRejecting &&
-                        (!openedLea ||
-                          (product.status ?? "pending") === "pending") && (
+                      {!isRejecting && (
                         <div className="flex shrink-0 flex-wrap gap-2">
-                          {(product.status ?? "pending") === "pending" && (
-                            <Button
-                              size="sm"
-                              className="gap-1"
-                              onClick={() => {
-                                if (
-                                  isLeaValleyLiveBike(product) ||
-                                  isLeaValleyHireListing(product)
-                                ) {
-                                  return;
-                                }
-                                setRejectingKey(null);
-                                if (isStudioTeeName(product.name)) {
-                                  approveStudioTee();
-                                  return;
-                                }
-                                if (
-                                  serverHires.some((row) => row.id === product.id)
-                                ) {
-                                  void approveLeaValleyHireListing(product.id)
-                                    .then((ok) => {
-                                      if (!ok) return;
-                                      setServerHires((prev) =>
-                                        prev.map((row) =>
-                                          row.id === product.id
-                                            ? { ...row, status: "approved" }
-                                            : row
-                                        )
-                                      );
-                                    })
-                                    .catch((err) => {
-                                      console.warn(
-                                        "[admin] Hire listing was not approved",
-                                        err
-                                      );
-                                    });
-                                  return;
-                                }
-                                void reviewShopListing(
-                                  leaValleyStorageKeyFor(product.id, ownerUid),
-                                  product.id,
-                                  "approved",
-                                  undefined,
-                                  product
-                                );
-                              }}
-                            >
-                              <Check className="size-3.5" />
-                              Approve
-                            </Button>
-                          )}
-                          {(product.status ?? "pending") === "pending" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1 text-destructive"
-                              onClick={() => {
-                                setRejectingKey(key);
-                                setRejectNote(product.reviewNote ?? "");
-                              }}
-                            >
-                              <XCircle className="size-3.5" />
-                              Reject
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                      {openedLea &&
-                        product.status === "approved" &&
-                        !isLeaValleyLiveBike(product) &&
-                        serverHires.some((row) => row.id === product.id) && (
-                          <div className="flex shrink-0 flex-wrap gap-2">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1 text-destructive"
-                              onClick={() => {
-                                if (
-                                  isLeaValleyLiveBike(product) ||
-                                  isLeaValleyHireListing(product)
-                                ) {
-                                  return;
-                                }
-                                void rejectLeaValleyHireListing(product.id)
+                          <Button
+                            size="sm"
+                            className="gap-1"
+                            onClick={() => {
+                              if (
+                                isLeaValleyLiveBike(product) ||
+                                isLeaValleyHireListing(product)
+                              ) {
+                                return;
+                              }
+                              setRejectingKey(null);
+                              if (isStudioTeeName(product.name)) {
+                                approveStudioTee();
+                                return;
+                              }
+                              if (
+                                serverHires.some((row) => row.id === product.id)
+                              ) {
+                                void approveLeaValleyHireListing(product.id)
                                   .then((ok) => {
                                     if (!ok) return;
                                     setServerHires((prev) =>
                                       prev.map((row) =>
                                         row.id === product.id
-                                          ? { ...row, status: "rejected" }
+                                          ? { ...row, status: "approved" }
                                           : row
                                       )
                                     );
                                   })
                                   .catch((err) => {
                                     console.warn(
-                                      "[admin] Hire listing was not rejected",
+                                      "[admin] Hire listing was not approved",
                                       err
                                     );
                                   });
-                              }}
-                            >
-                              <XCircle className="size-3.5" />
-                              Reject
-                            </Button>
-                          </div>
-                        )}
+                                return;
+                              }
+                              void reviewShopListing(
+                                leaValleyStorageKeyFor(product.id, ownerUid),
+                                product.id,
+                                "approved",
+                                undefined,
+                                product
+                              );
+                            }}
+                          >
+                            <Check className="size-3.5" />
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1 text-destructive"
+                            onClick={() => {
+                              setRejectingKey(key);
+                              setRejectNote(product.reviewNote ?? "");
+                            }}
+                          >
+                            <XCircle className="size-3.5" />
+                            Reject
+                          </Button>
+                        </div>
+                      )}
                     </div>
                     {isRejecting && (
                       <div className="rounded-xl border border-destructive/20 bg-background p-3">
@@ -1268,6 +1221,108 @@ export function AdminSellersPanel({
                         </div>
                       </div>
                     )}
+                  </div>
+                );
+              })
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="overflow-hidden border-primary/20">
+          <CardHeader className="border-b border-primary/10 bg-emerald-50/40">
+            <CardTitle className="font-heading">
+              All listings for this shop
+            </CardTitle>
+            <CardDescription>
+              {isLeaValleyApplication(selectedShop)
+                ? `Hire listings stored for this shop (same seller record as Seller Hub). ${listingTotal} listed.`
+                : `${listingTotal} listing${listingTotal === 1 ? "" : "s"} on ${selectedShop.shopName} (${pendingDetailRows.length} pending).`}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="divide-y p-0">
+            {isLeaValleyApplication(selectedShop) ? (
+              <p className="px-6 py-2 text-xs text-muted-foreground">
+                Notes: hire@leavalleycycles.demo is not a separate shop.
+              </p>
+            ) : null}
+            {reviewedDetailRows.length === 0 && pendingDetailRows.length === 0 ? (
+              <div className="px-6 py-10 text-center text-sm text-muted-foreground">
+                No listings yet for this shop. When the seller submits from Seller
+                Hub, products show under Pending products above.
+              </div>
+            ) : reviewedDetailRows.length === 0 ? (
+              <div className="px-6 py-8 text-center text-sm text-muted-foreground">
+                No approved or rejected listings yet — review Pending products above.
+              </div>
+            ) : (
+              reviewedDetailRows.map(({ product, ownerUid }) => {
+                const lb = listingBadge(product.status ?? "pending");
+                const key = `${ownerUid}-${product.id}`;
+                return (
+                  <div key={key} className="space-y-3 px-5 py-4">
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{product.name}</span>
+                          <Badge className={lb.className}>{lb.label}</Badge>
+                          <Badge
+                            variant="secondary"
+                            className={listingTypeBadgeClass(product.listingType)}
+                          >
+                            {listingTypeLabel(product.listingType)}
+                          </Badge>
+                          <Badge variant="outline">{product.category}</Badge>
+                        </div>
+                        <p className="mt-0.5 text-sm text-muted-foreground">
+                          £{Number(product.price || 0).toFixed(2)} · {product.stock ?? 0}{" "}
+                          {product.listingType === "service"
+                            ? "slots"
+                            : product.listingType === "rental"
+                              ? "units"
+                              : "stock"}
+                        </p>
+                      </div>
+                      {openedLea &&
+                        product.status === "approved" &&
+                        !isLeaValleyLiveBike(product) &&
+                        serverHires.some((row) => row.id === product.id) && (
+                          <div className="flex shrink-0 flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1 text-destructive"
+                              onClick={() => {
+                                if (
+                                  isLeaValleyLiveBike(product) ||
+                                  isLeaValleyHireListing(product)
+                                ) {
+                                  return;
+                                }
+                                void rejectLeaValleyHireListing(product.id)
+                                  .then((ok) => {
+                                    if (!ok) return;
+                                    setServerHires((prev) =>
+                                      prev.map((row) =>
+                                        row.id === product.id
+                                          ? { ...row, status: "rejected" }
+                                          : row
+                                      )
+                                    );
+                                  })
+                                  .catch((err) => {
+                                    console.warn(
+                                      "[admin] Hire listing was not rejected",
+                                      err
+                                    );
+                                  });
+                              }}
+                            >
+                              <XCircle className="size-3.5" />
+                              Reject
+                            </Button>
+                          </div>
+                        )}
+                    </div>
                   </div>
                 );
               })

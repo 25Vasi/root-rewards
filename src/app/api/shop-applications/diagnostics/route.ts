@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { isAdminUser } from "@/lib/admin";
 import {
   getAdminFirestore,
   getFirebaseAdminInitError,
@@ -15,6 +16,10 @@ import {
   cleanShopApplicationId,
   shopApplicationDocPath,
 } from "@/lib/shop-applications-constants";
+import {
+  findStoredShopApplication,
+  listStoredShopApplicationsDetailed,
+} from "@/lib/shop-applications-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -145,6 +150,93 @@ export async function GET(request: Request) {
     }
   }
 
+  const auth = { idToken: token };
+  const ownApplication = uidDoc
+    ? await findStoredShopApplication(
+        {
+          id: uidDoc,
+          email: verified.email,
+        },
+        auth
+      )
+    : null;
+
+  const listingsProbe = {
+    applicationFound: Boolean(ownApplication),
+    applicationId: ownApplication?.id ?? null,
+    applicationStatus: ownApplication?.status ?? null,
+    applicationPath: ownApplication
+      ? shopApplicationDocPath(ownApplication.id)
+      : shopApplicationDocPath(uidDoc),
+    listingsCount: ownApplication?.listings.length ?? 0,
+    pendingCount:
+      ownApplication?.listings.filter((row) => row.status === "pending")
+        .length ?? 0,
+    approvedCount:
+      ownApplication?.listings.filter((row) => row.status === "approved")
+        .length ?? 0,
+    rejectedCount:
+      ownApplication?.listings.filter((row) => row.status === "rejected")
+        .length ?? 0,
+    sampleListingIds: (ownApplication?.listings ?? [])
+      .slice(0, 8)
+      .map((row) => row.id),
+    canUpsertListings: ownApplication?.status === "approved",
+    writePath: "POST /api/shop-applications action=upsert-listing",
+    readPath: "GET /api/shop-applications → application.listings",
+    adminUiPath: "Admin → Sellers → [shop name] → Pending products",
+    note:
+      ownApplication?.status === "approved"
+        ? "Approved shop: Seller Hub listing submits must appear under application.listings as pending."
+        : ownApplication
+          ? "Shop application is not approved yet — listing upserts are rejected until Admin approves the shop."
+          : "No shopApplications doc found for this uid/email. Finish Become a seller first.",
+  };
+
+  let adminListingsSummary: {
+    applicationsTotal: number;
+    withListings: number;
+    pendingListings: number;
+    backend: string;
+    error: string | null;
+    sample: {
+      id: string;
+      shopName: string;
+      status: string;
+      listingsCount: number;
+      pendingCount: number;
+    }[];
+  } | null = null;
+
+  if (isAdminUser(verified.email)) {
+    const listed = await listStoredShopApplicationsDetailed(auth);
+    const apps = listed.applications.filter(
+      (row) => !row.id.startsWith("studio-product-")
+    );
+    adminListingsSummary = {
+      applicationsTotal: apps.length,
+      withListings: apps.filter((row) => row.listings.length > 0).length,
+      pendingListings: apps.reduce(
+        (sum, row) =>
+          sum + row.listings.filter((item) => item.status === "pending").length,
+        0
+      ),
+      backend: listed.backend,
+      error: listed.error?.message ?? null,
+      sample: apps
+        .filter((row) => row.listings.length > 0)
+        .slice(0, 12)
+        .map((row) => ({
+          id: row.id,
+          shopName: row.shopName,
+          status: row.status,
+          listingsCount: row.listings.length,
+          pendingCount: row.listings.filter((item) => item.status === "pending")
+            .length,
+        })),
+    };
+  }
+
   const body = {
     ok: true,
     collection: SHOP_APPLICATIONS_COLLECTION,
@@ -162,12 +254,12 @@ export async function GET(request: Request) {
       initOk: Boolean(adminDb),
       initError: adminInitError,
       preferred: true,
-      note: "When FIREBASE_SERVICE_ACCOUNT is set and healthy, creates bypass security rules.",
+      note: "When FIREBASE_SERVICE_ACCOUNT is set and healthy, creates and listing updates bypass security rules.",
     },
     restFallback: {
       available: Boolean(projectId),
       omitsApiKeyWhenBearerPresent: true,
-      note: "Authenticated REST uses Authorization: Bearer <ID token> and omits the browser API key.",
+      note: "Authenticated REST uses Authorization: Bearer <ID token> and omits the browser API key. Listing updates need deployed rules with the listings allow clause (or Admin SDK).",
     },
     envVarsPresent: envPresent([
       "FIREBASE_SERVICE_ACCOUNT",
@@ -180,6 +272,8 @@ export async function GET(request: Request) {
       "RESEND_API_KEY",
     ]),
     dryCheck,
+    listings: listingsProbe,
+    adminListingsSummary,
     createFieldAllowlist: [
       "shopName",
       "sellerType",
@@ -194,7 +288,7 @@ export async function GET(request: Request) {
       "uid",
     ],
     note:
-      "Uid-keyed creates omit the uid field (doc id is the lowercased auth uid). Deploy rules with npm run deploy:rules after merging.",
+      "Uid-keyed creates omit the uid field (doc id is the lowercased auth uid). Deploy rules with npm run deploy:rules after merging. Listing submits require an approved shop + FIREBASE_SERVICE_ACCOUNT (preferred) or REST rules that allow owner listings updates.",
     rulesDeploy: "firebase deploy --only firestore:rules (npm run deploy:rules)",
   };
 
@@ -205,6 +299,9 @@ export async function GET(request: Request) {
     adminInitOk: body.adminSdk.initOk,
     projectId: body.projectId,
     dryCheckAllowed: dryCheck.allowed,
+    listingsCount: listingsProbe.listingsCount,
+    pendingListings: listingsProbe.pendingCount,
+    applicationStatus: listingsProbe.applicationStatus,
   });
 
   return NextResponse.json(body, { headers: noStore });

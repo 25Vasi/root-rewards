@@ -350,9 +350,14 @@ export async function POST(request: Request) {
       );
     }
 
-    // Sellers may only create/update pending or auto-approved rows — never reject.
+    // New listings always Pending for Admin review. Seller clients must not
+    // self-approve via trusted auto-approve. Edits of already-reviewed rows keep
+    // the Admin decision (approved/rejected) so marketplace stays stable.
+    const prior = resolved.listings.find((row) => row.id === listing.id);
     const safeStatus =
-      listing.status === "approved" ? "approved" : "pending";
+      prior?.status === "approved" || prior?.status === "rejected"
+        ? prior.status
+        : "pending";
 
     logSellerApplication("listing attempt", {
       uid: verified.uid,
@@ -360,6 +365,7 @@ export async function POST(request: Request) {
       applicationId: resolved.id,
       listingId: listing.id,
       status: safeStatus,
+      priorStatus: prior?.status ?? null,
     });
 
     const save = await upsertStoredShopListing(
@@ -374,7 +380,7 @@ export async function POST(request: Request) {
         stock: listing.stock,
       },
       auth,
-      { requireApprovedShop: true }
+      { requireApprovedShop: true, verifyReadAfterWrite: true }
     );
     if (!save.listing || !save.application) {
       const fields = errorJsonFields(

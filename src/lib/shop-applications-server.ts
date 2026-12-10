@@ -2083,9 +2083,10 @@ export async function upsertStoredShopListing(
   applicationId: string,
   listingInput: ShopListingInput,
   auth?: ShopApplicationAuth | null,
-  opts?: { requireApprovedShop?: boolean }
+  opts?: { requireApprovedShop?: boolean; verifyReadAfterWrite?: boolean }
 ): Promise<UpsertShopListingResult> {
   const requireApproved = opts?.requireApprovedShop !== false;
+  const verifyRead = opts?.verifyReadAfterWrite === true;
   const listing = normalizeStoredShopListing(listingInput);
   if (!listing) {
     return {
@@ -2129,7 +2130,17 @@ export async function upsertStoredShopListing(
     };
   }
 
-  const listings = mergeListingIntoRows(existing.listings, listing);
+  // New rows are always pending for Admin; keep prior review decision on edit.
+  const prior = existing.listings.find((row) => row.id === listing.id);
+  const enforced: StoredShopListing = {
+    ...listing,
+    status:
+      prior?.status === "approved" || prior?.status === "rejected"
+        ? prior.status
+        : "pending",
+  };
+
+  const listings = mergeListingIntoRows(existing.listings, enforced);
   const nextApplication: StoredShopApplication = { ...existing, listings };
   const cfgError = firestoreConfigError(auth);
   if (cfgError && !getAdminFirestore() && !buildRestEndpoints(auth)) {
@@ -2141,6 +2152,41 @@ export async function upsertStoredShopListing(
     };
   }
 
+  const confirmListingVisible = async (
+    backend: "admin" | "rest"
+  ): Promise<UpsertShopListingResult | null> => {
+    if (!verifyRead) return null;
+    const refreshed = await readStoredShopApplication(existing.id, auth);
+    const found = refreshed?.listings.find((row) => row.id === enforced.id);
+    if (found) {
+      return {
+        application: refreshed,
+        listing: found,
+        backend,
+      };
+    }
+    console.error("[seller-listing] upsert verify failed", {
+      applicationId: existing.id,
+      listingId: enforced.id,
+      backend,
+      listingsCount: refreshed?.listings.length ?? 0,
+    });
+    return {
+      application: null,
+      listing: null,
+      backend,
+      error: enrichSaveError(
+        {
+          code: "write_failed",
+          reason: "write_failed",
+          message:
+            "Listing write did not stick in Firestore (read-after-write missed the row). Check FIREBASE_SERVICE_ACCOUNT and deploy:rules.",
+        },
+        { docId: existing.id, auth, backend }
+      ),
+    };
+  };
+
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
@@ -2150,13 +2196,15 @@ export async function upsertStoredShopListing(
         .update({ listings });
       console.info("[seller-listing] upsert succeeded", {
         applicationId: existing.id,
-        listingId: listing.id,
-        status: listing.status,
+        listingId: enforced.id,
+        status: enforced.status,
         backend: "admin",
       });
+      const verified = await confirmListingVisible("admin");
+      if (verified) return verified;
       return {
         application: nextApplication,
-        listing,
+        listing: enforced,
         backend: "admin",
       };
     } catch (err) {
@@ -2233,13 +2281,15 @@ export async function upsertStoredShopListing(
   }
   console.info("[seller-listing] upsert succeeded", {
     applicationId: existing.id,
-    listingId: listing.id,
-    status: listing.status,
+    listingId: enforced.id,
+    status: enforced.status,
     backend: "rest",
   });
+  const verified = await confirmListingVisible("rest");
+  if (verified) return verified;
   return {
     application: nextApplication,
-    listing,
+    listing: enforced,
     backend: "rest",
   };
 }
