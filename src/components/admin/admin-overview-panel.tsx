@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  CheckCircle2,
   Download,
   Flag,
   HeartHandshake,
+  ShoppingBag,
   Store,
   TreePine,
   Users,
@@ -27,6 +29,7 @@ import { useSeller } from "@/contexts/seller-context";
 import {
   buildShopsForAdmin,
   pendingOnAdminShops,
+  summarizePendingAdminListings,
   watchShopApplications,
   type AdminShopApplication,
 } from "@/lib/admin-seller-shops";
@@ -172,6 +175,11 @@ export function AdminOverviewPanel({ onNavigate }: AdminOverviewPanelProps) {
     return pendingOnAdminShops(shops);
   }, [allSellers, shopApplications, applicationsReady]);
 
+  const pendingListingsAlert = useMemo(
+    () => summarizePendingAdminListings(pendingQueue.products),
+    [pendingQueue.products]
+  );
+
   const pendingTarget =
     pendingQueue.products[0]?.seller.uid ?? pendingQueue.shops[0]?.uid ?? null;
 
@@ -292,6 +300,49 @@ export function AdminOverviewPanel({ onNavigate }: AdminOverviewPanelProps) {
         <p className="text-xs text-muted-foreground" role="status">
           {exportNote}
         </p>
+      ) : null}
+
+      {applicationsReady ? (
+        pendingListingsAlert.total > 0 ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col gap-3 rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-3.5 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-200/60 text-amber-950">
+                <ShoppingBag className="size-4" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <p className="font-medium">{pendingListingsAlert.headline}</p>
+                <p className="text-amber-900/85">
+                  Open Admin → Sellers to Approve or Reject.
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              className="h-11 shrink-0 sm:h-9"
+              onClick={() =>
+                onNavigate(
+                  "sellers",
+                  pendingQueue.products[0]?.seller.uid ?? null
+                )
+              }
+            >
+              Review on Sellers
+            </Button>
+          </div>
+        ) : (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-start gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-950"
+          >
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-800" />
+            <p>{pendingListingsAlert.emptyHeadline}</p>
+          </div>
+        )
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

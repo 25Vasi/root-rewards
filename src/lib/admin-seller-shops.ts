@@ -545,6 +545,50 @@ export function pendingOnAdminShops(shops: SellerProfile[]): {
   };
 }
 
+export type PendingListingsAlertSummary = {
+  total: number;
+  products: number;
+  services: number;
+  /** Human-readable headline for Admin Overview (pluralised). */
+  headline: string;
+  /** Calm empty-state copy when nothing is waiting. */
+  emptyHeadline: string;
+};
+
+function countPhrase(count: number, singular: string, plural: string) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/**
+ * Overview banner copy for pending seller listings.
+ * Counts match `pendingOnAdminShops(...).products` (Admin → Sellers queue).
+ */
+export function summarizePendingAdminListings(
+  pending: AdminPendingProduct[]
+): PendingListingsAlertSummary {
+  let products = 0;
+  let services = 0;
+  for (const row of pending) {
+    if (row.product.listingType === "service") services += 1;
+    else products += 1;
+  }
+  const total = products + services;
+  const emptyHeadline = "All caught up — no listings waiting for approval";
+
+  let headline = emptyHeadline;
+  if (total > 0) {
+    if (products > 0 && services > 0) {
+      headline = `${countPhrase(products, "product", "products")} and ${countPhrase(services, "service", "services")} waiting for approval`;
+    } else if (services > 0) {
+      headline = `${countPhrase(services, "service", "services")} waiting for approval`;
+    } else {
+      headline = `${countPhrase(products, "listing", "listings")} waiting for approval`;
+    }
+  }
+
+  return { total, products, services, headline, emptyHeadline };
+}
+
 /** The approved Studio shop Admin already lists. Does not read the marketplace catalog. */
 export async function loadApprovedStudioShop(): Promise<SellerProfile | null> {
   let applications: AdminShopApplication[] = [];
