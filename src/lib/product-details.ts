@@ -40,6 +40,13 @@ export function hasProductSpecs(p: {
   duration?: string;
   deliveryMode?: string;
   availabilityNote?: string;
+  deliveryNote?: string;
+  whatsIncluded?: string;
+  requirements?: string;
+  groupSize?: string;
+  condition?: string;
+  hirePeriod?: string;
+  depositAmount?: number;
   listingType?: string;
 }): boolean {
   return Boolean(
@@ -51,7 +58,14 @@ export function hasProductSpecs(p: {
       (p.sizeChart && p.sizeChart.rows.length > 0) ||
       p.duration ||
       p.deliveryMode ||
-      p.availabilityNote
+      p.availabilityNote ||
+      p.deliveryNote ||
+      p.whatsIncluded ||
+      p.requirements ||
+      p.groupSize ||
+      p.condition ||
+      p.hirePeriod ||
+      (p.depositAmount != null && p.depositAmount > 0)
   );
 }
 

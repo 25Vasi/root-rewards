@@ -74,6 +74,35 @@ export type ProviderType = "company" | "self_employed";
 
 export type ServiceDeliveryMode = "in_person" | "remote" | "hybrid";
 
+/** Hire price period for rental listings */
+export type HirePeriodUnit = "hour" | "day" | "week";
+
+/** Pickup / delivery option for hire listings */
+export type PickupDeliveryOption = "pickup" | "delivery" | "both";
+
+/** One-off bookable date/time (services). */
+export interface BookableSlot {
+  date?: string;
+  time?: string;
+  capacity?: number;
+}
+
+/** Weekly availability pattern (services). */
+export interface WeeklyAvailability {
+  days: string[];
+  startTime?: string;
+  endTime?: string;
+  capacity?: number;
+}
+
+/**
+ * Simple bookable structure — either explicit slots or a weekly pattern.
+ * Not a live calendar; partner still confirms.
+ */
+export type BookableSlots =
+  | { mode: "slots"; slots: BookableSlot[] }
+  | { mode: "weekly"; weekly: WeeklyAvailability };
+
 /**
  * Admin form listing kind — maps to listingType + commerceType on save.
  * Kept separate so the UI can show four clear options.
@@ -120,7 +149,7 @@ export interface SellerProduct {
   imageUrl?: string;
   /** Extra gallery frames for Etsy-style detail */
   gallery?: string[];
-  /** Materials & origin storytelling (products) or “what’s included” (services) */
+  /** Materials & origin storytelling (products) */
   materials?: string;
   madeIn?: string;
   careNotes?: string;
@@ -134,6 +163,12 @@ export interface SellerProduct {
   duration?: string;
   /** Rental hire window e.g. "per day", "per weekend" */
   hirePeriod?: string;
+  /** Hire price period unit (hour / day / week) */
+  hirePeriodUnit?: HirePeriodUnit;
+  /** Minimum hire length in period units */
+  minHirePeriods?: number;
+  /** Maximum hire length in period units */
+  maxHirePeriods?: number;
   /** Seller-written hire terms. Empty keeps the Lea Valley lines on Pay. */
   hireTerms?: string;
   /** Price unit note e.g. "per day" — shown with £ amount */
@@ -142,8 +177,24 @@ export interface SellerProduct {
   bookingNote?: string;
   /** How the service is delivered */
   deliveryMode?: ServiceDeliveryMode;
+  /** Location or meeting-link note for the delivery mode */
+  deliveryNote?: string;
   /** Booking / availability note */
   availabilityNote?: string;
+  /** What’s included (services / hire) */
+  whatsIncluded?: string;
+  /** Requirements / what to bring (services) */
+  requirements?: string;
+  /** Group size hint e.g. "1–6" */
+  groupSize?: string;
+  /** Simple bookable slots or weekly pattern (services) */
+  bookableSlots?: BookableSlots;
+  /** Optional hire deposit (£) */
+  depositAmount?: number;
+  /** Pickup / delivery for hire */
+  pickupDelivery?: PickupDeliveryOption;
+  /** Hire item condition */
+  condition?: string;
   /** Optional vehicle fitment (parts / accessories) */
   vehicleMake?: string;
   vehicleModel?: string;
@@ -342,6 +393,8 @@ export interface Product {
   sizeChart?: SizeChart;
   duration?: string;
   deliveryMode?: ServiceDeliveryMode;
+  /** Location or meeting-link note for the delivery mode */
+  deliveryNote?: string;
   availabilityNote?: string;
   /** Service / rental provider */
   providerType?: ProviderType;
@@ -350,6 +403,12 @@ export interface Product {
   areaServed?: string;
   /** Rental hire window e.g. "weekend" / "per day" */
   hirePeriod?: string;
+  /** Hire price period unit (hour / day / week) */
+  hirePeriodUnit?: HirePeriodUnit;
+  /** Minimum hire length in period units */
+  minHirePeriods?: number;
+  /** Maximum hire length in period units */
+  maxHirePeriods?: number;
   /** Seller-written hire terms shown on the listing and on Pay. */
   hireTerms?: string;
   /** Unit label shown after price e.g. "per visit" */
@@ -363,6 +422,16 @@ export interface Product {
   depositAmount?: number;
   whatsIncluded?: string;
   whatsNotIncluded?: string;
+  /** Requirements / what to bring (services) */
+  requirements?: string;
+  /** Group size hint e.g. "1–6" */
+  groupSize?: string;
+  /** Simple bookable slots or weekly pattern (services) */
+  bookableSlots?: BookableSlots;
+  /** Pickup / delivery for hire */
+  pickupDelivery?: PickupDeliveryOption;
+  /** Hire item condition */
+  condition?: string;
 }
 
 export interface AffiliateStats {

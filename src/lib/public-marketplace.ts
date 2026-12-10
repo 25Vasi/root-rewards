@@ -6,7 +6,15 @@
 
 import { resolvePublicListingImage } from "@/lib/listing-photo-validation";
 import { dedupeShopsBySellerIdentity } from "@/lib/shop-dedupe";
-import type { Product, SellerProduct, SellerProfile } from "@/types";
+import type {
+  BookableSlots,
+  HirePeriodUnit,
+  PickupDeliveryOption,
+  Product,
+  SellerProduct,
+  SellerProfile,
+  ServiceDeliveryMode,
+} from "@/types";
 
 export type PublicMarketplaceListing = {
   id: string;
@@ -23,6 +31,30 @@ export type PublicMarketplaceListing = {
   tags?: string[];
   ecoScore?: number;
   madeIn?: string;
+  careNotes?: string;
+  dimensions?: string;
+  fitGuide?: string;
+  duration?: string;
+  hirePeriod?: string;
+  hirePeriodUnit?: HirePeriodUnit;
+  minHirePeriods?: number;
+  maxHirePeriods?: number;
+  hireTerms?: string;
+  priceNote?: string;
+  deliveryMode?: ServiceDeliveryMode;
+  deliveryNote?: string;
+  availabilityNote?: string;
+  whatsIncluded?: string;
+  requirements?: string;
+  groupSize?: string;
+  bookableSlots?: BookableSlots;
+  depositAmount?: number;
+  pickupDelivery?: PickupDeliveryOption;
+  condition?: string;
+  vehicleMake?: string;
+  vehicleModel?: string;
+  vehicleYear?: string;
+  oemNote?: string;
 };
 
 export type PublicMarketplaceShop = {
@@ -49,23 +81,81 @@ type ApplicationLike = {
   slug?: string;
   email?: string;
   status: string;
-  listings?: {
-    id: string;
-    name: string;
-    price: number;
-    category: string;
-    listingType: "product" | "service" | "rental";
-    status: string;
-    stock: number;
-    imageUrl?: string;
-    description?: string;
-    subtitle?: string;
-    materials?: string;
-    tags?: string[];
-    ecoScore?: number;
-    madeIn?: string;
-  }[];
+  listings?: Array<
+    Omit<PublicMarketplaceListing, "status"> & { status: string }
+  >;
 };
+
+function pickOptionalString(value?: string): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function publicListingDetails(
+  row: NonNullable<ApplicationLike["listings"]>[number]
+): Partial<PublicMarketplaceListing> {
+  return {
+    ...(pickOptionalString(row.imageUrl) ? { imageUrl: row.imageUrl!.trim() } : {}),
+    ...(pickOptionalString(row.description)
+      ? { description: row.description!.trim() }
+      : {}),
+    ...(pickOptionalString(row.subtitle) ? { subtitle: row.subtitle!.trim() } : {}),
+    ...(pickOptionalString(row.materials) ? { materials: row.materials!.trim() } : {}),
+    ...(row.tags?.length ? { tags: row.tags } : {}),
+    ...(typeof row.ecoScore === "number" && row.ecoScore > 0
+      ? { ecoScore: row.ecoScore }
+      : {}),
+    ...(pickOptionalString(row.madeIn) ? { madeIn: row.madeIn!.trim() } : {}),
+    ...(pickOptionalString(row.careNotes) ? { careNotes: row.careNotes!.trim() } : {}),
+    ...(pickOptionalString(row.dimensions)
+      ? { dimensions: row.dimensions!.trim() }
+      : {}),
+    ...(pickOptionalString(row.fitGuide) ? { fitGuide: row.fitGuide!.trim() } : {}),
+    ...(pickOptionalString(row.duration) ? { duration: row.duration!.trim() } : {}),
+    ...(pickOptionalString(row.hirePeriod)
+      ? { hirePeriod: row.hirePeriod!.trim() }
+      : {}),
+    ...(row.hirePeriodUnit ? { hirePeriodUnit: row.hirePeriodUnit } : {}),
+    ...(typeof row.minHirePeriods === "number"
+      ? { minHirePeriods: row.minHirePeriods }
+      : {}),
+    ...(typeof row.maxHirePeriods === "number"
+      ? { maxHirePeriods: row.maxHirePeriods }
+      : {}),
+    ...(pickOptionalString(row.hireTerms) ? { hireTerms: row.hireTerms!.trim() } : {}),
+    ...(pickOptionalString(row.priceNote) ? { priceNote: row.priceNote!.trim() } : {}),
+    ...(row.deliveryMode ? { deliveryMode: row.deliveryMode } : {}),
+    ...(pickOptionalString(row.deliveryNote)
+      ? { deliveryNote: row.deliveryNote!.trim() }
+      : {}),
+    ...(pickOptionalString(row.availabilityNote)
+      ? { availabilityNote: row.availabilityNote!.trim() }
+      : {}),
+    ...(pickOptionalString(row.whatsIncluded)
+      ? { whatsIncluded: row.whatsIncluded!.trim() }
+      : {}),
+    ...(pickOptionalString(row.requirements)
+      ? { requirements: row.requirements!.trim() }
+      : {}),
+    ...(pickOptionalString(row.groupSize) ? { groupSize: row.groupSize!.trim() } : {}),
+    ...(row.bookableSlots ? { bookableSlots: row.bookableSlots } : {}),
+    ...(typeof row.depositAmount === "number"
+      ? { depositAmount: row.depositAmount }
+      : {}),
+    ...(row.pickupDelivery ? { pickupDelivery: row.pickupDelivery } : {}),
+    ...(pickOptionalString(row.condition) ? { condition: row.condition!.trim() } : {}),
+    ...(pickOptionalString(row.vehicleMake)
+      ? { vehicleMake: row.vehicleMake!.trim() }
+      : {}),
+    ...(pickOptionalString(row.vehicleModel)
+      ? { vehicleModel: row.vehicleModel!.trim() }
+      : {}),
+    ...(pickOptionalString(row.vehicleYear)
+      ? { vehicleYear: row.vehicleYear!.trim() }
+      : {}),
+    ...(pickOptionalString(row.oemNote) ? { oemNote: row.oemNote!.trim() } : {}),
+  };
+}
 
 function listingHeroImage(listing: {
   imageUrl?: string;
@@ -96,17 +186,7 @@ export function publicShopsFromApplications(
           listingType: row.listingType,
           status: "approved",
           stock: row.stock,
-          ...(row.imageUrl?.trim() ? { imageUrl: row.imageUrl.trim() } : {}),
-          ...(row.description?.trim()
-            ? { description: row.description.trim() }
-            : {}),
-          ...(row.subtitle?.trim() ? { subtitle: row.subtitle.trim() } : {}),
-          ...(row.materials?.trim() ? { materials: row.materials.trim() } : {}),
-          ...(row.tags?.length ? { tags: row.tags } : {}),
-          ...(typeof row.ecoScore === "number" && row.ecoScore > 0
-            ? { ecoScore: row.ecoScore }
-            : {}),
-          ...(row.madeIn?.trim() ? { madeIn: row.madeIn.trim() } : {}),
+          ...publicListingDetails(row),
         })
       );
     if (listings.length === 0) continue;
@@ -161,6 +241,30 @@ export function publicShopToSellerProfile(
         imageUrl: listing.imageUrl,
         materials: listing.materials,
         madeIn: listing.madeIn,
+        careNotes: listing.careNotes,
+        dimensions: listing.dimensions,
+        fitGuide: listing.fitGuide,
+        duration: listing.duration,
+        hirePeriod: listing.hirePeriod,
+        hirePeriodUnit: listing.hirePeriodUnit,
+        minHirePeriods: listing.minHirePeriods,
+        maxHirePeriods: listing.maxHirePeriods,
+        hireTerms: listing.hireTerms,
+        priceNote: listing.priceNote,
+        deliveryMode: listing.deliveryMode,
+        deliveryNote: listing.deliveryNote,
+        availabilityNote: listing.availabilityNote,
+        whatsIncluded: listing.whatsIncluded,
+        requirements: listing.requirements,
+        groupSize: listing.groupSize,
+        bookableSlots: listing.bookableSlots,
+        depositAmount: listing.depositAmount,
+        pickupDelivery: listing.pickupDelivery,
+        condition: listing.condition,
+        vehicleMake: listing.vehicleMake,
+        vehicleModel: listing.vehicleModel,
+        vehicleYear: listing.vehicleYear,
+        oemNote: listing.oemNote,
         views: 0,
         sales: 0,
         createdAt: new Date().toISOString(),
@@ -212,8 +316,40 @@ export function publicListingToMarketplaceProduct(
     materials: listing.materials,
     tags: listing.tags,
     madeIn: listing.madeIn,
+    careNotes: listing.careNotes,
+    dimensions: listing.dimensions,
+    fitGuide: listing.fitGuide,
+    duration: listing.duration,
+    hirePeriod: listing.hirePeriod,
+    hirePeriodUnit: listing.hirePeriodUnit,
+    minHirePeriods: listing.minHirePeriods,
+    maxHirePeriods: listing.maxHirePeriods,
+    hireTerms: listing.hireTerms,
+    priceNote: listing.priceNote,
+    deliveryMode: listing.deliveryMode,
+    deliveryNote: listing.deliveryNote,
+    availabilityNote: listing.availabilityNote,
+    whatsIncluded:
+      listing.whatsIncluded ||
+      (listingType === "service" || listingType === "rental"
+        ? listing.materials
+        : undefined),
+    requirements: listing.requirements,
+    groupSize: listing.groupSize,
+    bookableSlots: listing.bookableSlots,
+    depositAmount: listing.depositAmount,
+    pickupDelivery: listing.pickupDelivery,
+    condition: listing.condition,
+    vehicleMake: listing.vehicleMake,
+    vehicleModel: listing.vehicleModel,
+    vehicleYear: listing.vehicleYear,
+    oemNote: listing.oemNote,
     providerType: isSolo ? "self_employed" : "company",
     providerName: shop.companyName || shop.shopName,
+    areaServed:
+      listingType === "service"
+        ? listing.deliveryNote || listing.madeIn
+        : undefined,
   };
 }
 

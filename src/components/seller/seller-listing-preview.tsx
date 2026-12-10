@@ -11,8 +11,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { listingTypeLabel } from "@/lib/listing-categories";
-import type { ListingType } from "@/types";
+import {
+  DELIVERY_MODE_LABELS,
+  listingTypeLabel,
+} from "@/lib/listing-categories";
+import {
+  HIRE_PERIOD_UNIT_LABELS,
+  hirePeriodLabel,
+} from "@/lib/listing-type-fields";
+import type { HirePeriodUnit, ListingType, ServiceDeliveryMode } from "@/types";
 
 export type SellerListingPreviewProps = {
   listingType: ListingType;
@@ -28,6 +35,12 @@ export type SellerListingPreviewProps = {
   vehicleMake?: string;
   vehicleModel?: string;
   oemNote?: string;
+  stock?: string;
+  duration?: string;
+  deliveryMode?: ServiceDeliveryMode;
+  whatsIncluded?: string;
+  hirePeriodUnit?: HirePeriodUnit;
+  unitsAvailable?: string;
 };
 
 /**
@@ -47,6 +60,12 @@ export function SellerListingPreview({
   vehicleMake,
   vehicleModel,
   oemNote,
+  stock,
+  duration,
+  deliveryMode,
+  whatsIncluded,
+  hirePeriodUnit,
+  unitsAvailable,
 }: SellerListingPreviewProps) {
   const title = name.trim() || "Your listing title";
   const blurb =
@@ -54,39 +73,106 @@ export function SellerListingPreview({
     subtitle?.trim() ||
     "Description will show here as shoppers see it.";
   const priceNum = Number(price);
-  const priceLabel = Number.isFinite(priceNum) && price.trim()
-    ? `£${priceNum.toFixed(2)}`
-    : "£—";
+  const priceReady = Number.isFinite(priceNum) && price.trim();
   const eco = Math.min(100, Math.max(0, Number(ecoScore) || 0));
-  const isServiceOrHire =
-    listingType === "service" || listingType === "rental";
+  const isService = listingType === "service";
+  const isHire = listingType === "rental";
+  const isServiceOrHire = isService || isHire;
+
+  const priceLabel = !priceReady
+    ? "£—"
+    : isService
+      ? `from £${priceNum.toFixed(2)}`
+      : isHire
+        ? `£${priceNum.toFixed(2)} ${hirePeriodLabel(hirePeriodUnit)}`
+        : `£${priceNum.toFixed(2)}`;
 
   const materialChip = materials?.trim();
+  const includedChip = whatsIncluded?.trim();
   const originChip = madeIn?.trim();
   const fitment = [vehicleMake?.trim(), vehicleModel?.trim()]
     .filter(Boolean)
     .join(" ");
   const oemChip = oemNote?.trim();
+  const durationChip = duration?.trim();
+  const deliveryChip =
+    deliveryMode && DELIVERY_MODE_LABELS[deliveryMode]
+      ? DELIVERY_MODE_LABELS[deliveryMode]
+      : null;
+  const stockNum = Number(stock);
+  const unitsNum = Number(unitsAvailable);
+  const stockChip =
+    !isServiceOrHire && Number.isFinite(stockNum) && stock?.trim()
+      ? `${Math.max(0, Math.round(stockNum))} in stock`
+      : null;
+  const unitsChip =
+    isHire && Number.isFinite(unitsNum) && unitsAvailable?.trim()
+      ? `${Math.max(0, Math.round(unitsNum))} available`
+      : null;
+  const hireUnitChip =
+    isHire && hirePeriodUnit
+      ? HIRE_PERIOD_UNIT_LABELS[hirePeriodUnit]
+      : null;
 
-  const detailChips = [
-    materialChip
-      ? {
-          key: "materials",
-          label:
-            materialChip.length > 28
-              ? `${materialChip.slice(0, 26)}…`
-              : materialChip,
-        }
-      : null,
-    originChip ? { key: "origin", label: originChip } : null,
-    fitment ? { key: "fitment", label: fitment } : null,
-    oemChip
-      ? {
-          key: "oem",
-          label: oemChip.length > 22 ? `OEM ${oemChip.slice(0, 18)}…` : `OEM ${oemChip}`,
-        }
-      : null,
-  ].filter(Boolean) as { key: string; label: string }[];
+  const detailChips = (
+    isService
+      ? [
+          durationChip
+            ? { key: "duration", label: durationChip }
+            : null,
+          deliveryChip
+            ? { key: "delivery", label: deliveryChip }
+            : null,
+          includedChip
+            ? {
+                key: "included",
+                label:
+                  includedChip.length > 28
+                    ? `${includedChip.slice(0, 26)}…`
+                    : includedChip,
+              }
+            : null,
+        ]
+      : isHire
+        ? [
+            hireUnitChip
+              ? { key: "unit", label: hireUnitChip }
+              : null,
+            unitsChip ? { key: "units", label: unitsChip } : null,
+            includedChip
+              ? {
+                  key: "included",
+                  label:
+                    includedChip.length > 28
+                      ? `${includedChip.slice(0, 26)}…`
+                      : includedChip,
+                }
+              : null,
+          ]
+        : [
+            materialChip
+              ? {
+                  key: "materials",
+                  label:
+                    materialChip.length > 28
+                      ? `${materialChip.slice(0, 26)}…`
+                      : materialChip,
+                }
+              : null,
+            originChip ? { key: "origin", label: originChip } : null,
+            fitment ? { key: "fitment", label: fitment } : null,
+            oemChip
+              ? {
+                  key: "oem",
+                  label:
+                    oemChip.length > 22
+                      ? `OEM ${oemChip.slice(0, 18)}…`
+                      : `OEM ${oemChip}`,
+                }
+              : null,
+            stockChip ? { key: "stock", label: stockChip } : null,
+          ]
+  ).filter(Boolean) as { key: string; label: string }[];
 
   return (
     <div className="sm:col-span-2">

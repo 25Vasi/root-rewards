@@ -28,7 +28,12 @@ import {
   BecomeSellerHero,
 } from "@/components/seller/become-seller-application";
 import { SellerAccountControls } from "@/components/seller/seller-account-controls";
-import { SellerListingForm } from "@/components/seller/seller-listing-form";
+import {
+  bookableFormFromSlots,
+  bookableSlotsFromForm,
+  SellerListingForm,
+  type SellerListingFormState,
+} from "@/components/seller/seller-listing-form";
 import {
   listingPhotosFromProduct,
   type ListingPhoto,
@@ -50,17 +55,17 @@ import {
 } from "@/contexts/seller-context";
 import { buildLoginHref, buildRegisterHref } from "@/lib/auth-redirect";
 import type {
+  HirePeriodUnit,
   ListingType,
+  PickupDeliveryOption,
   ProductApprovalStatus,
   SellerProduct,
   SellerType,
-  ServiceDeliveryMode,
 } from "@/types";
 import {
   PRODUCT_CATEGORIES,
   defaultCategoryFor,
   isApparelCategory,
-  isVehicleCategory,
   listingTypeLabel,
 } from "@/lib/listing-categories";
 import {
@@ -69,6 +74,12 @@ import {
   validateListingPhotoDataUrl,
   validateListingPhotoFile,
 } from "@/lib/listing-photo-validation";
+import {
+  isHirePeriodUnit,
+  isPickupDeliveryOption,
+  sanitizeListingDetailsForType,
+  validateListingRequiredFields,
+} from "@/lib/listing-type-fields";
 import { getCause } from "@/lib/causes";
 import {
   hireRequestOverlapsConfirmed,
@@ -124,13 +135,13 @@ const CSV_HEADERS = [
   "stock",
 ] as const;
 
-const emptyForm = {
-  listingType: "product" as ListingType,
+const emptyForm: SellerListingFormState = {
+  listingType: "product",
   name: "",
   subtitle: "",
   description: "",
   category: "Kitchen",
-  tags: [] as string[],
+  tags: [],
   tagInput: "",
   price: "",
   ecoScore: "90",
@@ -144,8 +155,24 @@ const emptyForm = {
   sizeChartNote: "",
   duration: "",
   hireTerms: "",
-  deliveryMode: "remote" as ServiceDeliveryMode,
+  deliveryMode: "remote",
+  deliveryNote: "",
   availabilityNote: "",
+  whatsIncluded: "",
+  requirements: "",
+  groupSize: "",
+  bookableMode: "weekly",
+  bookableSlotsText: "",
+  weeklyDays: [],
+  weeklyStart: "",
+  weeklyEnd: "",
+  weeklyCapacity: "",
+  hirePeriodUnit: "day",
+  minHirePeriods: "",
+  maxHirePeriods: "",
+  depositAmount: "",
+  pickupDelivery: "pickup",
+  condition: "",
   imageUrl: "",
   vehicleMake: "",
   vehicleModel: "",
@@ -1056,6 +1083,15 @@ function SellerPageInner() {
         : product.listingType === "rental"
           ? "rental"
           : "product";
+    const bookable = bookableFormFromSlots(product.bookableSlots);
+    const hireUnit: HirePeriodUnit = isHirePeriodUnit(product.hirePeriodUnit)
+      ? product.hirePeriodUnit
+      : "day";
+    const pickup: PickupDeliveryOption = isPickupDeliveryOption(
+      product.pickupDelivery
+    )
+      ? product.pickupDelivery
+      : "pickup";
     setForm({
       listingType,
       name: product.name,
@@ -1074,10 +1110,28 @@ function SellerPageInner() {
       dimensions: product.dimensions ?? "",
       includeSizeChart: Boolean(product.sizeChart?.rows?.length),
       sizeChartNote: product.sizeChart?.note ?? "",
-      duration: product.duration ?? product.hirePeriod ?? "",
+      duration: product.duration ?? "",
       hireTerms: product.hireTerms ?? "",
       deliveryMode: product.deliveryMode ?? "remote",
+      deliveryNote: product.deliveryNote ?? "",
       availabilityNote: product.availabilityNote ?? "",
+      whatsIncluded:
+        product.whatsIncluded ??
+        (listingType === "service" || listingType === "rental"
+          ? product.materials ?? ""
+          : ""),
+      requirements: product.requirements ?? "",
+      groupSize: product.groupSize ?? "",
+      ...bookable,
+      hirePeriodUnit: hireUnit,
+      minHirePeriods:
+        product.minHirePeriods != null ? String(product.minHirePeriods) : "",
+      maxHirePeriods:
+        product.maxHirePeriods != null ? String(product.maxHirePeriods) : "",
+      depositAmount:
+        product.depositAmount != null ? String(product.depositAmount) : "",
+      pickupDelivery: pickup,
+      condition: product.condition ?? "",
       imageUrl: product.imageUrl ?? "",
       vehicleMake: product.vehicleMake ?? "",
       vehicleModel: product.vehicleModel ?? "",
@@ -1109,11 +1163,23 @@ function SellerPageInner() {
     const existing = editingId
       ? seller?.products.find((p) => p.id === editingId)
       : undefined;
-    const isService = form.listingType === "service";
-    const isRental = form.listingType === "rental";
     const isProduct = form.listingType === "product";
-    const vehicleListing = isProduct && isVehicleCategory(form.category);
     const apparelListing = isProduct && isApparelCategory(form.category);
+    const required = validateListingRequiredFields({
+      listingType: form.listingType,
+      name: form.name,
+      price: form.price,
+      description: form.description,
+      category: form.category,
+      duration: form.duration,
+      hirePeriodUnit: form.hirePeriodUnit,
+    });
+    if (!required.ok) {
+      setListingSubmitError(
+        `Please complete: ${required.missing.join(", ")}.`
+      );
+      return;
+    }
     const uploadedUrls = listingPhotos.map((p) => p.previewUrl);
     const heroImage = resolveListingHeroImage({
       uploadedUrls,
@@ -1124,6 +1190,35 @@ function SellerPageInner() {
     // so untouched edits still re-save the same gallery).
     const galleryFromPhotos =
       uploadedUrls.length > 0 ? uploadedUrls.slice(0, 4) : undefined;
+    const typed = sanitizeListingDetailsForType({
+      listingType: form.listingType,
+      category: form.category,
+      materials: form.materials,
+      madeIn: form.madeIn,
+      careNotes: form.careNotes,
+      dimensions: form.dimensions,
+      fitGuide: form.fitGuide,
+      duration: form.duration,
+      hireTerms: form.hireTerms,
+      deliveryMode: form.deliveryMode,
+      deliveryNote: form.deliveryNote,
+      availabilityNote: form.availabilityNote,
+      whatsIncluded: form.whatsIncluded,
+      requirements: form.requirements,
+      groupSize: form.groupSize,
+      bookableSlots: bookableSlotsFromForm(form),
+      hirePeriodUnit: form.hirePeriodUnit,
+      minHirePeriods: form.minHirePeriods,
+      maxHirePeriods: form.maxHirePeriods,
+      depositAmount: form.depositAmount,
+      pickupDelivery: form.pickupDelivery,
+      condition: form.condition,
+      stock: form.stock,
+      vehicleMake: form.vehicleMake,
+      vehicleModel: form.vehicleModel,
+      vehicleYear: form.vehicleYear,
+      oemNote: form.oemNote,
+    });
     const payload: Omit<SellerProduct, "id" | "createdAt"> = {
       listingType: form.listingType,
       name: form.name.trim(),
@@ -1133,40 +1228,41 @@ function SellerPageInner() {
       tags: form.tags,
       price: Number(form.price) || 0,
       ecoScore: Math.min(100, Math.max(0, Number(form.ecoScore) || 0)),
-      stock: Math.max(0, Number(form.stock) || 0),
-      materials: form.materials.trim() || undefined,
-      madeIn: form.madeIn.trim() || undefined,
-      careNotes: isProduct ? form.careNotes.trim() || undefined : undefined,
-      fitGuide: apparelListing
-        ? form.fitGuide.trim() || undefined
-        : undefined,
-      dimensions: isProduct ? form.dimensions.trim() || undefined : undefined,
+      stock: typed.stock ?? Math.max(0, Number(form.stock) || 0),
+      materials: typed.materials,
+      madeIn: typed.madeIn,
+      careNotes: typed.careNotes,
+      fitGuide: typed.fitGuide,
+      dimensions: typed.dimensions,
       sizeChart:
         apparelListing && form.includeSizeChart
           ? apparelSizeChart(form.sizeChartNote.trim() || undefined)
           : undefined,
-      duration: isService ? form.duration.trim() || undefined : undefined,
-      hirePeriod: isRental ? form.duration.trim() || undefined : undefined,
-      hireTerms: isRental ? form.hireTerms.trim() || undefined : undefined,
-      deliveryMode: isService ? form.deliveryMode : undefined,
-      availabilityNote: isService
-        ? form.availabilityNote.trim() || undefined
-        : undefined,
+      duration: typed.duration,
+      hirePeriod: typed.hirePeriod,
+      hirePeriodUnit: typed.hirePeriodUnit,
+      minHirePeriods: typed.minHirePeriods,
+      maxHirePeriods: typed.maxHirePeriods,
+      hireTerms: typed.hireTerms,
+      priceNote: typed.priceNote,
+      deliveryMode: typed.deliveryMode,
+      deliveryNote: typed.deliveryNote,
+      availabilityNote: typed.availabilityNote,
+      whatsIncluded: typed.whatsIncluded,
+      requirements: typed.requirements,
+      groupSize: typed.groupSize,
+      bookableSlots: typed.bookableSlots,
+      depositAmount: typed.depositAmount,
+      pickupDelivery: typed.pickupDelivery,
+      condition: typed.condition,
       // Uploaded photos take priority; Image URL / existing stay as fallbacks
       // so older URL-only listings keep working when sellers edit without re-upload.
       imageUrl: heroImage,
       gallery: galleryFromPhotos,
-      // Vehicle fitment only for Parts (and similar) — clear when category changes away.
-      vehicleMake: vehicleListing
-        ? form.vehicleMake.trim() || undefined
-        : undefined,
-      vehicleModel: vehicleListing
-        ? form.vehicleModel.trim() || undefined
-        : undefined,
-      vehicleYear: vehicleListing
-        ? form.vehicleYear.trim() || undefined
-        : undefined,
-      oemNote: vehicleListing ? form.oemNote.trim() || undefined : undefined,
+      vehicleMake: typed.vehicleMake,
+      vehicleModel: typed.vehicleModel,
+      vehicleYear: typed.vehicleYear,
+      oemNote: typed.oemNote,
       status: "pending",
       views: 0,
       sales: 0,

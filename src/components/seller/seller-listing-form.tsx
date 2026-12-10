@@ -1,6 +1,14 @@
 "use client";
 
-import { ChevronDown, Leaf, Tags, X } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronDown,
+  Leaf,
+  Package,
+  Tags,
+  Tent,
+  X,
+} from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 import {
@@ -16,7 +24,23 @@ import {
   isVehicleCategory,
 } from "@/lib/listing-categories";
 import { resolveListingHeroImage } from "@/lib/listing-photo-validation";
-import type { ListingType, ServiceDeliveryMode } from "@/types";
+import {
+  HIRE_PERIOD_UNITS,
+  HIRE_PERIOD_UNIT_LABELS,
+  LISTING_TYPE_SWITCHER,
+  listingMoreDetailsHint,
+  listingSubmitLabel,
+  PICKUP_DELIVERY_LABELS,
+  PICKUP_DELIVERY_OPTIONS,
+  WEEKDAY_OPTIONS,
+} from "@/lib/listing-type-fields";
+import type {
+  BookableSlots,
+  HirePeriodUnit,
+  ListingType,
+  PickupDeliveryOption,
+  ServiceDeliveryMode,
+} from "@/types";
 
 export type SellerListingFormState = {
   listingType: ListingType;
@@ -39,7 +63,23 @@ export type SellerListingFormState = {
   duration: string;
   hireTerms: string;
   deliveryMode: ServiceDeliveryMode;
+  deliveryNote: string;
   availabilityNote: string;
+  whatsIncluded: string;
+  requirements: string;
+  groupSize: string;
+  bookableMode: "slots" | "weekly";
+  bookableSlotsText: string;
+  weeklyDays: string[];
+  weeklyStart: string;
+  weeklyEnd: string;
+  weeklyCapacity: string;
+  hirePeriodUnit: HirePeriodUnit;
+  minHirePeriods: string;
+  maxHirePeriods: string;
+  depositAmount: string;
+  pickupDelivery: PickupDeliveryOption;
+  condition: string;
   imageUrl: string;
   vehicleMake: string;
   vehicleModel: string;
@@ -53,6 +93,8 @@ type VehicleFieldStash = {
   vehicleYear: string;
   oemNote: string;
 };
+
+type TypeFieldStash = Partial<SellerListingFormState>;
 
 function emptyVehicleFields(): VehicleFieldStash {
   return {
@@ -112,6 +154,116 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 const inputClass =
   "w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm";
 
+const TYPE_ICONS = {
+  package: Package,
+  calendar: CalendarDays,
+  tent: Tent,
+} as const;
+
+export function bookableSlotsFromForm(
+  form: Pick<
+    SellerListingFormState,
+    | "bookableMode"
+    | "bookableSlotsText"
+    | "weeklyDays"
+    | "weeklyStart"
+    | "weeklyEnd"
+    | "weeklyCapacity"
+  >
+): BookableSlots | undefined {
+  if (form.bookableMode === "weekly") {
+    if (
+      form.weeklyDays.length === 0 &&
+      !form.weeklyStart.trim() &&
+      !form.weeklyEnd.trim()
+    ) {
+      return undefined;
+    }
+    const capacity = Number(form.weeklyCapacity);
+    return {
+      mode: "weekly",
+      weekly: {
+        days: form.weeklyDays,
+        ...(form.weeklyStart.trim()
+          ? { startTime: form.weeklyStart.trim() }
+          : {}),
+        ...(form.weeklyEnd.trim() ? { endTime: form.weeklyEnd.trim() } : {}),
+        ...(Number.isFinite(capacity) && capacity > 0
+          ? { capacity: Math.round(capacity) }
+          : {}),
+      },
+    };
+  }
+  const lines = form.bookableSlotsText
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return undefined;
+  const slots = lines
+    .map((line) => {
+      const [datePart, timePart, capacityPart] = line
+        .split("|")
+        .map((part) => part.trim());
+      const capacity = Number(capacityPart);
+      return {
+        ...(datePart ? { date: datePart } : {}),
+        ...(timePart ? { time: timePart } : {}),
+        ...(Number.isFinite(capacity) && capacity > 0
+          ? { capacity: Math.round(capacity) }
+          : {}),
+      };
+    })
+    .filter((slot) => slot.date || slot.time);
+  return slots.length > 0 ? { mode: "slots", slots } : undefined;
+}
+
+export function bookableFormFromSlots(slots?: BookableSlots | null): Pick<
+  SellerListingFormState,
+  | "bookableMode"
+  | "bookableSlotsText"
+  | "weeklyDays"
+  | "weeklyStart"
+  | "weeklyEnd"
+  | "weeklyCapacity"
+> {
+  if (!slots) {
+    return {
+      bookableMode: "weekly",
+      bookableSlotsText: "",
+      weeklyDays: [],
+      weeklyStart: "",
+      weeklyEnd: "",
+      weeklyCapacity: "",
+    };
+  }
+  if (slots.mode === "weekly") {
+    return {
+      bookableMode: "weekly",
+      bookableSlotsText: "",
+      weeklyDays: slots.weekly.days ?? [],
+      weeklyStart: slots.weekly.startTime ?? "",
+      weeklyEnd: slots.weekly.endTime ?? "",
+      weeklyCapacity:
+        slots.weekly.capacity != null ? String(slots.weekly.capacity) : "",
+    };
+  }
+  return {
+    bookableMode: "slots",
+    bookableSlotsText: slots.slots
+      .map((slot) =>
+        [slot.date ?? "", slot.time ?? "", slot.capacity ?? ""]
+          .map((part) => String(part))
+          .join(" | ")
+          .replace(/\s+\|\s+$/, "")
+      )
+      .join("\n"),
+    weeklyDays: [],
+    weeklyStart: "",
+    weeklyEnd: "",
+    weeklyCapacity: "",
+  };
+}
+
 type SellerListingFormProps = {
   form: SellerListingFormState;
   setForm: React.Dispatch<React.SetStateAction<SellerListingFormState>>;
@@ -143,12 +295,15 @@ export function SellerListingForm({
 }: SellerListingFormProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const vehicleStashRef = useRef<VehicleFieldStash | null>(null);
+  const typeStashRef = useRef<Partial<Record<ListingType, TypeFieldStash>>>({});
 
   const showVehicleFields =
     form.listingType === "product" && isVehicleCategory(form.category);
   const showApparelFields =
     form.listingType === "product" && isApparelCategory(form.category);
-  const showProductDetails = form.listingType === "product";
+  const isProduct = form.listingType === "product";
+  const isService = form.listingType === "service";
+  const isRental = form.listingType === "rental";
 
   const previewImage = useMemo(
     () =>
@@ -159,13 +314,57 @@ export function SellerListingForm({
     [listingPhotos, form.imageUrl]
   );
 
-  const submitLabel = editingId
-    ? "Save changes"
-    : form.listingType === "service"
-      ? "List service"
-      : form.listingType === "rental"
-        ? "List hire item"
-        : "List product";
+  const submitLabel = listingSubmitLabel(form.listingType, Boolean(editingId));
+
+  function stashCurrentTypeFields(current: SellerListingFormState) {
+    const type = current.listingType;
+    if (type === "product") {
+      typeStashRef.current.product = {
+        materials: current.materials,
+        madeIn: current.madeIn,
+        careNotes: current.careNotes,
+        dimensions: current.dimensions,
+        fitGuide: current.fitGuide,
+        includeSizeChart: current.includeSizeChart,
+        sizeChartNote: current.sizeChartNote,
+        stock: current.stock,
+        vehicleMake: current.vehicleMake,
+        vehicleModel: current.vehicleModel,
+        vehicleYear: current.vehicleYear,
+        oemNote: current.oemNote,
+      };
+      return;
+    }
+    if (type === "service") {
+      typeStashRef.current.service = {
+        duration: current.duration,
+        deliveryMode: current.deliveryMode,
+        deliveryNote: current.deliveryNote,
+        availabilityNote: current.availabilityNote,
+        whatsIncluded: current.whatsIncluded,
+        requirements: current.requirements,
+        groupSize: current.groupSize,
+        bookableMode: current.bookableMode,
+        bookableSlotsText: current.bookableSlotsText,
+        weeklyDays: current.weeklyDays,
+        weeklyStart: current.weeklyStart,
+        weeklyEnd: current.weeklyEnd,
+        weeklyCapacity: current.weeklyCapacity,
+      };
+      return;
+    }
+    typeStashRef.current.rental = {
+      hirePeriodUnit: current.hirePeriodUnit,
+      minHirePeriods: current.minHirePeriods,
+      maxHirePeriods: current.maxHirePeriods,
+      stock: current.stock,
+      depositAmount: current.depositAmount,
+      hireTerms: current.hireTerms,
+      whatsIncluded: current.whatsIncluded,
+      pickupDelivery: current.pickupDelivery,
+      condition: current.condition,
+    };
+  }
 
   function applyCategoryChange(nextCategory: string) {
     setForm((f) => {
@@ -203,34 +402,52 @@ export function SellerListingForm({
 
   function applyListingTypeChange(nextType: ListingType) {
     setForm((f) => {
+      stashCurrentTypeFields(f);
       const nextCategory = defaultCategoryFor(nextType);
-      const wasVehicle =
-        f.listingType === "product" && isVehicleCategory(f.category);
-      const willBeVehicle =
-        nextType === "product" && isVehicleCategory(nextCategory);
+      const restored = typeStashRef.current[nextType] ?? {};
 
-      let vehiclePatch: Partial<SellerListingFormState> = {};
-      if (wasVehicle && !willBeVehicle) {
-        vehicleStashRef.current = {
-          vehicleMake: f.vehicleMake,
-          vehicleModel: f.vehicleModel,
-          vehicleYear: f.vehicleYear,
-          oemNote: f.oemNote,
-        };
-        vehiclePatch = emptyVehicleFields();
-      } else if (!wasVehicle && willBeVehicle && vehicleStashRef.current) {
-        vehiclePatch = { ...vehicleStashRef.current };
-      } else if (nextType !== "product") {
-        vehiclePatch = emptyVehicleFields();
-      }
+      const cleared: Partial<SellerListingFormState> = {
+        materials: "",
+        madeIn: "",
+        careNotes: "",
+        dimensions: "",
+        fitGuide: "",
+        includeSizeChart: false,
+        sizeChartNote: "",
+        duration: "",
+        hireTerms: "",
+        deliveryMode: "remote",
+        deliveryNote: "",
+        availabilityNote: "",
+        whatsIncluded: "",
+        requirements: "",
+        groupSize: "",
+        bookableMode: "weekly",
+        bookableSlotsText: "",
+        weeklyDays: [],
+        weeklyStart: "",
+        weeklyEnd: "",
+        weeklyCapacity: "",
+        hirePeriodUnit: "day",
+        minHirePeriods: "",
+        maxHirePeriods: "",
+        depositAmount: "",
+        pickupDelivery: "pickup",
+        condition: "",
+        ...emptyVehicleFields(),
+        stock: nextType === "product" ? "25" : "1",
+      };
 
       return {
         ...f,
+        ...cleared,
+        ...restored,
         listingType: nextType,
         category: nextCategory,
-        ...vehiclePatch,
-        includeSizeChart: false,
-        stock: nextType === "product" ? f.stock || "25" : "1",
+        includeSizeChart:
+          nextType === "product" && isApparelCategory(nextCategory)
+            ? Boolean(restored.includeSizeChart)
+            : false,
       };
     });
   }
@@ -248,48 +465,43 @@ export function SellerListingForm({
           </span>
         </legend>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {(
-            [
-              {
-                value: "product" as const,
-                label: "Product",
-                hint: "Physical or digital goods",
-              },
-              {
-                value: "rental" as const,
-                label: "Hire / rent",
-                hint: "Gear, kits, equipment…",
-              },
-              {
-                value: "service" as const,
-                label: "Service",
-                hint: "Legal, consulting, workshops…",
-              },
-            ] as const
-          ).map((opt) => (
-            <label
-              key={opt.value}
-              className={`cursor-pointer rounded-xl border px-3 py-3 text-sm transition-colors ${
-                form.listingType === opt.value
-                  ? "border-primary bg-primary/5 text-primary"
-                  : "border-input bg-background hover:bg-muted/40"
-              }`}
-            >
-              <input
-                type="radio"
-                name="listingType"
-                value={opt.value}
-                checked={form.listingType === opt.value}
-                onChange={() => applyListingTypeChange(opt.value)}
-                className="sr-only"
-              />
-              <span className="block font-medium">{opt.label}</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                {opt.hint}
-              </span>
-            </label>
-          ))}
+          {LISTING_TYPE_SWITCHER.map((opt) => {
+            const Icon = TYPE_ICONS[opt.icon];
+            return (
+              <label
+                key={opt.value}
+                className={`cursor-pointer rounded-xl border px-3 py-3 text-sm transition-colors ${
+                  form.listingType === opt.value
+                    ? "border-primary bg-primary/5 text-primary"
+                    : "border-input bg-background hover:bg-muted/40"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="listingType"
+                  value={opt.value}
+                  checked={form.listingType === opt.value}
+                  onChange={() => applyListingTypeChange(opt.value)}
+                  className="sr-only"
+                />
+                <span className="flex items-center gap-2 font-medium">
+                  <Icon className="size-4 shrink-0 opacity-80" aria-hidden />
+                  {opt.label}
+                </span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  {opt.hint}
+                </span>
+              </label>
+            );
+          })}
         </div>
+        <FieldHint>
+          {isService
+            ? "Services focus on duration, delivery, and booking — not stock or shipping."
+            : isRental
+              ? "Hire listings price by period and show units, deposit, and pickup options."
+              : "Products collect materials, stock, and care. Parts add vehicle fitment; Apparel adds sizing."}
+        </FieldHint>
       </fieldset>
 
       <div className="sm:col-span-2">
@@ -302,9 +514,9 @@ export function SellerListingForm({
           value={form.name}
           onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
           placeholder={
-            form.listingType === "service"
+            isService
               ? "e.g. Solo Founder Legal Hour"
-              : form.listingType === "rental"
+              : isRental
                 ? "e.g. Family Tent Weekend Hire"
                 : showVehicleFields
                   ? "e.g. Brake Pad Set — Focus Mk3"
@@ -339,7 +551,11 @@ export function SellerListingForm({
 
       <div>
         <FieldLabel htmlFor="listing-price" required>
-          Price (£)
+          {isService
+            ? "From price (£)"
+            : isRental
+              ? "Price per period (£)"
+              : "Price (£)"}
         </FieldLabel>
         <input
           id="listing-price"
@@ -352,7 +568,60 @@ export function SellerListingForm({
           placeholder="24.00"
           className={inputClass}
         />
+        {isRental ? (
+          <FieldHint>
+            Shown with the hire period unit (hour / day / week).
+          </FieldHint>
+        ) : isService ? (
+          <FieldHint>Starting price clients see on the Marketplace card.</FieldHint>
+        ) : null}
       </div>
+
+      {isRental ? (
+        <div>
+          <FieldLabel htmlFor="listing-hire-unit" required>
+            Hire period unit
+          </FieldLabel>
+          <select
+            id="listing-hire-unit"
+            value={form.hirePeriodUnit}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                hirePeriodUnit: e.target.value as HirePeriodUnit,
+              }))
+            }
+            className={inputClass}
+          >
+            {HIRE_PERIOD_UNITS.map((unit) => (
+              <option key={unit} value={unit}>
+                {HIRE_PERIOD_UNIT_LABELS[unit]}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+
+      {isService ? (
+        <div>
+          <FieldLabel htmlFor="listing-duration" required>
+            Duration
+          </FieldLabel>
+          <input
+            id="listing-duration"
+            required
+            value={form.duration}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                duration: e.target.value,
+              }))
+            }
+            placeholder="e.g. 60 min, half day"
+            className={inputClass}
+          />
+        </div>
+      ) : null}
 
       <div className="sm:col-span-2">
         <FieldLabel htmlFor="listing-description" required>
@@ -370,11 +639,13 @@ export function SellerListingForm({
             }))
           }
           placeholder={
-            form.listingType === "service"
+            isService
               ? "What’s included, who it’s for, and how the session works."
-              : showVehicleFields
-                ? "Fitment notes, condition, and what’s in the box."
-                : "Who it’s for, how it feels, what makes it last — rich detail reduces returns."
+              : isRental
+                ? "Who it’s for, condition, and how pickup / return works."
+                : showVehicleFields
+                  ? "Fitment notes, condition, and what’s in the box."
+                  : "Who it’s for, how it feels, what makes it last — rich detail reduces returns."
           }
           className={inputClass}
         />
@@ -385,9 +656,9 @@ export function SellerListingForm({
           photos={listingPhotos}
           onChange={setListingPhotos}
           label={
-            form.listingType === "rental"
+            isRental
               ? "Hire listing photos"
-              : form.listingType === "service"
+              : isService
                 ? "Service photos"
                 : "Product photos"
           }
@@ -415,16 +686,20 @@ export function SellerListingForm({
         </button>
         {!moreOpen ? (
           <FieldHint>
-            Subtitle, tags, materials, origin, care
-            {showVehicleFields ? ", vehicle fitment" : ""}
-            {showApparelFields ? ", sizing" : ""} — add only what helps buyers.
+            {listingMoreDetailsHint(form.listingType, form.category)}
           </FieldHint>
         ) : null}
       </div>
 
       {moreOpen ? (
         <>
-          <SectionHeading>Details</SectionHeading>
+          <SectionHeading>
+            {isService
+              ? "Service details"
+              : isRental
+                ? "Hire details"
+                : "Details"}
+          </SectionHeading>
 
           <div className="sm:col-span-2">
             <FieldLabel htmlFor="listing-subtitle" optional>
@@ -437,9 +712,9 @@ export function SellerListingForm({
                 setForm((f) => ({ ...f, subtitle: e.target.value }))
               }
               placeholder={
-                form.listingType === "service"
+                isService
                   ? "Who it’s for and what they leave with"
-                  : form.listingType === "rental"
+                  : isRental
                     ? "Who it’s for and what’s included"
                     : "Short line that highlights the eco benefit"
               }
@@ -481,9 +756,9 @@ export function SellerListingForm({
                 placeholder={
                   form.tags.length
                     ? "Add another…"
-                    : form.listingType === "service"
+                    : isService
                       ? "legal, remote, workshop…"
-                      : form.listingType === "rental"
+                      : isRental
                         ? "camping, weekend, family…"
                         : showVehicleFields
                           ? "brake, focus, oem…"
@@ -495,57 +770,435 @@ export function SellerListingForm({
             <FieldHint>Press Enter or comma to add. Up to 12 tags.</FieldHint>
           </div>
 
-          <div>
-            <FieldLabel htmlFor="listing-eco" optional>
-              Eco score (0–100)
-            </FieldLabel>
-            <div className="flex items-center gap-3">
+          {isProduct ? (
+            <div>
+              <FieldLabel htmlFor="listing-eco" optional>
+                Eco score (0–100)
+              </FieldLabel>
+              <div className="flex items-center gap-3">
+                <input
+                  id="listing-eco"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={form.ecoScore}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, ecoScore: e.target.value }))
+                  }
+                  className="w-full accent-emerald-700"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={form.ecoScore}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, ecoScore: e.target.value }))
+                  }
+                  className="w-16 rounded-lg border border-input bg-background px-2 py-2 text-center text-sm tabular-nums"
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {isProduct ? (
+            <div>
+              <FieldLabel htmlFor="listing-stock" optional>
+                Stock
+              </FieldLabel>
               <input
-                id="listing-eco"
-                type="range"
-                min="0"
-                max="100"
-                value={form.ecoScore}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, ecoScore: e.target.value }))
-                }
-                className="w-full accent-emerald-700"
-              />
-              <input
+                id="listing-stock"
                 type="number"
                 min="0"
-                max="100"
-                value={form.ecoScore}
+                value={form.stock}
                 onChange={(e) =>
-                  setForm((f) => ({ ...f, ecoScore: e.target.value }))
+                  setForm((f) => ({ ...f, stock: e.target.value }))
                 }
-                className="w-16 rounded-lg border border-input bg-background px-2 py-2 text-center text-sm tabular-nums"
+                className={inputClass}
               />
             </div>
-            <FieldHint>
-              Higher scores signal stronger sustainability credentials.
-            </FieldHint>
-          </div>
+          ) : null}
 
-          <div>
-            <FieldLabel htmlFor="listing-stock" optional>
-              {form.listingType === "service"
-                ? "Bookable slots"
-                : form.listingType === "rental"
-                  ? "Units available"
-                  : "Stock"}
-            </FieldLabel>
-            <input
-              id="listing-stock"
-              type="number"
-              min="0"
-              value={form.stock}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, stock: e.target.value }))
-              }
-              className={inputClass}
-            />
-          </div>
+          {isRental ? (
+            <>
+              <div>
+                <FieldLabel htmlFor="listing-units" optional>
+                  Units available
+                </FieldLabel>
+                <input
+                  id="listing-units"
+                  type="number"
+                  min="0"
+                  value={form.stock}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, stock: e.target.value }))
+                  }
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-min-hire" optional>
+                  Minimum periods
+                </FieldLabel>
+                <input
+                  id="listing-min-hire"
+                  type="number"
+                  min="1"
+                  value={form.minHirePeriods}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, minHirePeriods: e.target.value }))
+                  }
+                  placeholder="e.g. 1"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-max-hire" optional>
+                  Maximum periods
+                </FieldLabel>
+                <input
+                  id="listing-max-hire"
+                  type="number"
+                  min="1"
+                  value={form.maxHirePeriods}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, maxHirePeriods: e.target.value }))
+                  }
+                  placeholder="e.g. 7"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-deposit" optional>
+                  Deposit (£)
+                </FieldLabel>
+                <input
+                  id="listing-deposit"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.depositAmount}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, depositAmount: e.target.value }))
+                  }
+                  placeholder="e.g. 50"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-pickup" optional>
+                  Pickup / delivery
+                </FieldLabel>
+                <select
+                  id="listing-pickup"
+                  value={form.pickupDelivery}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      pickupDelivery: e.target.value as PickupDeliveryOption,
+                    }))
+                  }
+                  className={inputClass}
+                >
+                  {PICKUP_DELIVERY_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {PICKUP_DELIVERY_LABELS[opt]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-condition" optional>
+                  Condition
+                </FieldLabel>
+                <input
+                  id="listing-condition"
+                  value={form.condition}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, condition: e.target.value }))
+                  }
+                  placeholder="e.g. Excellent — lightly used, cleaned after each hire"
+                  className={inputClass}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-whats-included-hire" optional>
+                  What’s included
+                </FieldLabel>
+                <input
+                  id="listing-whats-included-hire"
+                  value={form.whatsIncluded}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, whatsIncluded: e.target.value }))
+                  }
+                  placeholder="e.g. Tent, pegs, groundsheet, carry bag"
+                  className={inputClass}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-hire-terms" optional>
+                  Terms & conditions
+                </FieldLabel>
+                <textarea
+                  id="listing-hire-terms"
+                  rows={5}
+                  maxLength={4000}
+                  value={form.hireTerms}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      hireTerms: e.target.value,
+                    }))
+                  }
+                  placeholder="Collect, return, damage, and deposit terms. Leave blank to use the Lea Valley lines where they apply."
+                  className={inputClass}
+                />
+              </div>
+            </>
+          ) : null}
+
+          {isService ? (
+            <>
+              <div>
+                <FieldLabel htmlFor="listing-delivery" optional>
+                  Delivery mode
+                </FieldLabel>
+                <select
+                  id="listing-delivery"
+                  value={form.deliveryMode}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      deliveryMode: e.target.value as ServiceDeliveryMode,
+                    }))
+                  }
+                  className={inputClass}
+                >
+                  {(
+                    Object.keys(DELIVERY_MODE_LABELS) as ServiceDeliveryMode[]
+                  ).map((mode) => (
+                    <option key={mode} value={mode}>
+                      {DELIVERY_MODE_LABELS[mode]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-delivery-note" optional>
+                  Location or link note
+                </FieldLabel>
+                <input
+                  id="listing-delivery-note"
+                  value={form.deliveryNote}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, deliveryNote: e.target.value }))
+                  }
+                  placeholder={
+                    form.deliveryMode === "remote"
+                      ? "e.g. Zoom link shared after booking"
+                      : form.deliveryMode === "in_person"
+                        ? "e.g. Studio in Hackney / client site"
+                        : "e.g. Online nationwide · in person in London"
+                  }
+                  className={inputClass}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-whats-included" optional>
+                  What’s included
+                </FieldLabel>
+                <input
+                  id="listing-whats-included"
+                  value={form.whatsIncluded}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, whatsIncluded: e.target.value }))
+                  }
+                  placeholder="e.g. Written summary + checklist PDF"
+                  className={inputClass}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-availability" optional>
+                  Availability
+                </FieldLabel>
+                <input
+                  id="listing-availability"
+                  value={form.availabilityNote}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      availabilityNote: e.target.value,
+                    }))
+                  }
+                  placeholder="e.g. Tue–Thu mornings · confirm within 24h"
+                  className={inputClass}
+                />
+              </div>
+              <div className="sm:col-span-2 rounded-xl border border-border/70 bg-secondary/20 p-3.5">
+                <FieldLabel optional>Bookable slots</FieldLabel>
+                <div className="mb-3 flex flex-wrap gap-2">
+                  {(
+                    [
+                      { value: "weekly" as const, label: "Weekly pattern" },
+                      { value: "slots" as const, label: "Date / time list" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        setForm((f) => ({ ...f, bookableMode: opt.value }))
+                      }
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                        form.bookableMode === opt.value
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-input bg-background text-muted-foreground"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {form.bookableMode === "weekly" ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <p className="mb-1.5 text-xs text-muted-foreground">
+                        Days
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEEKDAY_OPTIONS.map((day) => {
+                          const on = form.weeklyDays.includes(day);
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              onClick={() =>
+                                setForm((f) => ({
+                                  ...f,
+                                  weeklyDays: on
+                                    ? f.weeklyDays.filter((d) => d !== day)
+                                    : [...f.weeklyDays, day],
+                                }))
+                              }
+                              className={`rounded-md border px-2 py-1 text-xs ${
+                                on
+                                  ? "border-primary bg-primary/10 text-primary"
+                                  : "border-input bg-background"
+                              }`}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="weekly-start" optional>
+                        Start time
+                      </FieldLabel>
+                      <input
+                        id="weekly-start"
+                        value={form.weeklyStart}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            weeklyStart: e.target.value,
+                          }))
+                        }
+                        placeholder="09:00"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="weekly-end" optional>
+                        End time
+                      </FieldLabel>
+                      <input
+                        id="weekly-end"
+                        value={form.weeklyEnd}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            weeklyEnd: e.target.value,
+                          }))
+                        }
+                        placeholder="12:00"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="weekly-capacity" optional>
+                        Capacity per slot
+                      </FieldLabel>
+                      <input
+                        id="weekly-capacity"
+                        type="number"
+                        min="1"
+                        value={form.weeklyCapacity}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            weeklyCapacity: e.target.value,
+                          }))
+                        }
+                        placeholder="1"
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <textarea
+                      rows={4}
+                      value={form.bookableSlotsText}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          bookableSlotsText: e.target.value,
+                        }))
+                      }
+                      placeholder={"2026-04-12 | 10:00 | 1\n2026-04-19 | 14:00 | 2"}
+                      className={inputClass}
+                    />
+                    <FieldHint>
+                      One slot per line: date | time | capacity (capacity
+                      optional). Not a live calendar — you still confirm
+                      bookings.
+                    </FieldHint>
+                  </>
+                )}
+              </div>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-requirements" optional>
+                  Requirements / what to bring
+                </FieldLabel>
+                <textarea
+                  id="listing-requirements"
+                  rows={2}
+                  value={form.requirements}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, requirements: e.target.value }))
+                  }
+                  placeholder="e.g. Company number, ID docs, quiet space for calls"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-group-size" optional>
+                  Group size
+                </FieldLabel>
+                <input
+                  id="listing-group-size"
+                  value={form.groupSize}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, groupSize: e.target.value }))
+                  }
+                  placeholder="e.g. 1–6"
+                  className={inputClass}
+                />
+              </div>
+            </>
+          ) : null}
 
           <div className="sm:col-span-2">
             <FieldLabel htmlFor="listing-image-url" optional>
@@ -565,10 +1218,6 @@ export function SellerListingForm({
               placeholder="https://… — secondary if you prefer a link instead of upload"
               className={inputClass}
             />
-            <FieldHint>
-              Optional fallback when you don’t upload a file. Uploaded photos
-              take priority for the Marketplace card.
-            </FieldHint>
           </div>
 
           {showVehicleFields ? (
@@ -649,200 +1298,71 @@ export function SellerListingForm({
             </>
           ) : null}
 
-          {form.listingType === "service" && (
+          {isProduct ? (
             <>
-              <SectionHeading>Service details</SectionHeading>
-              <div>
-                <FieldLabel htmlFor="listing-duration" optional>
-                  Duration
+              <SectionHeading>Product details</SectionHeading>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-materials" optional>
+                  Materials
                 </FieldLabel>
                 <input
-                  id="listing-duration"
-                  value={form.duration}
+                  id="listing-materials"
+                  value={form.materials}
                   onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      duration: e.target.value,
-                    }))
+                    setForm((f) => ({ ...f, materials: e.target.value }))
                   }
-                  placeholder="e.g. 60 min, half day"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <FieldLabel htmlFor="listing-delivery" optional>
-                  Delivery
-                </FieldLabel>
-                <select
-                  id="listing-delivery"
-                  value={form.deliveryMode}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      deliveryMode: e.target.value as ServiceDeliveryMode,
-                    }))
-                  }
-                  className={inputClass}
-                >
-                  {(
-                    Object.keys(DELIVERY_MODE_LABELS) as ServiceDeliveryMode[]
-                  ).map((mode) => (
-                    <option key={mode} value={mode}>
-                      {DELIVERY_MODE_LABELS[mode]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <FieldLabel htmlFor="listing-availability" optional>
-                  Availability note
-                </FieldLabel>
-                <input
-                  id="listing-availability"
-                  value={form.availabilityNote}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      availabilityNote: e.target.value,
-                    }))
-                  }
-                  placeholder="e.g. Tue–Thu mornings · confirm within 24h"
-                  className={inputClass}
-                />
-              </div>
-            </>
-          )}
-
-          {form.listingType === "rental" && (
-            <>
-              <SectionHeading>Hire details</SectionHeading>
-              <div className="sm:col-span-2">
-                <FieldLabel htmlFor="listing-hire-period" optional>
-                  Hire period
-                </FieldLabel>
-                <input
-                  id="listing-hire-period"
-                  value={form.duration}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      duration: e.target.value,
-                    }))
-                  }
-                  placeholder='e.g. "weekend" / "per day" / "Fri–Mon"'
-                  className={inputClass}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <FieldLabel htmlFor="listing-hire-terms" optional>
-                  Terms
-                </FieldLabel>
-                <textarea
-                  id="listing-hire-terms"
-                  rows={5}
-                  maxLength={4000}
-                  value={form.hireTerms}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      hireTerms: e.target.value,
-                    }))
-                  }
-                  placeholder="Collect, return, and deposit terms for this hire. Leave blank to use the Lea Valley lines."
-                  className={inputClass}
-                />
-              </div>
-            </>
-          )}
-
-          <SectionHeading>
-            {form.listingType === "service" || form.listingType === "rental"
-              ? "What’s included"
-              : "Product details"}
-          </SectionHeading>
-
-          <div className="sm:col-span-2">
-            <FieldLabel htmlFor="listing-materials" optional>
-              {form.listingType === "service" || form.listingType === "rental"
-                ? "What’s included"
-                : "Materials"}
-            </FieldLabel>
-            <input
-              id="listing-materials"
-              value={form.materials}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, materials: e.target.value }))
-              }
-              placeholder={
-                form.listingType === "service"
-                  ? "e.g. Written summary + checklist PDF"
-                  : form.listingType === "rental"
-                    ? "e.g. Tent, pegs, groundsheet, carry bag"
-                    : showVehicleFields
+                  placeholder={
+                    showVehicleFields
                       ? "e.g. Ceramic compound · pair of pads"
                       : "e.g. 55% organic hemp / 45% organic cotton"
-              }
-              className={inputClass}
-            />
-          </div>
-
-          <div>
-            <FieldLabel htmlFor="listing-made-in" optional>
-              {form.listingType === "service"
-                ? "Based in / coverage"
-                : "Made in / origin"}
-            </FieldLabel>
-            <input
-              id="listing-made-in"
-              value={form.madeIn}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, madeIn: e.target.value }))
-              }
-              placeholder={
-                form.listingType === "service"
-                  ? "e.g. Austin, TX (remote nationwide)"
-                  : "e.g. Portugal"
-              }
-              className={inputClass}
-            />
-          </div>
-
-          {showProductDetails ? (
-            <div>
-              <FieldLabel htmlFor="listing-dimensions" optional>
-                Dimensions / weight
-              </FieldLabel>
-              <input
-                id="listing-dimensions"
-                value={form.dimensions}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, dimensions: e.target.value }))
-                }
-                placeholder="e.g. 38 × 42 cm · 280 g"
-                className={inputClass}
-              />
-              <FieldHint>
-                Size and weight in one line — no separate weight field.
-              </FieldHint>
-            </div>
-          ) : null}
-
-          {showProductDetails ? (
-            <div className="sm:col-span-2">
-              <FieldLabel htmlFor="listing-care" optional>
-                Care instructions
-              </FieldLabel>
-              <textarea
-                id="listing-care"
-                rows={2}
-                value={form.careNotes}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, careNotes: e.target.value }))
-                }
-                placeholder="Wash, dry, store — be specific to avoid damage returns."
-                className={inputClass}
-              />
-            </div>
+                  }
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-made-in" optional>
+                  Made in / origin
+                </FieldLabel>
+                <input
+                  id="listing-made-in"
+                  value={form.madeIn}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, madeIn: e.target.value }))
+                  }
+                  placeholder="e.g. Portugal"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="listing-dimensions" optional>
+                  Dimensions / weight
+                </FieldLabel>
+                <input
+                  id="listing-dimensions"
+                  value={form.dimensions}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, dimensions: e.target.value }))
+                  }
+                  placeholder="e.g. 38 × 42 cm · 280 g"
+                  className={inputClass}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <FieldLabel htmlFor="listing-care" optional>
+                  Care instructions
+                </FieldLabel>
+                <textarea
+                  id="listing-care"
+                  rows={2}
+                  value={form.careNotes}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, careNotes: e.target.value }))
+                  }
+                  placeholder="Wash, dry, store — be specific to avoid damage returns."
+                  className={inputClass}
+                />
+              </div>
+            </>
           ) : null}
 
           {showApparelFields ? (
@@ -917,11 +1437,19 @@ export function SellerListingForm({
         price={form.price}
         ecoScore={form.ecoScore}
         imageUrl={previewImage}
-        materials={form.materials}
-        madeIn={form.madeIn}
+        materials={isProduct ? form.materials : undefined}
+        madeIn={isProduct ? form.madeIn : undefined}
         vehicleMake={showVehicleFields ? form.vehicleMake : undefined}
         vehicleModel={showVehicleFields ? form.vehicleModel : undefined}
         oemNote={showVehicleFields ? form.oemNote : undefined}
+        stock={isProduct ? form.stock : undefined}
+        duration={isService ? form.duration : undefined}
+        deliveryMode={isService ? form.deliveryMode : undefined}
+        whatsIncluded={
+          isService || isRental ? form.whatsIncluded : undefined
+        }
+        hirePeriodUnit={isRental ? form.hirePeriodUnit : undefined}
+        unitsAvailable={isRental ? form.stock : undefined}
       />
 
       {submitError ? (

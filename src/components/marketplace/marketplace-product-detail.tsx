@@ -222,11 +222,13 @@ export function MarketplaceProductDetail({
             <ProductPartnerLinks product={product} />
           )}
 
-          {!showAsAffiliate && !isBookable && (
+          {!showAsAffiliate && (
             <ProductDetailsPanel
               details={product}
               category={product.category}
-              fallbackSizeGuide={product.category === "Apparel"}
+              fallbackSizeGuide={
+                !isBookable && product.category === "Apparel"
+              }
             />
           )}
 

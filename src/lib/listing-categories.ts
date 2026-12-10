@@ -90,8 +90,8 @@ export function isApparelCategory(
 
 export const DELIVERY_MODE_LABELS: Record<ServiceDeliveryMode, string> = {
   in_person: "In person",
-  remote: "Remote / online",
-  hybrid: "Hybrid",
+  remote: "Online",
+  hybrid: "Both",
 };
 
 export const DEFAULT_BOOKING_NOTE =
@@ -195,7 +195,7 @@ export function defaultCategoryFor(listingType: ListingType): string {
 
 export function listingTypeLabel(listingType: ListingType | undefined): string {
   if (listingType === "service") return "Service";
-  if (listingType === "rental") return "Rent";
+  if (listingType === "rental") return "Hire";
   return "Product";
 }
 
