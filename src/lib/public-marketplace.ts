@@ -4,7 +4,8 @@
  * Pending / rejected listings are never included.
  */
 
-import { LISTING_PLACEHOLDER_IMAGE } from "@/lib/listing-photo-validation";
+import { resolvePublicListingImage } from "@/lib/listing-photo-validation";
+import { dedupeShopsBySellerIdentity } from "@/lib/shop-dedupe";
 import type { Product, SellerProduct, SellerProfile } from "@/types";
 
 export type PublicMarketplaceListing = {
@@ -46,6 +47,7 @@ type ApplicationLike = {
   sellerType?: "business" | "individual";
   companyName?: string;
   slug?: string;
+  email?: string;
   status: string;
   listings?: {
     id: string;
@@ -65,19 +67,19 @@ type ApplicationLike = {
   }[];
 };
 
-const PLACEHOLDER_IMAGE = LISTING_PLACEHOLDER_IMAGE;
-
-function listingHeroImage(imageUrl?: string): string {
-  const trimmed = String(imageUrl ?? "").trim();
-  if (!trimmed || trimmed === PLACEHOLDER_IMAGE) return PLACEHOLDER_IMAGE;
-  return trimmed;
+function listingHeroImage(listing: {
+  imageUrl?: string;
+  gallery?: string[];
+}): string {
+  return resolvePublicListingImage(listing);
 }
 
 /** Filter durable applications down to public-safe shops + approved listings. */
 export function publicShopsFromApplications(
   applications: ApplicationLike[]
 ): PublicMarketplaceShop[] {
-  const shops: PublicMarketplaceShop[] = [];
+  type ShopWithEmail = PublicMarketplaceShop & { email?: string };
+  const shops: ShopWithEmail[] = [];
   for (const application of applications) {
     if (application.status !== "approved") continue;
     if (application.id.startsWith("studio-product-")) continue;
@@ -116,9 +118,19 @@ export function publicShopsFromApplications(
         application.sellerType === "individual" ? "individual" : "business",
       companyName: application.companyName?.trim() || shopName,
       listings,
+      email: application.email?.trim() || "",
     });
   }
-  return shops;
+  const deduped = dedupeShopsBySellerIdentity(shops);
+  // Strip email before returning — public API must not expose seller emails.
+  return deduped.map((shop) => ({
+    id: shop.id,
+    shopName: shop.shopName,
+    slug: shop.slug,
+    sellerType: shop.sellerType,
+    companyName: shop.companyName,
+    listings: shop.listings,
+  }));
 }
 
 export function publicShopToSellerProfile(
@@ -186,7 +198,7 @@ export function publicListingToMarketplaceProduct(
       listing.subtitle?.trim() ||
       shop.shopName,
     price: listing.price,
-    imageUrl: listingHeroImage(listing.imageUrl),
+    imageUrl: listingHeroImage(listing),
     category: listing.category,
     sustainabilityScore: listing.ecoScore ?? 0,
     affiliateCommissionPercent: 10,

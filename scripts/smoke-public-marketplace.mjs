@@ -91,6 +91,21 @@ assert.match(marketplace, /isSellerMarketplaceListing/);
 
 const liveUrl = readFileSync(join(root, "src/lib/product-live-url.ts"), "utf8");
 assert.match(liveUrl, /buildProductLiveListingUrl/);
-assert.match(liveUrl, /\?listing=/);
+assert.match(liveUrl, /\/shop\/\{slug\}\/\{listingId\}/);
+assert.match(liveUrl, /listingIdFromSearchParams/);
+
+const dedupe = readFileSync(join(root, "src/lib/shop-dedupe.ts"), "utf8");
+assert.match(dedupe, /dedupeShopsBySellerIdentity/);
+assert.match(dedupe, /mergeLocalAndDurableShops/);
+
+assert.match(lib, /dedupeShopsBySellerIdentity/);
+assert.match(lib, /resolvePublicListingImage/);
+
+const shopPage = readFileSync(
+  join(root, "src/app/(marketing)/shop/[slug]/page.tsx"),
+  "utf8"
+);
+assert.doesNotMatch(shopPage, /approved\.length === 1 \? approved\[0\]\.id/);
+assert.match(shopPage, /shopListingPath/);
 
 console.log("smoke-public-marketplace: ok");

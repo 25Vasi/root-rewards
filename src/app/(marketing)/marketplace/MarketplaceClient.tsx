@@ -63,6 +63,10 @@ import {
   matchesMarketplaceSearch,
   passesMarketplaceEcoFilter,
 } from "@/lib/marketplace-search";
+import {
+  LISTING_PLACEHOLDER_IMAGE,
+  preferListingImageUrl,
+} from "@/lib/listing-photo-validation";
 import { buildProductLiveListingUrl } from "@/lib/product-live-url";
 import { fetchPublicMarketplace } from "@/lib/public-marketplace";
 import {
@@ -71,14 +75,8 @@ import {
 } from "@/lib/seller-storage";
 import type { CartItem, Product } from "@/types";
 
-const PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
-
 function preferCatalogImage(a?: string, b?: string): string {
-  const left = a?.trim() || "";
-  const right = b?.trim() || "";
-  if (left && left !== PLACEHOLDER_IMAGE) return left;
-  if (right && right !== PLACEHOLDER_IMAGE) return right;
-  return left || right || PLACEHOLDER_IMAGE;
+  return preferListingImageUrl(a, b) || LISTING_PLACEHOLDER_IMAGE;
 }
 
 function withLeaValleyHires(catalog: Product[]): Promise<Product[]> {

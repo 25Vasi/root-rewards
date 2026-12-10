@@ -1,3 +1,7 @@
+import {
+  isDurableListingPhoto,
+  resolvePublicListingImage,
+} from "@/lib/listing-photo-validation";
 import { isStudioOrganicTee } from "@/lib/studio-listing";
 import type { SellerProduct } from "@/types";
 
@@ -51,9 +55,10 @@ export function productScene(product: Pick<SellerProduct, "category" | "id">) {
 
 /** Stable illustration path for demo / seeded listings. */
 export function defaultProductImage(
-  product: Pick<SellerProduct, "id" | "category" | "imageUrl">
+  product: Pick<SellerProduct, "id" | "category" | "imageUrl" | "gallery">
 ): string {
-  if (product.imageUrl) return product.imageUrl;
+  const resolved = resolvePublicListingImage(product);
+  if (isDurableListingPhoto(resolved)) return resolved;
   const map: Record<string, string> = {
     "demo-gg-1": "/shop/sponge.svg",
     "demo-gg-2": "/shop/servers.svg",
@@ -63,10 +68,12 @@ export function defaultProductImage(
     "demo-tl-3": "/shop/pouch.svg",
   };
   if (map[product.id]) return map[product.id];
-  const cat = product.category.toLowerCase();
+  const cat = (product.category || "").toLowerCase();
   if (cat.includes("kitchen")) return "/shop/servers.svg";
   if (cat.includes("access")) return "/shop/tote.svg";
-  return "/shop/linen.svg";
+  // Demo / seeded SVG placeholders only — never invent a photo for real listings.
+  if (product.id.startsWith("demo-")) return "/shop/linen.svg";
+  return resolved;
 }
 
 export function productGallery(
@@ -82,20 +89,23 @@ export function productGallery(
     );
     return [saved, ...rest];
   }
-  if (product.imageUrl?.startsWith("data:image/")) return [product.imageUrl];
-  if (product.imageUrl && !product.imageUrl.endsWith(".svg")) {
+  const hero = resolvePublicListingImage(product);
+  if (isDurableListingPhoto(hero)) {
     const rest = (product.gallery ?? []).filter(
-      (url) => url?.trim() && url !== product.imageUrl
+      (url) => url?.trim() && url.trim() !== hero
     );
-    return [product.imageUrl, ...rest];
+    return [hero, ...rest];
   }
   if (product.gallery && product.gallery.length > 0) {
     const photos = product.gallery.filter((url) => url?.trim());
-    if (photos.length > 0 && !photos[0].endsWith(".svg")) return photos;
+    if (photos.length > 0 && isDurableListingPhoto(photos[0])) return photos;
   }
-  const hero = defaultProductImage(product);
-  const alts = ["/shop/linen.svg", "/shop/sponge.svg", "/shop/tote.svg"].filter(
-    (u) => u !== hero
-  );
-  return [hero, ...alts.slice(0, 2)];
+  const fallback = defaultProductImage(product);
+  if (product.id.startsWith("demo-")) {
+    const alts = ["/shop/linen.svg", "/shop/sponge.svg", "/shop/tote.svg"].filter(
+      (u) => u !== fallback
+    );
+    return [fallback, ...alts.slice(0, 2)];
+  }
+  return [fallback];
 }

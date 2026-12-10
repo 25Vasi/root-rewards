@@ -12,6 +12,7 @@ import {
   fetchPublicMarketplace,
   publicShopToSellerProfile,
 } from "@/lib/public-marketplace";
+import { mergeLocalAndDurableShops } from "@/lib/shop-dedupe";
 import { defaultProductImage } from "@/lib/shop-presentation";
 import {
   SELLERS_STORAGE_KEY,
@@ -107,54 +108,32 @@ export default function ShopsIndexPage() {
 
   useEffect(() => {
     let cancelled = false;
-    function mergeShops(local: SellerProfile[], durable: SellerProfile[]) {
-      const byKey = new Map<string, SellerProfile>();
-      for (const shop of local) {
-        byKey.set(shop.slug || shop.uid, shop);
-      }
-      for (const shop of durable) {
-        const key = shop.slug || shop.uid;
-        const existing = byKey.get(key);
-        if (!existing) {
-          byKey.set(key, shop);
-          continue;
-        }
-        const productById = new Map(
-          (existing.products ?? []).map((product) => [product.id, product])
-        );
-        for (const product of shop.products ?? []) {
-          productById.set(product.id, {
-            ...(productById.get(product.id) ?? product),
-            ...product,
-            status: "approved",
-          });
-        }
-        byKey.set(key, {
-          ...existing,
-          ...shop,
-          email: existing.email || shop.email,
-          products: Array.from(productById.values()),
-          status: "approved",
-        });
-      }
-      return Array.from(byKey.values())
-        .filter((shop) =>
-          (shop.products ?? []).some((product) => product.status === "approved")
-        )
-        .sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)));
-    }
     function refresh() {
       ensureDemoShops();
       const local = listPublicShops();
-      setShops(mergeShops(local, []));
+      // Before durable loads, show local only (may include demos). Once the
+      // public API returns, identity-dedupe so stale local twins disappear.
+      setShops(
+        mergeLocalAndDurableShops(local, [])
+          .filter((shop) =>
+            (shop.products ?? []).some((product) => product.status === "approved")
+          )
+          .sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)))
+      );
       void fetchPublicMarketplace()
         .then((durable) => {
           if (cancelled) return;
           setShops(
-            mergeShops(
+            mergeLocalAndDurableShops(
               local,
               durable.shops.map(publicShopToSellerProfile)
             )
+              .filter((shop) =>
+                (shop.products ?? []).some(
+                  (product) => product.status === "approved"
+                )
+              )
+              .sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)))
           );
         })
         .finally(() => {

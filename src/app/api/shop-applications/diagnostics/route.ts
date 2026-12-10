@@ -16,6 +16,7 @@ import {
   cleanShopApplicationId,
   shopApplicationDocPath,
 } from "@/lib/shop-applications-constants";
+import { findDuplicateShopApplicationGroups } from "@/lib/shop-dedupe";
 import {
   findStoredShopApplication,
   listStoredShopApplicationsDetailed,
@@ -230,12 +231,33 @@ export async function GET(request: Request) {
       listingsCount: number;
       pendingCount: number;
     }[];
+    duplicateShops: {
+      shopName: string;
+      preferredId: string;
+      keys: string[];
+      docs: {
+        id: string;
+        slug?: string;
+        email?: string;
+        status?: string;
+        uidKeyed: boolean;
+        listingsCount: number;
+      }[];
+      note: string;
+    }[];
   } | null = null;
 
   if (isAdminUser(verified.email)) {
     const listed = await listStoredShopApplicationsDetailed(auth);
     const apps = listed.applications.filter(
       (row) => !row.id.startsWith("studio-product-")
+    );
+    const duplicateShops = findDuplicateShopApplicationGroups(apps).map(
+      (group) => ({
+        ...group,
+        note:
+          "Non-destructive diagnostic only. Prefer the uid-keyed approved doc (preferredId). Do not delete docs from this endpoint — merge listings onto preferredId in Admin/Firestore Console if safe.",
+      })
     );
     adminListingsSummary = {
       applicationsTotal: apps.length,
@@ -258,6 +280,7 @@ export async function GET(request: Request) {
           pendingCount: row.listings.filter((item) => item.status === "pending")
             .length,
         })),
+      duplicateShops,
     };
   }
 
