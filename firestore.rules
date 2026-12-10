@@ -357,8 +357,11 @@ service cloud.firestore {
           && optionalNullableString('story', 4000);
       }
 
-      // Public list keeps Admin/marketplace soft-launch reads working without a
-      // service account. Writes require auth (owner / admin / studio).
+      // Public collection read keeps Admin + soft-launch guests working without
+      // a service account. Guests must still use /api/marketplace/public which
+      // filters to approved shops + approved listings only (pending/rejected
+      // never appear in the public marketplace response).
+      // Writes require auth (owner / admin / studio).
       allow read: if true;
 
       allow create: if !isExistingShopId()

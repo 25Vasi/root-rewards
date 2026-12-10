@@ -1,5 +1,6 @@
 import { getAppUrlForEmail } from "@/lib/email/config";
 import {
+  PRODUCT_LIVE_SUBJECT,
   SELLER_APPLICATION_SUBJECT,
   SELLER_APPROVED_SUBJECT,
   SUPPORT_EMAIL,
@@ -527,6 +528,61 @@ Support: ${SUPPORT_EMAIL} · ${supportUrl}
       bodyHtml,
       receivingReason:
         "You’re receiving this because you submitted a seller application.",
+    }),
+    text,
+  };
+}
+
+/** Sent once when Admin approves a listing — not welcome / application emails. */
+export function productLiveEmailHtml(opts: {
+  name?: string | null;
+  productName: string;
+  shopName: string;
+  productUrl: string;
+  sellerHubUrl: string;
+}): { subject: string; html: string; text: string } {
+  const name = opts.name?.trim() || "there";
+  const product = opts.productName.trim() || "your product";
+  const shop = opts.shopName.trim() || "your shop";
+  const productUrl = opts.productUrl.trim();
+  const sellerHubUrl = opts.sellerHubUrl.trim();
+  const subject = PRODUCT_LIVE_SUBJECT;
+
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi ${escapeHtml(name)},</p>
+    <p style="margin:0 0 14px;">
+      Good news — <strong>${escapeHtml(product)}</strong> from
+      <strong>${escapeHtml(shop)}</strong> is now live on Forest Buddies.
+      Shoppers can find it on your public shop page.
+    </p>
+    ${ctaButton(productUrl, "View your live listing")}
+    <p style="margin:16px 0 0;font-size:14px;color:#5c7366;">
+      Manage listings anytime in the
+      <a href="${escapeHtml(sellerHubUrl)}" style="color:#1b4332;font-weight:600;">Seller Hub</a>.
+    </p>
+    <p style="margin:20px 0 0;font-size:14px;color:#5c7366;">
+      Glad you’re growing with us — keep the good stuff coming.
+    </p>
+  `;
+
+  const text = `Hi ${name},
+
+Good news — ${product} from ${shop} is now live on Forest Buddies.
+Shoppers can find it on your public shop page.
+
+View your live listing: ${productUrl}
+Seller Hub: ${sellerHubUrl}
+
+— Forest Buddies`;
+
+  return {
+    subject,
+    html: emailLayout({
+      preheader: `${product} is live on Forest Buddies.`,
+      title: "Your product is now live",
+      bodyHtml,
+      receivingReason:
+        "You’re receiving this because an admin approved your Forest Buddies product listing.",
     }),
     text,
   };

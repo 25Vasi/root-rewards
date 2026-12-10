@@ -10,6 +10,10 @@ import {
   loadApprovedStudioShop,
 } from "@/lib/admin-seller-shops";
 import {
+  fetchPublicMarketplace,
+  publicShopToSellerProfile,
+} from "@/lib/public-marketplace";
+import {
   SELLERS_STORAGE_KEY,
   ensureDemoShops,
   listPublicShops,
@@ -25,30 +29,40 @@ export function SellerShopsStrip() {
   const [shops, setShops] = useState<SellerProfile[]>([]);
 
   useEffect(() => {
+    let cancelled = false;
     function refresh() {
       ensureDemoShops();
       const local = listPublicShops().sort((a, b) =>
         shopLabel(a).localeCompare(shopLabel(b))
       );
       setShops(local);
-      void loadApprovedStudioShop()
-        .then((studio) => {
-          if (
-            !studio ||
-            (studio.products?.length ?? 0) === 0 ||
-            local.some((shop) => isForestBuddiesStudio(shop))
-          ) {
-            return;
-          }
-          setShops(
-            [...local, studio].sort((a, b) =>
-              shopLabel(a).localeCompare(shopLabel(b))
-            )
-          );
-        })
-        .catch((err) => {
+      void Promise.all([
+        loadApprovedStudioShop().catch((err) => {
           console.warn("[marketplace] Studio shop was not listed", err);
-        });
+          return null;
+        }),
+        fetchPublicMarketplace(),
+      ]).then(([studio, durable]) => {
+        if (cancelled) return;
+        const durableShops = durable.shops.map(publicShopToSellerProfile);
+        const byKey = new Map<string, SellerProfile>();
+        for (const shop of local) byKey.set(shop.slug || shop.uid, shop);
+        for (const shop of durableShops) {
+          const key = shop.slug || shop.uid;
+          if (!byKey.has(key)) byKey.set(key, shop);
+        }
+        let next = Array.from(byKey.values());
+        if (
+          studio &&
+          (studio.products?.length ?? 0) > 0 &&
+          !next.some((shop) => isForestBuddiesStudio(shop))
+        ) {
+          next = [...next, studio];
+        }
+        setShops(
+          next.sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)))
+        );
+      });
     }
     refresh();
     const onStorage = (e: StorageEvent) => {
@@ -58,6 +72,7 @@ export function SellerShopsStrip() {
     window.addEventListener("storage", onStorage);
     window.addEventListener("forest-buddies-sellers-updated", onCustom);
     return () => {
+      cancelled = true;
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("forest-buddies-sellers-updated", onCustom);
     };

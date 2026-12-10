@@ -11,8 +11,10 @@ const SELLER_APPLICATION_SUBJECT =
   "We've received your seller application — Forest Buddies";
 const SELLER_APPROVED_SUBJECT =
   "Your seller application has been approved — Forest Buddies";
+const PRODUCT_LIVE_SUBJECT = "Your product is now live — Forest Buddies";
 const SELLER_APPLICATION_TEMPLATE = "seller_application_received";
 const SELLER_APPROVED_TEMPLATE = "seller_approved";
+const PRODUCT_LIVE_TEMPLATE = "product_live";
 const WELCOME_TEMPLATE = "welcome";
 
 function isWelcomeEmailSubject(subject) {
@@ -62,6 +64,9 @@ function canApproveEmailFromFilteredList(apps, visibleSellerNames, uid) {
 // --- subjects / templates stay distinct ---
 assert.notEqual(SELLER_APPLICATION_SUBJECT, WELCOME_EMAIL_SUBJECT);
 assert.notEqual(SELLER_APPROVED_SUBJECT, WELCOME_EMAIL_SUBJECT);
+assert.notEqual(PRODUCT_LIVE_SUBJECT, WELCOME_EMAIL_SUBJECT);
+assert.notEqual(PRODUCT_LIVE_SUBJECT, SELLER_APPROVED_SUBJECT);
+assert.notEqual(PRODUCT_LIVE_SUBJECT, SELLER_APPLICATION_SUBJECT);
 assert.equal(
   assertSellerSubjectNotWelcome("seller_application", SELLER_APPLICATION_SUBJECT),
   null
@@ -70,16 +75,27 @@ assert.equal(
   assertSellerSubjectNotWelcome("seller_approved", SELLER_APPROVED_SUBJECT),
   null
 );
+assert.equal(
+  assertSellerSubjectNotWelcome("product_live", PRODUCT_LIVE_SUBJECT),
+  null
+);
 assert.match(
   assertSellerSubjectNotWelcome("seller_application", WELCOME_EMAIL_SUBJECT) ??
     "",
   /welcome/i
 );
+assert.match(
+  assertSellerSubjectNotWelcome("product_live", WELCOME_EMAIL_SUBJECT) ?? "",
+  /welcome/i
+);
 assert.ok(!isWelcomeEmailSubject(SELLER_APPLICATION_SUBJECT));
 assert.ok(!isWelcomeEmailSubject(SELLER_APPROVED_SUBJECT));
+assert.ok(!isWelcomeEmailSubject(PRODUCT_LIVE_SUBJECT));
 assert.ok(isWelcomeEmailSubject(WELCOME_EMAIL_SUBJECT));
 assert.notEqual(SELLER_APPLICATION_TEMPLATE, WELCOME_TEMPLATE);
 assert.notEqual(SELLER_APPROVED_TEMPLATE, WELCOME_TEMPLATE);
+assert.notEqual(PRODUCT_LIVE_TEMPLATE, WELCOME_TEMPLATE);
+assert.notEqual(PRODUCT_LIVE_TEMPLATE, SELLER_APPROVED_TEMPLATE);
 
 // --- id resolution: Firebase uid preferred; legacy slug still found ---
 assert.equal(
@@ -125,5 +141,26 @@ const firestoreApp =
   apps.find((row) => row.id === "green-shop") ||
   null;
 assert.ok(firestoreApp, "approve must resolve from full shopApplications");
+
+// --- product-live dedupe: stamp blocks second send ---
+function shouldSendProductLive(listing, nextStatus) {
+  if (nextStatus !== "approved") return false;
+  return !listing.liveEmailSentAt;
+}
+assert.equal(
+  shouldSendProductLive({ id: "sp-1", liveEmailSentAt: undefined }, "approved"),
+  true
+);
+assert.equal(
+  shouldSendProductLive(
+    { id: "sp-1", liveEmailSentAt: "2026-12-10T12:00:00.000Z" },
+    "approved"
+  ),
+  false
+);
+assert.equal(
+  shouldSendProductLive({ id: "sp-1" }, "rejected"),
+  false
+);
 
 console.log("smoke-seller-emails: ok");

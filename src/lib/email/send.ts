@@ -71,7 +71,9 @@ export async function sendTransactionalEmail(opts: {
 
   const template = opts.template ?? opts.kind;
   const sellerKind =
-    opts.kind === "seller_application" || opts.kind === "seller_approved"
+    opts.kind === "seller_application" ||
+    opts.kind === "seller_approved" ||
+    opts.kind === "product_live"
       ? (opts.kind as SellerEmailKind)
       : null;
 

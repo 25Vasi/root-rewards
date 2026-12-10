@@ -57,6 +57,7 @@ import {
 import { hasProductSpecs } from "@/lib/product-details";
 import { mergeLeaValleyHires, isLeaValleyHireListing } from "@/lib/lea-valley-guest";
 import { isStudioOrganicTee, STUDIO_TEE_ECO } from "@/lib/studio-listing";
+import { fetchPublicMarketplace } from "@/lib/public-marketplace";
 import {
   ensureDemoShops,
   listApprovedSellerMarketplaceProducts,
@@ -201,17 +202,36 @@ export default function MarketplaceClient() {
         });
       }
 
-      listLiveMarketplaceProducts()
-        .then(async (live) => {
+      void Promise.all([
+        listLiveMarketplaceProducts().catch((err) => {
+          console.warn("[marketplace] Live catalogue failed", err);
+          return [] as Product[];
+        }),
+        fetchPublicMarketplace(),
+      ])
+        .then(async ([live, durable]) => {
           if (cancelled) return;
-          const base = live.length > 0 ? live : sellerNow;
+          const durableProducts = durable.products as Product[];
+          const byId = new Map<string, Product>();
+          for (const row of sellerNow) byId.set(row.id, row);
+          for (const row of live) byId.set(row.id, row);
+          // Durable approved listings win for cross-visitor visibility.
+          for (const row of durableProducts) byId.set(row.id, row);
+          const base =
+            byId.size > 0
+              ? Array.from(byId.values())
+              : durableProducts.length > 0
+                ? durableProducts
+                : live.length > 0
+                  ? live
+                  : sellerNow;
           setCatalog(base);
           const next = await withLeaValleyHires(base);
           if (!cancelled) setCatalog(next);
         })
         .catch(async (err) => {
           if (cancelled) return;
-          console.warn("[marketplace] Live catalogue failed", err);
+          console.warn("[marketplace] Catalogue merge failed", err);
           let fallback = sellerNow;
           try {
             const recovered = listApprovedSellerMarketplaceProducts();

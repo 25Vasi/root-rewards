@@ -11,6 +11,7 @@
     "smoke:admin-sellers": "node scripts/smoke-admin-sellers.mjs",
     "smoke:seller-application-durable": "node scripts/smoke-seller-application-durable.mjs",
     "smoke:seller-listings-durable": "node scripts/smoke-seller-listings-durable.mjs",
+    "smoke:public-marketplace": "node scripts/smoke-public-marketplace.mjs",
     "smoke:shop-application-rules": "node scripts/check-shop-application-rules.mjs",
     "smoke:welcome-email": "node scripts/smoke-welcome-email.mjs",
     "test:offerings": "npx mocha tests/seller-application-offerings.test.mjs --timeout 10000",

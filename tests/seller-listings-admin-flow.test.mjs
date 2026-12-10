@@ -164,6 +164,35 @@ function setListingStatus(application, listingId, status) {
   return { ...application, listings };
 }
 
+function publicShopsFromApplications(applications) {
+  return applications
+    .filter((application) => application.status === "approved")
+    .map((application) => {
+      const listings = (application.listings ?? []).filter(
+        (row) => row.status === "approved"
+      );
+      return { ...application, listings };
+    })
+    .filter((application) => application.listings.length > 0);
+}
+
+function shouldSendProductLiveEmail(listing, nextStatus) {
+  if (nextStatus !== "approved") return { send: false, reason: "not_approved" };
+  if (listing.liveEmailSentAt) {
+    return { send: false, reason: "already_sent" };
+  }
+  return { send: true };
+}
+
+function markLiveEmailSent(application, listingId, at = "2026-12-10T12:00:00.000Z") {
+  return {
+    ...application,
+    listings: application.listings.map((row) =>
+      row.id === listingId ? { ...row, liveEmailSentAt: at } : row
+    ),
+  };
+}
+
 describe("seller listings → Admin Pending → approve/reject", () => {
   it("seller submit lands as Pending on Admin shop (cross-device / Firestore-only)", () => {
     let application = {
@@ -325,7 +354,72 @@ describe("seller listings → Admin Pending → approve/reject", () => {
     assert.equal(shops[0].products[0].status, "rejected");
   });
 
-  it("source: durable-first submit, Admin merge, Pending section, diagnostics listings", () => {
+  it("approve → Live publicly; reject/pending stay off marketplace; email once", () => {
+    let application = {
+      id: "selleruidabc",
+      slug: "moss-thread",
+      email: "seller@example.com",
+      shopName: "Moss & Thread",
+      status: "approved",
+      appliedAt: "2026-12-01T00:00:00.000Z",
+      listings: [
+        {
+          id: "sp-100",
+          name: "Hemp tote",
+          price: 28,
+          category: "Apparel",
+          listingType: "product",
+          status: "pending",
+          stock: 12,
+        },
+        {
+          id: "sp-200",
+          name: "Scrap scarf",
+          price: 18,
+          category: "Apparel",
+          listingType: "product",
+          status: "pending",
+          stock: 3,
+        },
+      ],
+    };
+
+    assert.equal(publicShopsFromApplications([application]).length, 0);
+
+    application = setListingStatus(application, "sp-100", "approved");
+    let publicShops = publicShopsFromApplications([application]);
+    assert.equal(publicShops.length, 1);
+    assert.equal(publicShops[0].listings.length, 1);
+    assert.equal(publicShops[0].listings[0].id, "sp-100");
+    assert.equal(publicShops[0].listings[0].status, "approved");
+
+    const first = shouldSendProductLiveEmail(
+      application.listings[0],
+      "approved"
+    );
+    assert.equal(first.send, true);
+    application = markLiveEmailSent(application, "sp-100");
+    const second = shouldSendProductLiveEmail(
+      application.listings.find((row) => row.id === "sp-100"),
+      "approved"
+    );
+    assert.equal(second.send, false);
+    assert.equal(second.reason, "already_sent");
+
+    application = setListingStatus(application, "sp-200", "rejected");
+    publicShops = publicShopsFromApplications([application]);
+    assert.equal(publicShops[0].listings.length, 1);
+    assert.ok(!publicShops[0].listings.some((row) => row.id === "sp-200"));
+    assert.equal(
+      shouldSendProductLiveEmail(
+        application.listings.find((row) => row.id === "sp-200"),
+        "rejected"
+      ).send,
+      false
+    );
+  });
+
+  it("source: durable-first submit, Admin merge, Pending section, live email, public API", () => {
     const sellerContext = readFileSync(
       join(root, "src/contexts/seller-context.tsx"),
       "utf8"
@@ -340,6 +434,8 @@ describe("seller listings → Admin Pending → approve/reject", () => {
     );
     assert.match(route, /prior\?\.status === "approved"/);
     assert.match(route, /verifyReadAfterWrite:\s*true/);
+    assert.match(route, /product-live/);
+    assert.match(route, /markListingLiveEmailSent/);
 
     const adminPanel = readFileSync(
       join(root, "src/components/admin/admin-sellers-panel.tsx"),
@@ -348,6 +444,7 @@ describe("seller listings → Admin Pending → approve/reject", () => {
     assert.match(adminPanel, /Pending products/);
     assert.match(adminPanel, /shopsForAdmin\.flatMap/);
     assert.match(adminPanel, /s\.uid\.trim\(\)\.toLowerCase\(\) === key/);
+    assert.match(adminPanel, /Listing approved, email failed/);
 
     const diagnostics = readFileSync(
       join(root, "src/app/api/shop-applications/diagnostics/route.ts"),
@@ -356,5 +453,18 @@ describe("seller listings → Admin Pending → approve/reject", () => {
     assert.match(diagnostics, /listingsProbe|listings:/);
     assert.match(diagnostics, /adminListingsSummary/);
     assert.match(diagnostics, /Pending products/);
+
+    const publicRoute = readFileSync(
+      join(root, "src/app/api/marketplace/public/route.ts"),
+      "utf8"
+    );
+    assert.match(publicRoute, /publicShopsFromApplications/);
+    assert.match(publicRoute, /approved/);
+
+    const hubUtils = readFileSync(
+      join(root, "src/components/seller/seller-hub-utils.ts"),
+      "utf8"
+    );
+    assert.match(hubUtils, /label:\s*"Live"/);
   });
 });

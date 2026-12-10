@@ -23,6 +23,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useAppToast } from "@/components/ui/app-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { useSeller } from "@/contexts/seller-context";
 import { requestSellerApprovedEmail } from "@/lib/email/client";
@@ -319,6 +320,7 @@ export function AdminSellersPanel({
   initialShopUid = null,
 }: AdminSellersPanelProps) {
   const { user } = useAuth();
+  const { showSuccess } = useAppToast();
   const {
     allSellers,
     setSellerAccountStatus,
@@ -442,6 +444,24 @@ export function AdminSellersPanel({
         };
       })
     );
+    if (
+      status === "approved" &&
+      result.liveEmail &&
+      result.liveEmail.ok === false
+    ) {
+      showSuccess(
+        "Listing approved, email failed",
+        result.liveEmail.error ||
+          "The product is live, but the seller live email did not send."
+      );
+    } else if (status === "approved") {
+      showSuccess(
+        "Listing is live",
+        result.liveEmail?.skipped
+          ? "Already marked live — email was not resent."
+          : "Seller Hub and marketplace will show it as Live."
+      );
+    }
     return true;
   }
 
