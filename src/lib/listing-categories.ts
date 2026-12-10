@@ -60,6 +60,34 @@ export type ServiceCategory = (typeof SERVICE_CATEGORIES)[number];
 export type RentalCategory = (typeof RENTAL_CATEGORIES)[number];
 export type SoloDomainId = (typeof SOLO_DOMAIN_CHIPS)[number]["id"];
 
+/**
+ * Product categories that collect vehicle fitment (make / model / year / OEM).
+ * Keep this list aligned with PRODUCT_CATEGORIES — only auto-parts style goods.
+ */
+export const VEHICLE_PRODUCT_CATEGORIES = ["Parts"] as const;
+
+export type VehicleProductCategory =
+  (typeof VEHICLE_PRODUCT_CATEGORIES)[number];
+
+/** True when the listing category should show vehicle fitment fields. */
+export function isVehicleCategory(
+  category: string | null | undefined
+): boolean {
+  const trimmed = String(category ?? "").trim();
+  if (!trimmed) return false;
+  return (VEHICLE_PRODUCT_CATEGORIES as readonly string[]).some(
+    (c) => c.toLowerCase() === trimmed.toLowerCase()
+  );
+}
+
+/** Apparel / soft-goods sizing helpers (fit guide + size chart). */
+export function isApparelCategory(
+  category: string | null | undefined
+): boolean {
+  if (!category) return false;
+  return /apparel|clothing|wear|fashion/i.test(category.trim());
+}
+
 export const DELIVERY_MODE_LABELS: Record<ServiceDeliveryMode, string> = {
   in_person: "In person",
   remote: "Remote / online",
