@@ -351,7 +351,100 @@ export function AdminSellersPanel({
   );
   const [applicationsLoading, setApplicationsLoading] = useState(false);
   const [approvingUid, setApprovingUid] = useState<string | null>(null);
+  const [listingReviewError, setListingReviewError] = useState<string | null>(
+    null
+  );
   const approvalEmailClaimed = useRef(new Set<string>());
+
+  async function reviewShopListing(
+    sellerUid: string,
+    productId: string,
+    status: ProductApprovalStatus,
+    reviewNote?: string,
+    product?: SellerProduct
+  ) {
+    setListingReviewError(null);
+    // Ensure local row exists so marketplace sync can read full product fields
+    // when Admin is reviewing a Firestore-only listing (other device submitted).
+    if (product) {
+      const all = loadAllSellers();
+      const shop = all[sellerUid];
+      if (shop && !shop.products.some((row) => row.id === productId)) {
+        all[sellerUid] = {
+          ...shop,
+          products: [{ ...product, status }, ...shop.products],
+        };
+        saveAllSellers(all);
+      } else if (!shop) {
+        const app = shopApplications.find(
+          (row) =>
+            row.id.trim().toLowerCase() === sellerUid.trim().toLowerCase() ||
+            (row.slug || "").trim().toLowerCase() ===
+              sellerUid.trim().toLowerCase()
+        );
+        const fromLocal = allSellers.find((row) => row.uid === sellerUid);
+        const base = fromLocal ??
+          (app
+            ? {
+                uid: app.id,
+                email: app.email,
+                shopName: app.shopName,
+                slug: app.slug || app.id,
+                status: "approved" as const,
+                products: [] as SellerProduct[],
+                earnings: {
+                  total: 0,
+                  pending: 0,
+                  available: 0,
+                  thisMonth: 0,
+                  orders: 0,
+                },
+                analytics: {
+                  views: 0,
+                  viewsThisMonth: 0,
+                  sales: 0,
+                  salesThisMonth: 0,
+                  conversionRate: 0,
+                },
+                payouts: [],
+                appliedAt: app.appliedAt,
+                bio: "",
+              }
+            : null);
+        if (base) {
+          all[sellerUid] = {
+            ...base,
+            products: [{ ...product, status }],
+          };
+          saveAllSellers(all);
+        }
+      }
+    }
+    const result = await setProductApproval(
+      sellerUid,
+      productId,
+      status,
+      reviewNote
+    );
+    if (!result.ok) {
+      setListingReviewError(
+        result.error || "Could not update listing status in Firestore."
+      );
+      return false;
+    }
+    setShopApplications((prev) =>
+      prev.map((row) => {
+        if (!row.listings?.some((item) => item.id === productId)) return row;
+        return {
+          ...row,
+          listings: row.listings.map((item) =>
+            item.id === productId ? { ...item, status } : item
+          ),
+        };
+      })
+    );
+    return true;
+  }
 
   useEffect(() => {
     return watchShopApplications({
@@ -831,6 +924,16 @@ export function AdminSellersPanel({
           />
         </div>
 
+        {listingReviewError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+          >
+            <p className="font-medium">Listing review not saved</p>
+            <p className="mt-1 text-destructive/90">{listingReviewError}</p>
+          </div>
+        ) : null}
+
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Card className="border-border/80">
             <CardContent className="p-4">
@@ -1049,10 +1152,12 @@ export function AdminSellersPanel({
                                     });
                                   return;
                                 }
-                                setProductApproval(
+                                void reviewShopListing(
                                   leaValleyStorageKeyFor(product.id, ownerUid),
                                   product.id,
-                                  "approved"
+                                  "approved",
+                                  undefined,
+                                  product
                                 );
                               }}
                             >
@@ -1134,14 +1239,17 @@ export function AdminSellersPanel({
                             variant="destructive"
                             className="gap-1"
                             onClick={() => {
-                              setProductApproval(
+                              void reviewShopListing(
                                 ownerUid,
                                 product.id,
                                 "rejected",
-                                rejectNote
-                              );
-                              setRejectingKey(null);
-                              setRejectNote("");
+                                rejectNote,
+                                product
+                              ).then((ok) => {
+                                if (!ok) return;
+                                setRejectingKey(null);
+                                setRejectNote("");
+                              });
                             }}
                           >
                             <XCircle className="size-3.5" />
@@ -1230,6 +1338,16 @@ export function AdminSellersPanel({
         <div className="rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <p className="font-medium">Could not refresh seller applications</p>
           <p className="mt-1 text-amber-900/90">{applicationsError}</p>
+        </div>
+      ) : null}
+
+      {listingReviewError ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+        >
+          <p className="font-medium">Listing review not saved</p>
+          <p className="mt-1 text-destructive/90">{listingReviewError}</p>
         </div>
       ) : null}
 
@@ -1582,10 +1700,12 @@ export function AdminSellersPanel({
                                   approveStudioTee();
                                   return;
                                 }
-                                setProductApproval(
+                                void reviewShopListing(
                                   s.uid,
                                   product.id,
-                                  "approved"
+                                  "approved",
+                                  undefined,
+                                  product
                                 );
                               }}
                             >
@@ -1630,14 +1750,17 @@ export function AdminSellersPanel({
                             variant="destructive"
                             className="gap-1"
                             onClick={() => {
-                              setProductApproval(
+                              void reviewShopListing(
                                 s.uid,
                                 product.id,
                                 "rejected",
-                                rejectNote
-                              );
-                              setRejectingKey(null);
-                              setRejectNote("");
+                                rejectNote,
+                                product
+                              ).then((ok) => {
+                                if (!ok) return;
+                                setRejectingKey(null);
+                                setRejectNote("");
+                              });
                             }}
                           >
                             <XCircle className="size-3.5" />

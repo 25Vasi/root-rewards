@@ -24,9 +24,12 @@ import {
   listStoredShopApplicationsDetailed,
   markSellerApprovalEmailSent,
   markSellerReceivedEmailSent,
+  setStoredShopListingStatus,
   shopApplicationErrorHint,
+  upsertStoredShopListing,
   type ShopApplicationAuth,
   type ShopApplicationSaveError,
+  type StoredShopListing,
 } from "@/lib/shop-applications-server";
 import { firebaseConfig } from "@/lib/firebase/config";
 
@@ -74,17 +77,29 @@ function logSellerApplication(
     | "failed"
     | "cancel attempt"
     | "cancel succeeded"
-    | "cancel failed",
+    | "cancel failed"
+    | "listing attempt"
+    | "listing succeeded"
+    | "listing failed"
+    | "listing status attempt"
+    | "listing status succeeded"
+    | "listing status failed",
   meta: Record<string, unknown>
 ) {
-  if (event === "failed" || event === "cancel failed") {
+  const listingEvent =
+    event.startsWith("listing") &&
+    (event.endsWith("failed") || event.includes("failed"));
+  if (event === "failed" || event === "cancel failed" || listingEvent) {
     const reason =
       typeof meta.reason === "string"
         ? meta.reason
         : typeof meta.code === "string"
           ? meta.code
           : "unknown";
-    console.info(`[seller-application] save failed reason=${reason}`, {
+    const label = event.startsWith("listing")
+      ? `[seller-listing] ${event.replace(/^listing /, "")}`
+      : `[seller-application] save failed reason=${reason}`;
+    console.info(label, {
       denialPath: meta.denialPath ?? null,
       httpStatus: meta.httpStatus ?? null,
       googleStatus: meta.googleStatus ?? null,
@@ -101,7 +116,41 @@ function logSellerApplication(
     });
     return;
   }
-  console.info(`[seller-application] ${event}`, meta);
+  const prefix = event.startsWith("listing")
+    ? "[seller-listing]"
+    : "[seller-application]";
+  console.info(`${prefix} ${event.replace(/^listing /, "")}`, meta);
+}
+
+function parseListingBody(
+  raw: Record<string, unknown>
+): StoredShopListing | null {
+  const listingRaw =
+    raw.listing && typeof raw.listing === "object"
+      ? (raw.listing as Record<string, unknown>)
+      : raw;
+  const id = typeof listingRaw.id === "string" ? listingRaw.id.trim() : "";
+  const name = typeof listingRaw.name === "string" ? listingRaw.name.trim() : "";
+  if (!id || !name) return null;
+  return {
+    id,
+    name,
+    price:
+      typeof listingRaw.price === "number"
+        ? listingRaw.price
+        : Number(listingRaw.price) || 0,
+    category:
+      typeof listingRaw.category === "string" ? listingRaw.category : "Apparel",
+    listingType:
+      listingRaw.listingType === "service" || listingRaw.listingType === "rental"
+        ? listingRaw.listingType
+        : "product",
+    status:
+      listingRaw.status === "approved" || listingRaw.status === "rejected"
+        ? listingRaw.status
+        : "pending",
+    stock: Math.max(0, Math.round(Number(listingRaw.stock) || 0)),
+  };
 }
 
 function bearerToken(request: Request): string | null {
@@ -221,6 +270,169 @@ export async function POST(request: Request) {
     );
   }
   const raw = body as Record<string, unknown>;
+  const action =
+    typeof raw.action === "string" ? raw.action.trim().toLowerCase() : "";
+  // Durable Seller Hub listing submit → shopApplications.listings (Admin review).
+  if (action === "upsert-listing" || action === "listing" || raw.listing) {
+    const listing = parseListingBody(raw);
+    if (!listing?.id || !listing.name) {
+      logSellerApplication("listing failed", {
+        uid: verified.uid,
+        email: verified.email,
+        reason: "invalid_input",
+      });
+      return NextResponse.json(
+        { error: "Listing id and name are required." },
+        { status: 400, headers: noStore }
+      );
+    }
+
+    const applicationIdHint =
+      typeof raw.applicationId === "string"
+        ? raw.applicationId.trim()
+        : typeof raw.id === "string"
+          ? raw.id.trim()
+          : verified.uid;
+    const slugHint =
+      typeof raw.slug === "string" ? raw.slug.trim() : undefined;
+    const emailHint =
+      typeof raw.email === "string"
+        ? raw.email.trim()
+        : verified.email || undefined;
+
+    const resolved = await findStoredShopApplication(
+      {
+        id: applicationIdHint || verified.uid,
+        slug: slugHint || null,
+        email: emailHint || null,
+      },
+      auth
+    );
+    if (!resolved) {
+      logSellerApplication("listing failed", {
+        uid: verified.uid,
+        email: verified.email,
+        reason: "invalid_input",
+        detail: "application_not_found",
+      });
+      return NextResponse.json(
+        {
+          error:
+            "No approved shop application was found for this account. Finish seller approval first.",
+          reason: "invalid_input",
+        },
+        { status: 404, headers: noStore }
+      );
+    }
+
+    const uidClean = cleanId(verified.uid);
+    const verifiedEmail = (verified.email ?? "").trim().toLowerCase();
+    const resolvedEmail = resolved.email.trim().toLowerCase();
+    const ownsDoc =
+      cleanId(resolved.id) === uidClean ||
+      (Boolean(resolvedEmail) &&
+        Boolean(verifiedEmail) &&
+        resolvedEmail === verifiedEmail);
+    if (!ownsDoc) {
+      logSellerApplication("listing failed", {
+        uid: verified.uid,
+        email: verified.email,
+        reason: "permission_denied",
+        applicationId: resolved.id,
+      });
+      return NextResponse.json(
+        {
+          error: "You can only submit listings for your own shop.",
+          code: "permission_denied",
+          reason: "permission_denied",
+        },
+        { status: 403, headers: noStore }
+      );
+    }
+
+    // Sellers may only create/update pending or auto-approved rows — never reject.
+    const safeStatus =
+      listing.status === "approved" ? "approved" : "pending";
+
+    logSellerApplication("listing attempt", {
+      uid: verified.uid,
+      email: verified.email,
+      applicationId: resolved.id,
+      listingId: listing.id,
+      status: safeStatus,
+    });
+
+    const save = await upsertStoredShopListing(
+      resolved.id,
+      {
+        id: listing.id,
+        name: listing.name,
+        price: listing.price,
+        category: listing.category,
+        listingType: listing.listingType,
+        status: safeStatus,
+        stock: listing.stock,
+      },
+      auth,
+      { requireApprovedShop: true }
+    );
+    if (!save.listing || !save.application) {
+      const fields = errorJsonFields(
+        save.error
+          ? { ...save.error, docId: save.error.docId ?? resolved.id }
+          : {
+              code: "write_failed",
+              reason: "write_failed",
+              message: "Could not save the listing for admin review.",
+              docId: resolved.id,
+            }
+      );
+      logSellerApplication("listing failed", {
+        uid: verified.uid,
+        email: verified.email,
+        applicationId: resolved.id,
+        listingId: listing.id,
+        backend: save.backend,
+        ...fields,
+      });
+      const status =
+        save.error?.code === "not_configured"
+          ? 503
+          : save.error?.code === "permission_denied"
+            ? 403
+            : save.error?.code === "invalid_input"
+              ? 400
+              : 502;
+      return NextResponse.json(
+        {
+          error:
+            save.error?.message ??
+            "Could not save the listing for admin review.",
+          backend: save.backend,
+          ...fields,
+        },
+        { status, headers: noStore }
+      );
+    }
+
+    logSellerApplication("listing succeeded", {
+      uid: verified.uid,
+      email: verified.email,
+      applicationId: save.application.id,
+      listingId: save.listing.id,
+      status: save.listing.status,
+      backend: save.backend,
+    });
+    return NextResponse.json(
+      {
+        listing: save.listing,
+        applicationId: save.application.id,
+        backend: save.backend,
+      },
+      { headers: noStore }
+    );
+  }
+
   const shopName = typeof raw.shopName === "string" ? raw.shopName.trim() : "";
   const id = typeof raw.id === "string" ? raw.id.trim() : "";
   const email = typeof raw.email === "string" ? raw.email.trim() : "";
@@ -478,6 +690,124 @@ export async function PATCH(request: Request) {
     typeof payload.email === "string" ? payload.email.trim() : "";
   const shopNameHint =
     typeof payload.shopName === "string" ? payload.shopName.trim() : "";
+  const listingId =
+    typeof payload.listingId === "string" ? payload.listingId.trim() : "";
+  const listingStatusRaw =
+    typeof payload.listingStatus === "string"
+      ? payload.listingStatus.trim().toLowerCase()
+      : typeof payload.status === "string" && listingId
+        ? payload.status.trim().toLowerCase()
+        : "";
+  const listingStatus =
+    listingStatusRaw === "approved" ||
+    listingStatusRaw === "rejected" ||
+    listingStatusRaw === "pending"
+      ? listingStatusRaw
+      : null;
+
+  // Admin listing approve/reject on shopApplications.listings.
+  if (listingId && listingStatus) {
+    if (!id && !slug && !emailHint && !shopNameHint) {
+      return NextResponse.json(
+        { error: "Missing application." },
+        { status: 400, headers: noStore }
+      );
+    }
+    const resolvedListingApp = await findStoredShopApplication(
+      {
+        id: id || null,
+        slug: slug || null,
+        email: emailHint || null,
+        shopName: shopNameHint || null,
+      },
+      auth
+    );
+    if (!resolvedListingApp) {
+      logSellerApplication("listing status failed", {
+        uid: verified.uid,
+        email: adminEmail,
+        reason: "invalid_input",
+        listingId,
+      });
+      return NextResponse.json(
+        { error: "Shop application was not found." },
+        { status: 404, headers: noStore }
+      );
+    }
+
+    logSellerApplication("listing status attempt", {
+      uid: verified.uid,
+      email: adminEmail,
+      applicationId: resolvedListingApp.id,
+      listingId,
+      status: listingStatus,
+    });
+
+    const save = await setStoredShopListingStatus(
+      resolvedListingApp.id,
+      listingId,
+      listingStatus,
+      auth
+    );
+    if (!save.listing || !save.application) {
+      const fields = errorJsonFields(
+        save.error
+          ? {
+              ...save.error,
+              docId: save.error.docId ?? resolvedListingApp.id,
+            }
+          : {
+              code: "write_failed",
+              reason: "write_failed",
+              message: "Could not update the listing status.",
+              docId: resolvedListingApp.id,
+            }
+      );
+      logSellerApplication("listing status failed", {
+        uid: verified.uid,
+        email: adminEmail,
+        applicationId: resolvedListingApp.id,
+        listingId,
+        backend: save.backend,
+        ...fields,
+      });
+      const statusCode =
+        save.error?.code === "not_configured"
+          ? 503
+          : save.error?.code === "permission_denied"
+            ? 403
+            : save.error?.code === "invalid_input"
+              ? 400
+              : 502;
+      return NextResponse.json(
+        {
+          error: save.error?.message ?? "Could not update the listing status.",
+          backend: save.backend,
+          ...fields,
+        },
+        { status: statusCode, headers: noStore }
+      );
+    }
+
+    logSellerApplication("listing status succeeded", {
+      uid: verified.uid,
+      email: adminEmail,
+      applicationId: save.application.id,
+      listingId: save.listing.id,
+      status: save.listing.status,
+      backend: save.backend,
+    });
+    return NextResponse.json(
+      {
+        listing: save.listing,
+        applicationId: save.application.id,
+        listings: save.application.listings,
+        backend: save.backend,
+      },
+      { headers: noStore }
+    );
+  }
+
   if (!id && !slug && !emailHint && !shopNameHint) {
     return NextResponse.json(
       { error: "Missing application." },

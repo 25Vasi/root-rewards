@@ -192,6 +192,49 @@ function applicationToSellerProfile(
   };
 }
 
+/** Merge durable application.listings into a shop's product rows (by id). */
+export function mergeProductsWithApplicationListings(
+  products: SellerProduct[],
+  listings: AdminShopApplication["listings"] | undefined,
+  appliedAt?: string
+): SellerProduct[] {
+  if (!listings?.length) return products;
+  const byId = new Map(products.map((product) => [product.id, product]));
+  for (const listing of listings) {
+    const existing = byId.get(listing.id);
+    if (existing) {
+      byId.set(listing.id, {
+        ...existing,
+        name: existing.name || listing.name,
+        category: existing.category || listing.category,
+        price: existing.price || listing.price,
+        stock: existing.stock || listing.stock,
+        listingType: existing.listingType || listing.listingType,
+        // Firestore is the cross-device source of truth for review status.
+        status: listing.status,
+      });
+      continue;
+    }
+    byId.set(listing.id, {
+      id: listing.id,
+      name: listing.name,
+      subtitle: "",
+      description: "",
+      category: listing.category,
+      tags: [],
+      price: listing.price,
+      ecoScore: isStudioTeeName(listing.name) ? STUDIO_TEE_ECO : 0,
+      stock: listing.stock,
+      listingType: listing.listingType,
+      status: listing.status,
+      views: 0,
+      sales: 0,
+      createdAt: appliedAt || new Date().toISOString(),
+    });
+  }
+  return Array.from(byId.values());
+}
+
 /**
  * Overlay Firestore application fields onto a local seller row.
  * Pending applications must stay visible for Admin review even when a
@@ -210,6 +253,11 @@ export function mergeSellerWithApplication(
     sellerType: shop.sellerType ?? application.sellerType,
     appliedAt: shop.appliedAt || application.appliedAt,
     slug: shop.slug || application.slug || application.id,
+    products: mergeProductsWithApplicationListings(
+      shop.products ?? [],
+      application.listings,
+      application.appliedAt
+    ),
   };
   // Applicant cancelled — drop Pending so Admin does not keep a stale queue row.
   if (application.status === "cancelled") {
@@ -219,6 +267,8 @@ export function mergeSellerWithApplication(
         status: "none",
         approvedAt: undefined,
         canceledAt: application.cancelledAt || shop.canceledAt,
+        // Keep local products; cancelled apps should not invent listings.
+        products: shop.products,
       };
     }
     return shop;

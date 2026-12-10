@@ -1999,3 +1999,423 @@ export async function markSellerReceivedEmailSent(
   return true;
 }
 
+export type ShopListingInput = {
+  id: string;
+  name: string;
+  price?: number;
+  category?: string;
+  listingType?: string;
+  status?: string;
+  stock?: number;
+};
+
+function normalizeStoredShopListing(
+  input: ShopListingInput,
+  opts?: { forceStatus?: StoredShopListing["status"] }
+): StoredShopListing | null {
+  const id = typeof input.id === "string" ? input.id.trim() : "";
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!id || !name) return null;
+  const listingType =
+    input.listingType === "service" || input.listingType === "rental"
+      ? input.listingType
+      : "product";
+  const rawStatus =
+    opts?.forceStatus ??
+    (typeof input.status === "string" ? input.status.trim().toLowerCase() : "");
+  const status: StoredShopListing["status"] =
+    rawStatus === "approved" || rawStatus === "rejected"
+      ? rawStatus
+      : "pending";
+  return {
+    id: id.slice(0, 128),
+    name: name.slice(0, 200),
+    price: Math.max(0, Number(input.price) || 0),
+    category:
+      typeof input.category === "string" && input.category.trim()
+        ? input.category.trim().slice(0, 80)
+        : "Apparel",
+    listingType,
+    status,
+    stock: Math.max(0, Math.round(Number(input.stock) || 0)),
+  };
+}
+
+function mergeListingIntoRows(
+  existing: StoredShopListing[],
+  next: StoredShopListing
+): StoredShopListing[] {
+  const index = existing.findIndex((row) => row.id === next.id);
+  if (index < 0) return [...existing, next];
+  const copy = existing.slice();
+  copy[index] = next;
+  return copy;
+}
+
+function restListingValue(listing: StoredShopListing): RestField {
+  return {
+    mapValue: {
+      fields: {
+        id: { stringValue: listing.id },
+        name: { stringValue: listing.name },
+        price: { doubleValue: listing.price },
+        category: { stringValue: listing.category },
+        listingType: { stringValue: listing.listingType },
+        status: { stringValue: listing.status },
+        stock: { integerValue: String(Math.trunc(listing.stock)) },
+      },
+    },
+  };
+}
+
+export type UpsertShopListingResult = {
+  application: StoredShopApplication | null;
+  listing: StoredShopListing | null;
+  backend: "admin" | "rest" | "none";
+  error?: ShopApplicationSaveError;
+};
+
+/**
+ * Durable seller listing write onto shopApplications/{id}.listings.
+ * Prefer Admin SDK; REST+ID token fallback for hosts without a service account.
+ */
+export async function upsertStoredShopListing(
+  applicationId: string,
+  listingInput: ShopListingInput,
+  auth?: ShopApplicationAuth | null,
+  opts?: { requireApprovedShop?: boolean }
+): Promise<UpsertShopListingResult> {
+  const requireApproved = opts?.requireApprovedShop !== false;
+  const listing = normalizeStoredShopListing(listingInput);
+  if (!listing) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: invalidInputError("Listing id and name are required."),
+    };
+  }
+
+  const existing =
+    (await findStoredShopApplication({ id: applicationId }, auth)) ??
+    (await readStoredShopApplication(
+      cleanApplicationId(applicationId),
+      auth
+    ));
+  if (!existing) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: enrichSaveError(
+        {
+          code: "invalid_input",
+          reason: "invalid_input",
+          message:
+            "No approved shop application was found for this account. Finish seller approval first.",
+        },
+        { docId: cleanApplicationId(applicationId), auth }
+      ),
+    };
+  }
+  if (requireApproved && existing.status !== "approved") {
+    return {
+      application: existing,
+      listing: null,
+      backend: "none",
+      error: invalidInputError(
+        "Your shop must be approved before you can submit listings for review."
+      ),
+    };
+  }
+
+  const listings = mergeListingIntoRows(existing.listings, listing);
+  const nextApplication: StoredShopApplication = { ...existing, listings };
+  const cfgError = firestoreConfigError(auth);
+  if (cfgError && !getAdminFirestore() && !buildRestEndpoints(auth)) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: enrichSaveError(cfgError, { docId: existing.id, auth }),
+    };
+  }
+
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb
+        .collection(SHOP_APPLICATIONS_COLLECTION)
+        .doc(existing.id)
+        .update({ listings });
+      console.info("[seller-listing] upsert succeeded", {
+        applicationId: existing.id,
+        listingId: listing.id,
+        status: listing.status,
+        backend: "admin",
+      });
+      return {
+        application: nextApplication,
+        listing,
+        backend: "admin",
+      };
+    } catch (err) {
+      const error = classifyAdminSdkError(err, {
+        operation: "update",
+        docId: existing.id,
+      });
+      console.error("[seller-listing] admin upsert failed", error.detail);
+      if (
+        !(
+          (error.reason === "service_account_denied" ||
+            error.reason === "service_account_invalid") &&
+          hasRestAuth(auth)
+        )
+      ) {
+        return {
+          application: null,
+          listing: null,
+          backend: "admin",
+          error,
+        };
+      }
+    }
+  }
+
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: enrichSaveError(
+        configError(
+          "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred) or sign in so REST can write with your ID token."
+        ),
+        { docId: existing.id, auth }
+      ),
+    };
+  }
+
+  const url = restPatchUrl(endpoints.collection, existing.id, ["listings"]);
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: restHeaders(auth),
+    body: JSON.stringify({
+      fields: {
+        listings: {
+          arrayValue: {
+            values: listings.map(restListingValue),
+          },
+        },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 2000);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "update",
+      docId: existing.id,
+      auth,
+    });
+    console.error(
+      `[seller-listing] upsert failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
+    return {
+      application: null,
+      listing: null,
+      backend: "rest",
+      error,
+    };
+  }
+  console.info("[seller-listing] upsert succeeded", {
+    applicationId: existing.id,
+    listingId: listing.id,
+    status: listing.status,
+    backend: "rest",
+  });
+  return {
+    application: nextApplication,
+    listing,
+    backend: "rest",
+  };
+}
+
+export type SetShopListingStatusResult = {
+  application: StoredShopApplication | null;
+  listing: StoredShopListing | null;
+  backend: "admin" | "rest" | "none";
+  error?: ShopApplicationSaveError;
+};
+
+/** Admin approve/reject a listing stored on the shop application document. */
+export async function setStoredShopListingStatus(
+  applicationId: string,
+  listingId: string,
+  status: StoredShopListing["status"],
+  auth?: ShopApplicationAuth | null
+): Promise<SetShopListingStatusResult> {
+  const cleanListingId = listingId.trim();
+  if (!cleanListingId) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: invalidInputError("Missing listing id."),
+    };
+  }
+  if (status !== "pending" && status !== "approved" && status !== "rejected") {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: invalidInputError("Invalid listing status."),
+    };
+  }
+
+  const existing =
+    (await findStoredShopApplication({ id: applicationId }, auth)) ??
+    (await readStoredShopApplication(
+      cleanApplicationId(applicationId),
+      auth
+    ));
+  if (!existing) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: enrichSaveError(
+        {
+          code: "invalid_input",
+          reason: "invalid_input",
+          message: "Shop application was not found.",
+        },
+        { docId: cleanApplicationId(applicationId), auth }
+      ),
+    };
+  }
+
+  const index = existing.listings.findIndex((row) => row.id === cleanListingId);
+  if (index < 0) {
+    return {
+      application: existing,
+      listing: null,
+      backend: "none",
+      error: invalidInputError("Listing was not found on this shop."),
+    };
+  }
+
+  const listing: StoredShopListing = {
+    ...existing.listings[index],
+    status,
+  };
+  const listings = existing.listings.slice();
+  listings[index] = listing;
+  const nextApplication: StoredShopApplication = { ...existing, listings };
+
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb
+        .collection(SHOP_APPLICATIONS_COLLECTION)
+        .doc(existing.id)
+        .update({ listings });
+      console.info("[seller-listing] status update succeeded", {
+        applicationId: existing.id,
+        listingId: listing.id,
+        status,
+        backend: "admin",
+      });
+      return {
+        application: nextApplication,
+        listing,
+        backend: "admin",
+      };
+    } catch (err) {
+      const error = classifyAdminSdkError(err, {
+        operation: "update",
+        docId: existing.id,
+      });
+      console.error("[seller-listing] admin status update failed", error.detail);
+      if (
+        !(
+          (error.reason === "service_account_denied" ||
+            error.reason === "service_account_invalid") &&
+          hasRestAuth(auth)
+        )
+      ) {
+        return {
+          application: null,
+          listing: null,
+          backend: "admin",
+          error,
+        };
+      }
+    }
+  }
+
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: enrichSaveError(
+        configError(
+          "Firestore is not configured. Set FIREBASE_SERVICE_ACCOUNT (preferred)."
+        ),
+        { docId: existing.id, auth }
+      ),
+    };
+  }
+
+  const url = restPatchUrl(endpoints.collection, existing.id, ["listings"]);
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: restHeaders(auth),
+    body: JSON.stringify({
+      fields: {
+        listings: {
+          arrayValue: {
+            values: listings.map(restListingValue),
+          },
+        },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 2000);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "update",
+      docId: existing.id,
+      auth,
+    });
+    console.error(
+      `[seller-listing] status update failed reason=${error.reason}`,
+      res.status,
+      detail
+    );
+    return {
+      application: null,
+      listing: null,
+      backend: "rest",
+      error,
+    };
+  }
+  console.info("[seller-listing] status update succeeded", {
+    applicationId: existing.id,
+    listingId: listing.id,
+    status,
+    backend: "rest",
+  });
+  return {
+    application: nextApplication,
+    listing,
+    backend: "rest",
+  };
+}
+
