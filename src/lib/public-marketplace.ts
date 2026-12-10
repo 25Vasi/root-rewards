@@ -4,6 +4,7 @@
  * Pending / rejected listings are never included.
  */
 
+import { LISTING_PLACEHOLDER_IMAGE } from "@/lib/listing-photo-validation";
 import type { Product, SellerProduct, SellerProfile } from "@/types";
 
 export type PublicMarketplaceListing = {
@@ -64,11 +65,12 @@ type ApplicationLike = {
   }[];
 };
 
-const PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
+const PLACEHOLDER_IMAGE = LISTING_PLACEHOLDER_IMAGE;
 
 function listingHeroImage(imageUrl?: string): string {
   const trimmed = String(imageUrl ?? "").trim();
-  return trimmed || PLACEHOLDER_IMAGE;
+  if (!trimmed || trimmed === PLACEHOLDER_IMAGE) return PLACEHOLDER_IMAGE;
+  return trimmed;
 }
 
 /** Filter durable applications down to public-safe shops + approved listings. */

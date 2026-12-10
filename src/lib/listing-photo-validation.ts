@@ -20,6 +20,9 @@ export const LISTING_PHOTO_MAX_DATA_URL_CHARS = 400_000;
 /** Alias used by durable write path / tests. */
 export const LISTING_PHOTO_DURABLE_MAX_CHARS = LISTING_PHOTO_MAX_DATA_URL_CHARS;
 
+/** Public marketplace placeholder when a durable listing has no real photo. */
+export const LISTING_PLACEHOLDER_IMAGE = "/shop/cover-grove.svg";
+
 export const LISTING_PHOTO_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
 
 export const LISTING_PHOTO_ACCEPT_ATTR = "image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif";
@@ -109,6 +112,35 @@ export function validateListingPhotoDataUrl(
 }
 
 /**
+ * True when a listing has a real hero photo (not empty / not the marketplace
+ * placeholder SVG). Used by Seller Hub prompts, Admin badges, and resync.
+ */
+export function isDurableListingPhoto(url?: string | null): boolean {
+  const value = String(url ?? "").trim();
+  if (!value) return false;
+  if (value === LISTING_PLACEHOLDER_IMAGE) return false;
+  return true;
+}
+
+/**
+ * Local hero candidate: uploaded imageUrl, then first gallery frame.
+ * Pre-#30 rows often kept the photo only on gallery[] in localStorage.
+ */
+export function localListingPhotoCandidate(product: {
+  imageUrl?: string | null;
+  gallery?: Array<string | null | undefined> | null;
+}): string | undefined {
+  const hero = String(product.imageUrl ?? "").trim();
+  if (isDurableListingPhoto(hero)) return hero;
+  const gallery = product.gallery ?? [];
+  for (const entry of gallery) {
+    const value = String(entry ?? "").trim();
+    if (isDurableListingPhoto(value)) return value;
+  }
+  return undefined;
+}
+
+/**
  * Resolve the marketplace card image: uploaded photos win, then Image URL,
  * then any previously saved image. Keeps older URL-only listings intact.
  */
@@ -125,38 +157,97 @@ export function resolveListingHeroImage(input: {
   return existing || undefined;
 }
 
+async function compressBitmapToDurableDataUrl(
+  bitmap: ImageBitmap
+): Promise<string> {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Could not prepare the listing photo.");
+  }
+
+  const maxEdgePasses = [1200, 900, 700, 520, 400];
+  let dataUrl = "";
+  for (const edge of maxEdgePasses) {
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+    const w = Math.max(1, Math.round(bitmap.width * scale));
+    const h = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    let quality = edge >= 900 ? 0.78 : edge >= 700 ? 0.68 : 0.58;
+    dataUrl = canvas.toDataURL("image/jpeg", quality);
+    while (
+      dataUrl.length > LISTING_PHOTO_MAX_DATA_URL_CHARS &&
+      quality > 0.35
+    ) {
+      quality -= 0.08;
+      dataUrl = canvas.toDataURL("image/jpeg", quality);
+    }
+    if (dataUrl.length <= LISTING_PHOTO_MAX_DATA_URL_CHARS) break;
+  }
+  return dataUrl;
+}
+
 /** Resize / JPEG-compress a File into a data URL suitable for listing storage. */
 export async function fileToListingDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   try {
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      throw new Error("Could not prepare the listing photo.");
-    }
-
-    const maxEdgePasses = [1200, 900, 700, 520];
-    let dataUrl = "";
-    for (const edge of maxEdgePasses) {
-      const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
-      const w = Math.max(1, Math.round(bitmap.width * scale));
-      const h = Math.max(1, Math.round(bitmap.height * scale));
-      canvas.width = w;
-      canvas.height = h;
-      ctx.drawImage(bitmap, 0, 0, w, h);
-      let quality = edge >= 900 ? 0.78 : 0.68;
-      dataUrl = canvas.toDataURL("image/jpeg", quality);
-      while (
-        dataUrl.length > LISTING_PHOTO_MAX_DATA_URL_CHARS &&
-        quality > 0.4
-      ) {
-        quality -= 0.08;
-        dataUrl = canvas.toDataURL("image/jpeg", quality);
-      }
-      if (dataUrl.length <= LISTING_PHOTO_MAX_DATA_URL_CHARS) break;
-    }
-    return dataUrl;
+    return await compressBitmapToDurableDataUrl(bitmap);
   } finally {
     bitmap.close();
+  }
+}
+
+export type PrepareDurableListingImageResult =
+  | { ok: true; imageUrl: string; shrank: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Ensure a hero image fits the durable 400k-char cap.
+ * Pre-#30 localStorage photos could be up to ~1.2M chars; those must be
+ * re-compressed before upsert or the server silently drops them.
+ */
+export async function prepareDurableListingImage(
+  raw: string
+): Promise<PrepareDurableListingImageResult> {
+  const value = String(raw ?? "").trim();
+  if (!value) {
+    return { ok: false, error: "Choose a listing photo to upload." };
+  }
+  if (/^https?:\/\//i.test(value) || value.startsWith("/")) {
+    return { ok: true, imageUrl: value.slice(0, 2000), shrank: false };
+  }
+  if (!value.startsWith("data:image/")) {
+    return {
+      ok: false,
+      error: "Photo data looks invalid — try another image.",
+    };
+  }
+  if (value.length <= LISTING_PHOTO_MAX_DATA_URL_CHARS) {
+    return { ok: true, imageUrl: value, shrank: false };
+  }
+
+  try {
+    const response = await fetch(value);
+    const blob = await response.blob();
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const shrank = await compressBitmapToDurableDataUrl(bitmap);
+      if (shrank.length > LISTING_PHOTO_MAX_DATA_URL_CHARS) {
+        return {
+          ok: false,
+          error: "Compressed image is still too large — try a smaller photo.",
+        };
+      }
+      return { ok: true, imageUrl: shrank, shrank: true };
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return {
+      ok: false,
+      error: "Could not compress that photo for marketplace storage.",
+    };
   }
 }

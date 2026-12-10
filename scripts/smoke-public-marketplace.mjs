@@ -71,6 +71,7 @@ assert.match(lib, /row\.status === "approved"/);
 assert.match(lib, /imageUrl/);
 assert.match(lib, /listingHeroImage/);
 assert.match(lib, /shopSlug/);
+assert.match(lib, /LISTING_PLACEHOLDER_IMAGE/);
 
 const route = readFileSync(
   join(root, "src/app/api/marketplace/public/route.ts"),
@@ -78,6 +79,7 @@ const route = readFileSync(
 );
 assert.match(route, /publicShopsFromApplications/);
 assert.match(route, /listStoredShopApplicationsDetailed/);
+assert.match(route, /recoverMissingListingImagesFromCatalog/);
 
 const marketplace = readFileSync(
   join(root, "src/app/(marketing)/marketplace/MarketplaceClient.tsx"),

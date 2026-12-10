@@ -33,6 +33,7 @@ import {
   markSellerReceivedEmailSent,
   setStoredShopListingStatus,
   shopApplicationErrorHint,
+  updateStoredShopListingImage,
   upsertStoredShopListing,
   type ShopApplicationAuth,
   type ShopApplicationSaveError,
@@ -753,6 +754,88 @@ export async function PATCH(request: Request) {
     listingStatusRaw === "pending"
       ? listingStatusRaw
       : null;
+  const listingImageUrl =
+    typeof payload.imageUrl === "string" ? payload.imageUrl.trim() : "";
+  const replaceImageOnly =
+    Boolean(listingId) &&
+    Boolean(listingImageUrl) &&
+    !listingStatus &&
+    (payload.action === "replace-listing-image" ||
+      payload.replaceImage === true);
+
+  // Admin photo repair: update imageUrl only — keep Live status + liveEmailSentAt.
+  if (replaceImageOnly && listingId) {
+    if (!id && !slug && !emailHint && !shopNameHint) {
+      return NextResponse.json(
+        { error: "Missing application." },
+        { status: 400, headers: noStore }
+      );
+    }
+    const resolvedListingApp = await findStoredShopApplication(
+      {
+        id: id || null,
+        slug: slug || null,
+        email: emailHint || null,
+        shopName: shopNameHint || null,
+      },
+      auth
+    );
+    if (!resolvedListingApp) {
+      return NextResponse.json(
+        { error: "Shop application was not found." },
+        { status: 404, headers: noStore }
+      );
+    }
+    const save = await updateStoredShopListingImage(
+      resolvedListingApp.id,
+      listingId,
+      listingImageUrl,
+      auth
+    );
+    if (!save.listing || !save.application) {
+      const fields = errorJsonFields(
+        save.error
+          ? {
+              ...save.error,
+              docId: save.error.docId ?? resolvedListingApp.id,
+            }
+          : {
+              code: "write_failed",
+              reason: "write_failed",
+              message: "Could not update the listing photo.",
+              docId: resolvedListingApp.id,
+            }
+      );
+      const statusCode =
+        save.error?.code === "not_configured"
+          ? 503
+          : save.error?.code === "permission_denied"
+            ? 403
+            : save.error?.code === "invalid_input"
+              ? 400
+              : 502;
+      return NextResponse.json(
+        {
+          error: save.error?.message ?? "Could not update the listing photo.",
+          backend: save.backend,
+          ...fields,
+        },
+        { status: statusCode, headers: noStore }
+      );
+    }
+    return NextResponse.json(
+      {
+        listing: save.listing,
+        applicationId: save.application.id,
+        listings: save.application.listings,
+        backend: save.backend,
+        imageUpdated: true,
+        statusPreserved: save.listing.status,
+        liveEmailSentAt: save.listing.liveEmailSentAt ?? null,
+      },
+      { headers: noStore }
+    );
+  }
 
   // Admin listing approve/reject on shopApplications.listings.
   if (listingId && listingStatus) {

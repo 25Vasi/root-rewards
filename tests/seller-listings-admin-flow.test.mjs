@@ -720,3 +720,216 @@ describe("marketplace search includes approved seller listings", () => {
     assert.match(marketplace, /openListingDetail/);
   });
 });
+
+const PLACEHOLDER = "/shop/cover-grove.svg";
+const DURABLE_MAX = 400_000;
+
+function normalizeListingImageUrlDetailed(raw) {
+  if (raw == null) return { ok: true, imageUrl: undefined };
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Listing photo must be a string URL or data URL." };
+  }
+  const value = raw.trim();
+  if (!value) return { ok: true, imageUrl: undefined };
+  if (value.startsWith("data:image/")) {
+    if (value.length > DURABLE_MAX) {
+      return {
+        ok: false,
+        error: `Listing photo is too large for durable storage (${value.length} chars; max ${DURABLE_MAX}).`,
+      };
+    }
+    return { ok: true, imageUrl: value };
+  }
+  if (/^https?:\/\//i.test(value) || value.startsWith("/")) {
+    return { ok: true, imageUrl: value.slice(0, 2000) };
+  }
+  return { ok: false, error: "invalid" };
+}
+
+function listingHeroImage(imageUrl) {
+  const trimmed = String(imageUrl ?? "").trim();
+  if (!trimmed || trimmed === PLACEHOLDER) return PLACEHOLDER;
+  return trimmed;
+}
+
+function upsertListingPreservingLive(application, listingInput) {
+  const prior = application.listings.find((row) => row.id === listingInput.id);
+  const status =
+    prior?.status === "approved" || prior?.status === "rejected"
+      ? prior.status
+      : "pending";
+  const imageResult = normalizeListingImageUrlDetailed(listingInput.imageUrl);
+  if (!imageResult.ok) {
+    return { application, error: imageResult.error };
+  }
+  const listing = {
+    ...listingInput,
+    status,
+    imageUrl: imageResult.imageUrl || prior?.imageUrl,
+    liveEmailSentAt: prior?.liveEmailSentAt,
+  };
+  const listings = prior
+    ? application.listings.map((row) =>
+        row.id === listing.id ? { ...prior, ...listing } : row
+      )
+    : [...application.listings, listing];
+  return { application: { ...application, listings }, listing };
+}
+
+describe("image persistence upsert → public API → card mapping", () => {
+  it("keeps imageUrl through upsert and public card mapping (no placeholder)", () => {
+    let application = {
+      id: "seller-photo",
+      shopName: "Cutlery Co",
+      slug: "cutlery-co",
+      status: "approved",
+      listings: [],
+    };
+    const photo = "data:image/jpeg;base64," + "b".repeat(1200);
+    const saved = upsertListingPreservingLive(application, {
+      id: "sp-bamboo-cutlery",
+      name: "Bamboo Travel Cutlery Set",
+      price: 14,
+      category: "Kitchen",
+      listingType: "product",
+      status: "pending",
+      stock: 20,
+      imageUrl: photo,
+    });
+    assert.equal(saved.error, undefined);
+    application = saved.application;
+    application = setListingStatus(application, "sp-bamboo-cutlery", "approved");
+
+    const shops = publicShopsFromApplications([application]);
+    const products = publicProductsFromShops(shops);
+    assert.equal(products.length, 1);
+    assert.equal(products[0].imageUrl, photo);
+    assert.notEqual(products[0].imageUrl, PLACEHOLDER);
+    assert.equal(listingHeroImage(products[0].imageUrl), photo);
+  });
+
+  it("uses placeholder only when durable imageUrl is missing", () => {
+    assert.equal(listingHeroImage(undefined), PLACEHOLDER);
+    assert.equal(listingHeroImage(""), PLACEHOLDER);
+    assert.equal(listingHeroImage(PLACEHOLDER), PLACEHOLDER);
+    assert.equal(
+      listingHeroImage("data:image/jpeg;base64,abc"),
+      "data:image/jpeg;base64,abc"
+    );
+  });
+
+  it("rejects oversized data URLs instead of silently dropping them", () => {
+    const huge = "data:image/jpeg;base64," + "x".repeat(DURABLE_MAX);
+    const result = normalizeListingImageUrlDetailed(huge);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /too large/i);
+
+    const application = {
+      id: "seller-photo",
+      shopName: "Cutlery Co",
+      slug: "cutlery-co",
+      status: "approved",
+      listings: [
+        {
+          id: "sp-bamboo-cutlery",
+          name: "Bamboo Travel Cutlery Set",
+          status: "approved",
+          listingType: "product",
+          liveEmailSentAt: "2026-12-09T10:00:00.000Z",
+        },
+      ],
+    };
+    const saved = upsertListingPreservingLive(application, {
+      id: "sp-bamboo-cutlery",
+      name: "Bamboo Travel Cutlery Set",
+      imageUrl: huge,
+      status: "approved",
+    });
+    assert.match(saved.error || "", /too large/i);
+    assert.equal(
+      saved.application.listings[0].liveEmailSentAt,
+      "2026-12-09T10:00:00.000Z"
+    );
+  });
+
+  it("update-image-on-live-listing keeps Live + liveEmailSentAt (no re-email)", () => {
+    let application = {
+      id: "seller-photo",
+      shopName: "Cutlery Co",
+      slug: "cutlery-co",
+      status: "approved",
+      listings: [
+        {
+          id: "sp-bamboo-cutlery",
+          name: "Bamboo Travel Cutlery Set",
+          status: "approved",
+          listingType: "product",
+          stock: 5,
+          price: 14,
+          category: "Kitchen",
+          liveEmailSentAt: "2026-12-09T10:00:00.000Z",
+        },
+      ],
+    };
+    const nextPhoto = "data:image/jpeg;base64,newphoto";
+    const saved = upsertListingPreservingLive(application, {
+      id: "sp-bamboo-cutlery",
+      name: "Bamboo Travel Cutlery Set",
+      price: 14,
+      category: "Kitchen",
+      listingType: "product",
+      stock: 5,
+      imageUrl: nextPhoto,
+      status: "pending",
+    });
+    assert.equal(saved.error, undefined);
+    application = saved.application;
+    const listing = application.listings[0];
+    assert.equal(listing.status, "approved");
+    assert.equal(listing.imageUrl, nextPhoto);
+    assert.equal(listing.liveEmailSentAt, "2026-12-09T10:00:00.000Z");
+    const mail = shouldSendProductLiveEmail(listing, "approved");
+    assert.equal(mail.send, false);
+    assert.equal(mail.reason, "already_sent");
+  });
+
+  it("source wires loud image rejection, resync, admin replace, recovery", () => {
+    const server = readFileSync(
+      join(root, "src/lib/shop-applications-server.ts"),
+      "utf8"
+    );
+    assert.match(server, /normalizeListingImageUrlDetailed/);
+    assert.match(server, /updateStoredShopListingImage/);
+    assert.match(server, /recoverMissingListingImagesFromCatalog/);
+    assert.match(server, /too large for durable storage/);
+
+    const route = readFileSync(
+      join(root, "src/app/api/shop-applications/route.ts"),
+      "utf8"
+    );
+    assert.match(route, /replace-listing-image/);
+    assert.match(route, /updateStoredShopListingImage/);
+
+    const sellerContext = readFileSync(
+      join(root, "src/contexts/seller-context.tsx"),
+      "utf8"
+    );
+    assert.match(sellerContext, /prepareDurableListingImage/);
+    assert.match(sellerContext, /listingsMissingDurableImage/);
+    assert.match(sellerContext, /backfillListingPhoto/);
+    assert.match(sellerContext, /localListingPhotoCandidate/);
+
+    const adminPanel = readFileSync(
+      join(root, "src/components/admin/admin-sellers-panel.tsx"),
+      "utf8"
+    );
+    assert.match(adminPanel, /No photo/);
+    assert.match(adminPanel, /replaceListingPhoto/);
+
+    const publicRoute = readFileSync(
+      join(root, "src/app/api/marketplace/public/route.ts"),
+      "utf8"
+    );
+    assert.match(publicRoute, /recoverMissingListingImagesFromCatalog/);
+  });
+});

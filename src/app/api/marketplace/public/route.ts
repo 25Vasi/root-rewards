@@ -4,7 +4,10 @@ import {
   publicProductsFromShops,
   publicShopsFromApplications,
 } from "@/lib/public-marketplace";
-import { listStoredShopApplicationsDetailed } from "@/lib/shop-applications-server";
+import {
+  listStoredShopApplicationsDetailed,
+  recoverMissingListingImagesFromCatalog,
+} from "@/lib/shop-applications-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,13 +22,29 @@ const noStore = { "Cache-Control": "no-store" };
 export async function GET() {
   try {
     const result = await listStoredShopApplicationsDetailed(null);
-    const shops = publicShopsFromApplications(result.applications);
+    // Best-effort: if products/{id} still has a real photo that never landed on
+    // shopApplications.listings (pre-#30), copy it once so anonymous visitors
+    // see it. No-op when Admin SDK is down or catalog has no usable image.
+    const recovered = await recoverMissingListingImagesFromCatalog(
+      result.applications
+    ).catch((err) => {
+      console.warn("[marketplace] listing image recovery failed", err);
+      return {
+        recovered: 0,
+        checked: 0,
+        applications: result.applications,
+      };
+    });
+    const shops = publicShopsFromApplications(recovered.applications);
     const products = publicProductsFromShops(shops);
     return NextResponse.json(
       {
         shops,
         products,
         backend: result.backend,
+        ...(recovered.recovered > 0
+          ? { imagesRecovered: recovered.recovered }
+          : {}),
       },
       { headers: noStore }
     );

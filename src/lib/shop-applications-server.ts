@@ -704,7 +704,8 @@ function fromAdminData(
       typeof row.liveEmailSentAt === "string" && row.liveEmailSentAt.trim()
         ? row.liveEmailSentAt.trim()
         : undefined;
-    const details = normalizeListingDetails(row);
+    const detailsResult = normalizeListingDetails(row);
+    const details = detailsResult.ok ? detailsResult.details : {};
     listings.push({
       id: listingId,
       name,
@@ -811,7 +812,7 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
       .map((v) => v.stringValue?.trim().toLowerCase() || "")
       .filter(Boolean)
       .slice(0, 12);
-    const details = normalizeListingDetails({
+    const detailsResult = normalizeListingDetails({
       imageUrl: map?.imageUrl?.stringValue,
       description: map?.description?.stringValue,
       subtitle: map?.subtitle?.stringValue,
@@ -820,6 +821,7 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
       ecoScore: restNumber(map?.ecoScore) || undefined,
       madeIn: map?.madeIn?.stringValue,
     });
+    const details = detailsResult.ok ? detailsResult.details : {};
     rows.push({
       id,
       name,
@@ -2085,18 +2087,40 @@ export type ShopListingInput = {
   liveEmailSentAt?: string;
 };
 
-function normalizeListingImageUrl(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
+export type NormalizeListingImageResult =
+  | { ok: true; imageUrl?: string }
+  | { ok: false; error: string };
+
+/**
+ * Validate / sanitise a listing hero image for durable storage.
+ * Oversized data URLs must fail loudly — silently dropping them left Live
+ * listings stuck on the placeholder after #30’s 400k cap.
+ */
+export function normalizeListingImageUrlDetailed(
+  raw: unknown
+): NormalizeListingImageResult {
+  if (raw == null) return { ok: true, imageUrl: undefined };
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Listing photo must be a string URL or data URL." };
+  }
   const value = raw.trim();
-  if (!value) return undefined;
+  if (!value) return { ok: true, imageUrl: undefined };
   if (value.startsWith("data:image/")) {
-    if (value.length > DURABLE_LISTING_IMAGE_MAX_CHARS) return undefined;
-    return value;
+    if (value.length > DURABLE_LISTING_IMAGE_MAX_CHARS) {
+      return {
+        ok: false,
+        error: `Listing photo is too large for durable storage (${value.length} chars; max ${DURABLE_LISTING_IMAGE_MAX_CHARS}). Re-upload a smaller photo from Seller Hub.`,
+      };
+    }
+    return { ok: true, imageUrl: value };
   }
   if (/^https?:\/\//i.test(value) || value.startsWith("/")) {
-    return value.slice(0, 2000);
+    return { ok: true, imageUrl: value.slice(0, 2000) };
   }
-  return undefined;
+  return {
+    ok: false,
+    error: "Listing photo must be an https URL, site path, or image data URL.",
+  };
 }
 
 function normalizeListingTags(raw: unknown): string[] | undefined {
@@ -2117,17 +2141,24 @@ function normalizeListingDetails(input: {
   tags?: unknown;
   ecoScore?: unknown;
   madeIn?: unknown;
-}): Pick<
-  StoredShopListing,
-  | "imageUrl"
-  | "description"
-  | "subtitle"
-  | "materials"
-  | "tags"
-  | "ecoScore"
-  | "madeIn"
-> {
-  const imageUrl = normalizeListingImageUrl(input.imageUrl);
+}):
+  | {
+      ok: true;
+      details: Pick<
+        StoredShopListing,
+        | "imageUrl"
+        | "description"
+        | "subtitle"
+        | "materials"
+        | "tags"
+        | "ecoScore"
+        | "madeIn"
+      >;
+    }
+  | { ok: false; error: string } {
+  const imageResult = normalizeListingImageUrlDetailed(input.imageUrl);
+  if (!imageResult.ok) return imageResult;
+  const imageUrl = imageResult.imageUrl;
   const description =
     typeof input.description === "string" && input.description.trim()
       ? input.description.trim().slice(0, 4000)
@@ -2151,20 +2182,26 @@ function normalizeListingDetails(input: {
       ? input.madeIn.trim().slice(0, 120)
       : undefined;
   return {
-    ...(imageUrl ? { imageUrl } : {}),
-    ...(description ? { description } : {}),
-    ...(subtitle ? { subtitle } : {}),
-    ...(materials ? { materials } : {}),
-    ...(tags ? { tags } : {}),
-    ...(ecoScore != null ? { ecoScore } : {}),
-    ...(madeIn ? { madeIn } : {}),
+    ok: true,
+    details: {
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(description ? { description } : {}),
+      ...(subtitle ? { subtitle } : {}),
+      ...(materials ? { materials } : {}),
+      ...(tags ? { tags } : {}),
+      ...(ecoScore != null ? { ecoScore } : {}),
+      ...(madeIn ? { madeIn } : {}),
+    },
   };
 }
 
 function normalizeStoredShopListing(
   input: ShopListingInput,
   opts?: { forceStatus?: StoredShopListing["status"] }
-): StoredShopListing | null {
+):
+  | { ok: true; listing: StoredShopListing }
+  | { ok: false; error: string }
+  | null {
   const id = typeof input.id === "string" ? input.id.trim() : "";
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!id || !name) return null;
@@ -2183,20 +2220,24 @@ function normalizeStoredShopListing(
     typeof input.liveEmailSentAt === "string" && input.liveEmailSentAt.trim()
       ? input.liveEmailSentAt.trim().slice(0, 40)
       : undefined;
-  const details = normalizeListingDetails(input);
+  const detailsResult = normalizeListingDetails(input);
+  if (!detailsResult.ok) return detailsResult;
   return {
-    id: id.slice(0, 128),
-    name: name.slice(0, 200),
-    price: Math.max(0, Number(input.price) || 0),
-    category:
-      typeof input.category === "string" && input.category.trim()
-        ? input.category.trim().slice(0, 80)
-        : "Apparel",
-    listingType,
-    status,
-    stock: Math.max(0, Math.round(Number(input.stock) || 0)),
-    ...details,
-    ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
+    ok: true,
+    listing: {
+      id: id.slice(0, 128),
+      name: name.slice(0, 200),
+      price: Math.max(0, Number(input.price) || 0),
+      category:
+        typeof input.category === "string" && input.category.trim()
+          ? input.category.trim().slice(0, 80)
+          : "Apparel",
+      listingType,
+      status,
+      stock: Math.max(0, Math.round(Number(input.stock) || 0)),
+      ...detailsResult.details,
+      ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
+    },
   };
 }
 
@@ -2269,11 +2310,11 @@ export async function upsertStoredShopListing(
   const requireApproved = opts?.requireApprovedShop !== false;
   const verifyRead = opts?.verifyReadAfterWrite === true;
   // Seller path never accepts client-supplied liveEmailSentAt (admin stamp only).
-  const listing = normalizeStoredShopListing({
+  const normalized = normalizeStoredShopListing({
     ...listingInput,
     liveEmailSentAt: undefined,
   });
-  if (!listing) {
+  if (!normalized) {
     return {
       application: null,
       listing: null,
@@ -2281,6 +2322,15 @@ export async function upsertStoredShopListing(
       error: invalidInputError("Listing id and name are required."),
     };
   }
+  if (!normalized.ok) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: invalidInputError(normalized.error),
+    };
+  }
+  const listing = normalized.listing;
 
   const existing =
     (await findStoredShopApplication({ id: applicationId }, auth)) ??
@@ -2360,13 +2410,14 @@ export async function upsertStoredShopListing(
     };
   }
 
+  const expectImage = Boolean(enforced.imageUrl?.trim());
   const confirmListingVisible = async (
     backend: "admin" | "rest"
   ): Promise<UpsertShopListingResult | null> => {
     if (!verifyRead) return null;
     const refreshed = await readStoredShopApplication(existing.id, auth);
     const found = refreshed?.listings.find((row) => row.id === enforced.id);
-    if (found) {
+    if (found && (!expectImage || found.imageUrl?.trim())) {
       return {
         application: refreshed,
         listing: found,
@@ -2378,6 +2429,8 @@ export async function upsertStoredShopListing(
       listingId: enforced.id,
       backend,
       listingsCount: refreshed?.listings.length ?? 0,
+      expectedImage: expectImage,
+      foundImage: Boolean(found?.imageUrl?.trim()),
     });
     return {
       application: null,
@@ -2387,7 +2440,9 @@ export async function upsertStoredShopListing(
         {
           code: "write_failed",
           reason: "write_failed",
-          message: `Listing write did not stick in Firestore (read-after-write missed the row). ${LISTING_RULES_REMEDIATION}`,
+          message: expectImage
+            ? `Listing photo did not stick in Firestore (read-after-write missed imageUrl). Re-upload a smaller photo, or check FIREBASE_SERVICE_ACCOUNT / deploy:rules. ${LISTING_RULES_REMEDIATION}`
+            : `Listing write did not stick in Firestore (read-after-write missed the row). ${LISTING_RULES_REMEDIATION}`,
         },
         { docId: existing.id, auth, backend }
       ),
@@ -2407,6 +2462,7 @@ export async function upsertStoredShopListing(
         listingId: enforced.id,
         status: enforced.status,
         backend: "admin",
+        imageChars: enforced.imageUrl?.length ?? 0,
       });
       const verified = await confirmListingVisible("admin");
       if (verified) return verified;
@@ -2502,6 +2558,7 @@ export async function upsertStoredShopListing(
     listingId: enforced.id,
     status: enforced.status,
     backend: "rest",
+    imageChars: enforced.imageUrl?.length ?? 0,
   });
   const verified = await confirmListingVisible("rest");
   if (verified) return verified;
@@ -2728,6 +2785,268 @@ export async function setStoredShopListingStatus(
     listing,
     backend: "rest",
   };
+}
+
+/**
+ * Admin/seller image repair: replace hero imageUrl on an existing listing
+ * without changing status or clearing liveEmailSentAt (no re-approval / no
+ * live email).
+ */
+export async function updateStoredShopListingImage(
+  applicationId: string,
+  listingId: string,
+  imageUrlRaw: string,
+  auth?: ShopApplicationAuth | null
+): Promise<UpsertShopListingResult> {
+  const imageResult = normalizeListingImageUrlDetailed(imageUrlRaw);
+  if (!imageResult.ok) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: invalidInputError(imageResult.error),
+    };
+  }
+  if (!imageResult.imageUrl) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: invalidInputError("Listing photo is required."),
+    };
+  }
+
+  const existing =
+    (await findStoredShopApplication({ id: applicationId }, auth)) ??
+    (await readStoredShopApplication(
+      cleanApplicationId(applicationId),
+      auth
+    ));
+  if (!existing) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: enrichSaveError(
+        {
+          code: "invalid_input",
+          reason: "invalid_input",
+          message: "Shop application was not found.",
+        },
+        { docId: cleanApplicationId(applicationId), auth }
+      ),
+    };
+  }
+
+  const index = existing.listings.findIndex(
+    (row) => row.id === listingId.trim()
+  );
+  if (index < 0) {
+    return {
+      application: existing,
+      listing: null,
+      backend: "none",
+      error: invalidInputError("Listing was not found on this shop."),
+    };
+  }
+
+  const listing: StoredShopListing = {
+    ...existing.listings[index],
+    imageUrl: imageResult.imageUrl,
+  };
+  const listings = existing.listings.slice();
+  listings[index] = listing;
+  const nextApplication: StoredShopApplication = { ...existing, listings };
+
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb
+        .collection(SHOP_APPLICATIONS_COLLECTION)
+        .doc(existing.id)
+        .update({ listings });
+      console.info("[seller-listing] image update succeeded", {
+        applicationId: existing.id,
+        listingId: listing.id,
+        status: listing.status,
+        backend: "admin",
+        imageChars: listing.imageUrl?.length ?? 0,
+      });
+      return {
+        application: nextApplication,
+        listing,
+        backend: "admin",
+      };
+    } catch (err) {
+      const error = classifyAdminSdkError(err, {
+        operation: "update",
+        docId: existing.id,
+      });
+      console.error("[seller-listing] admin image update failed", error.detail);
+      if (
+        !(
+          (error.reason === "service_account_denied" ||
+            error.reason === "service_account_invalid") &&
+          hasRestAuth(auth)
+        )
+      ) {
+        return {
+          application: null,
+          listing: null,
+          backend: "admin",
+          error,
+        };
+      }
+    }
+  }
+
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) {
+    return {
+      application: null,
+      listing: null,
+      backend: "none",
+      error: enrichSaveError(
+        configError(
+          `Firestore is not configured for listing image writes. ${LISTING_RULES_REMEDIATION}`
+        ),
+        { docId: existing.id, auth }
+      ),
+    };
+  }
+
+  const url = restPatchUrl(endpoints.collection, existing.id, ["listings"]);
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: restHeaders(auth),
+    body: JSON.stringify({
+      fields: {
+        listings: {
+          arrayValue: {
+            values: listings.map(restListingValue),
+          },
+        },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 2000);
+    const error = classifyFirestoreRestError(res.status, detail, {
+      hadAuth: hasRestAuth(auth),
+      operation: "listing",
+      affectedField: "listings",
+      docId: existing.id,
+      auth,
+    });
+    console.error(
+      `[seller-listing] image update failed reason=${error.reason} field=listings`,
+      res.status,
+      detail
+    );
+    return {
+      application: null,
+      listing: null,
+      backend: "rest",
+      error,
+    };
+  }
+  console.info("[seller-listing] image update succeeded", {
+    applicationId: existing.id,
+    listingId: listing.id,
+    status: listing.status,
+    backend: "rest",
+    imageChars: listing.imageUrl?.length ?? 0,
+  });
+  return {
+    application: nextApplication,
+    listing,
+    backend: "rest",
+  };
+}
+
+/**
+ * Best-effort recovery: copy a real imageUrl from Firestore `products/{id}`
+ * onto approved shopApplications listings that still lack a durable photo.
+ * No-op when Admin SDK is unavailable or the catalog row has no usable image.
+ */
+export async function recoverMissingListingImagesFromCatalog(
+  applications: StoredShopApplication[]
+): Promise<{
+  recovered: number;
+  checked: number;
+  applications: StoredShopApplication[];
+}> {
+  const adminDb = getAdminFirestore();
+  if (!adminDb) {
+    return { recovered: 0, checked: 0, applications };
+  }
+
+  let recovered = 0;
+  let checked = 0;
+  const nextApps: StoredShopApplication[] = [];
+
+  for (const application of applications) {
+    if (application.status !== "approved" || application.listings.length === 0) {
+      nextApps.push(application);
+      continue;
+    }
+    let changed = false;
+    const listings = application.listings.slice();
+    for (let i = 0; i < listings.length; i += 1) {
+      const listing = listings[i];
+      if (listing.status !== "approved") continue;
+      if (listing.imageUrl?.trim()) continue;
+      checked += 1;
+      try {
+        const snap = await adminDb.collection("products").doc(listing.id).get();
+        if (!snap.exists) continue;
+        const data = snap.data() as Record<string, unknown> | undefined;
+        const imageResult = normalizeListingImageUrlDetailed(data?.imageUrl);
+        if (!imageResult.ok || !imageResult.imageUrl) continue;
+        if (
+          imageResult.imageUrl === "/shop/cover-grove.svg" ||
+          imageResult.imageUrl.endsWith(".svg")
+        ) {
+          continue;
+        }
+        listings[i] = { ...listing, imageUrl: imageResult.imageUrl };
+        changed = true;
+        recovered += 1;
+      } catch (err) {
+        console.warn(
+          "[seller-listing] catalog image recovery failed",
+          listing.id,
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+    if (changed) {
+      try {
+        await adminDb
+          .collection(SHOP_APPLICATIONS_COLLECTION)
+          .doc(application.id)
+          .update({ listings });
+        nextApps.push({ ...application, listings });
+      } catch (err) {
+        console.warn(
+          "[seller-listing] catalog image persist failed",
+          application.id,
+          err instanceof Error ? err.message : err
+        );
+        nextApps.push(application);
+      }
+    } else {
+      nextApps.push(application);
+    }
+  }
+
+  if (recovered > 0) {
+    console.info("[seller-listing] recovered images from products catalog", {
+      recovered,
+      checked,
+    });
+  }
+  return { recovered, checked, applications: nextApps };
 }
 
 /** Stamp live-email dedupe on one listing after a successful Resend send. */

@@ -63,7 +63,12 @@ import {
   isVehicleCategory,
   listingTypeLabel,
 } from "@/lib/listing-categories";
-import { resolveListingHeroImage } from "@/lib/listing-photo-validation";
+import {
+  fileToListingDataUrl,
+  resolveListingHeroImage,
+  validateListingPhotoDataUrl,
+  validateListingPhotoFile,
+} from "@/lib/listing-photo-validation";
 import { getCause } from "@/lib/causes";
 import {
   hireRequestOverlapsConfirmed,
@@ -302,6 +307,8 @@ function SellerPageInner() {
     addProduct,
     addProducts,
     updateProduct,
+    listingsMissingDurableImage,
+    backfillListingPhoto,
     deleteProduct,
     requestPayout,
     updateSellerProfile,
@@ -1839,6 +1846,103 @@ function SellerPageInner() {
               )}
             </CardHeader>
             <CardContent className="divide-y p-0">
+              {listingsMissingDurableImage.length > 0 ? (
+                <div className="space-y-3 bg-amber-50 px-5 py-4 text-sm text-amber-950">
+                  <p className="font-medium">
+                    Re-upload your photo to show it on the marketplace
+                  </p>
+                  <p className="text-amber-900/90">
+                    {listingsMissingDurableImage.length} live listing
+                    {listingsMissingDurableImage.length === 1 ? "" : "s"} are
+                    missing a durable marketplace photo. Anonymous shoppers
+                    still see a placeholder until you fix this — Live status
+                    stays the same (no re-approval).
+                  </p>
+                  {listingSubmitError ? (
+                    <p className="rounded-lg bg-destructive/10 px-3 py-2 text-destructive">
+                      {listingSubmitError}
+                    </p>
+                  ) : null}
+                  <ul className="space-y-2">
+                    {listingsMissingDurableImage.map((id) => {
+                      const product = seller.products.find((p) => p.id === id);
+                      if (!product) return null;
+                      return (
+                        <li
+                          key={id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-background/70 px-3 py-2"
+                        >
+                          <span className="font-medium">{product.name}</span>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => {
+                                setListingSubmitError(null);
+                                void backfillListingPhoto(id).then((result) => {
+                                  if (!result.ok) {
+                                    setListingSubmitError(
+                                      result.error ||
+                                        "Could not push the photo. Use Re-upload to choose a new file."
+                                    );
+                                  }
+                                });
+                              }}
+                            >
+                              Sync local photo
+                            </Button>
+                            <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-input bg-background px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                              Re-upload photo
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,image/gif"
+                                className="sr-only"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = "";
+                                  if (!file) return;
+                                  setListingSubmitError(null);
+                                  const check = validateListingPhotoFile(file);
+                                  if (!check.ok) {
+                                    setListingSubmitError(check.error);
+                                    return;
+                                  }
+                                  void (async () => {
+                                    try {
+                                      const dataUrl =
+                                        await fileToListingDataUrl(file);
+                                      const dataCheck =
+                                        validateListingPhotoDataUrl(dataUrl);
+                                      if (!dataCheck.ok) {
+                                        setListingSubmitError(dataCheck.error);
+                                        return;
+                                      }
+                                      const result = await backfillListingPhoto(
+                                        id,
+                                        dataUrl
+                                      );
+                                      if (!result.ok) {
+                                        setListingSubmitError(
+                                          result.error ||
+                                            "Could not save the marketplace photo."
+                                        );
+                                      }
+                                    } catch {
+                                      setListingSubmitError(
+                                        "Could not read that image — try another file."
+                                      );
+                                    }
+                                  })();
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null}
               {seller.products.length === 0 ? (
                 <div className="px-6 py-12 text-center">
                   <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-full bg-primary/10">
@@ -1917,6 +2021,11 @@ function SellerPageInner() {
                               .label
                           }
                         </Badge>
+                        {listingsMissingDurableImage.includes(product.id) ? (
+                          <Badge className="bg-amber-100 text-amber-900">
+                            No marketplace photo
+                          </Badge>
+                        ) : null}
                         <Badge variant="outline">{product.category}</Badge>
                         <Badge
                           variant="secondary"

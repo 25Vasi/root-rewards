@@ -27,6 +27,11 @@ import {
   resolveListingDecision,
 } from "@/lib/moderation";
 import {
+  isDurableListingPhoto,
+  localListingPhotoCandidate,
+  prepareDurableListingImage,
+} from "@/lib/listing-photo-validation";
+import {
   isStudioTeeName,
   studioProductFromApplication,
 } from "@/lib/studio-listing";
@@ -126,6 +131,16 @@ interface SellerContextValue {
     id: string,
     product: Omit<SellerProduct, "id" | "createdAt">
   ) => Promise<void>;
+  /**
+   * Live listing ids whose durable shopApplications row has no marketplace
+   * photo (anonymous visitors still see the placeholder).
+   */
+  listingsMissingDurableImage: string[];
+  /** Push a local/gallery photo (or provided data URL) onto a Live listing. */
+  backfillListingPhoto: (
+    productId: string,
+    imageUrl?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   deleteProduct: (id: string) => void;
   requestPayout: (amount?: number) => boolean;
 }
@@ -1188,11 +1203,19 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     [refreshSellers]
   );
 
+  const [listingsMissingDurableImage, setListingsMissingDurableImage] =
+    useState<string[]>([]);
+
   const postShopListing = useCallback(
     async (
       profile: SellerProfile,
       product: SellerProduct
-    ): Promise<{ ok: boolean; error?: string; hint?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      hint?: string;
+      listing?: { imageUrl?: string; status?: string };
+    }> => {
       if (!user) {
         return { ok: false, error: "You must be signed in to submit a listing." };
       }
@@ -1204,6 +1227,21 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         source: "client",
       });
       try {
+        const localPhoto = localListingPhotoCandidate(product);
+        let imageUrl = product.imageUrl?.trim() || localPhoto;
+        if (imageUrl) {
+          const prepared = await prepareDurableListingImage(imageUrl);
+          if (!prepared.ok) {
+            return { ok: false, error: prepared.error };
+          }
+          imageUrl = prepared.imageUrl;
+          if (prepared.shrank) {
+            console.info("[seller-listing] shrank oversized photo for durable save", {
+              listingId: product.id,
+              chars: imageUrl.length,
+            });
+          }
+        }
         const idToken = await user.getIdToken(true);
         const res = await fetch("/api/shop-applications", {
           method: "POST",
@@ -1224,7 +1262,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
               listingType: product.listingType ?? "product",
               status: product.status ?? "pending",
               stock: product.stock,
-              imageUrl: product.imageUrl,
+              imageUrl,
               description: product.description,
               subtitle: product.subtitle,
               materials: product.materials,
@@ -1239,6 +1277,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           reason?: string;
           code?: string;
           hint?: string;
+          listing?: { imageUrl?: string; status?: string };
         };
         if (!res.ok) {
           const reason = data.reason || data.code || null;
@@ -1270,12 +1309,27 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           });
           return { ok: false, error: friendly, hint: data.hint };
         }
+        if (
+          imageUrl &&
+          !isDurableListingPhoto(data.listing?.imageUrl)
+        ) {
+          console.warn("[seller-listing] save missing durable imageUrl", {
+            listingId: product.id,
+          });
+          return {
+            ok: false,
+            error:
+              "Listing saved but the photo did not stick on the marketplace. Try a smaller photo or re-upload.",
+            listing: data.listing,
+          };
+        }
         console.info("[seller-listing] save succeeded", {
           uid: user.uid,
           listingId: product.id,
           status: product.status ?? "pending",
+          imageChars: data.listing?.imageUrl?.length ?? 0,
         });
-        return { ok: true };
+        return { ok: true, listing: data.listing };
       } catch (err) {
         console.warn("[seller-listing] save failed", err);
         return {
@@ -1293,6 +1347,8 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
   // Backfill local-only Seller Hub products onto shopApplications.listings
   // (pre-#24 localStorage rows, or any durable write that never landed) so
   // Admin → Sellers → [shop] can show Pending with Approve / Reject.
+  // Also backfill missing durable imageUrl from localStorage / gallery, and
+  // keep a Seller Hub prompt list when Live rows still lack a marketplace photo.
   const listingResyncAttempted = useRef(new Set<string>());
   useEffect(() => {
     if (!user?.uid || !seller || seller.status !== "approved") return;
@@ -1317,29 +1373,53 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
             (Boolean(shopName) && rowName === shopName)
           );
         });
-        if (!match) return;
+        if (!match) {
+          setListingsMissingDurableImage([]);
+          return;
+        }
         const remoteById = new Map(
           (match.listings ?? []).map((row) => [row.id, row])
         );
         const all = loadAllSellers();
         const mine = all[uid];
-        if (!mine?.products?.length) return;
+        if (!mine?.products?.length) {
+          setListingsMissingDurableImage([]);
+          return;
+        }
+
+        const missingIds: string[] = [];
         for (const product of mine.products) {
-          const remote = remoteById.get(product.id);
+          const remote = remoteById.get(product.id) as
+            | { id: string; status?: string; imageUrl?: string }
+            | undefined;
+          if (
+            (remote?.status === "approved" ||
+              product.status === "approved") &&
+            !isDurableListingPhoto(remote?.imageUrl)
+          ) {
+            missingIds.push(product.id);
+          }
+          const localPhoto = localListingPhotoCandidate(product);
           const needsCreate = !remote;
           const needsImageBackfill =
-            Boolean(product.imageUrl?.trim()) &&
+            Boolean(localPhoto) &&
             Boolean(remote) &&
-            !(remote as { imageUrl?: string } | undefined)?.imageUrl?.trim();
+            !isDurableListingPhoto(remote?.imageUrl);
           if (!needsCreate && !needsImageBackfill) continue;
-          const attemptKey = `${uidKey}:${product.id}:${needsImageBackfill ? "img" : "new"}`;
+          // Retry key includes a coarse size bucket so a failed oversized
+          // attempt can retry after client-side shrink lands a shorter URL.
+          const sizeBucket = localPhoto
+            ? Math.ceil(localPhoto.length / 50_000)
+            : 0;
+          const attemptKey = `${uidKey}:${product.id}:${needsImageBackfill ? "img" : "new"}:${sizeBucket}`;
           if (listingResyncAttempted.current.has(attemptKey)) continue;
           listingResyncAttempted.current.add(attemptKey);
-          const payload = {
+          const payload: SellerProduct = {
             ...product,
+            imageUrl: localPhoto || product.imageUrl,
             status:
               remote?.status === "approved" || remote?.status === "rejected"
-                ? remote.status
+                ? (remote.status as SellerProduct["status"])
                 : product.status === "approved" || product.status === "rejected"
                   ? product.status
                   : ("pending" as const),
@@ -1353,9 +1433,43 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
                 product.id,
                 save.error
               );
+              return;
             }
+            if (
+              needsImageBackfill &&
+              !isDurableListingPhoto(save.listing?.imageUrl)
+            ) {
+              listingResyncAttempted.current.delete(attemptKey);
+              console.warn(
+                "[seller-listing] image backfill did not stick",
+                product.id
+              );
+              return;
+            }
+            if (localPhoto && localPhoto !== product.imageUrl) {
+              // Keep local hero in sync with the durable photo we just pushed.
+              const latest = loadAllSellers();
+              const current = latest[uid];
+              if (current) {
+                saveAllSellers({
+                  ...latest,
+                  [uid]: {
+                    ...current,
+                    products: current.products.map((row) =>
+                      row.id === product.id
+                        ? { ...row, imageUrl: localPhoto }
+                        : row
+                    ),
+                  },
+                });
+              }
+            }
+            window.dispatchEvent(
+              new Event("forest-buddies-shop-applications-refresh")
+            );
           });
         }
+        setListingsMissingDurableImage(missingIds);
       },
       getAccessToken: async () => {
         try {
@@ -1375,6 +1489,63 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     seller?.products,
     postShopListing,
   ]);
+
+  const backfillListingPhoto = useCallback(
+    async (
+      productId: string,
+      imageUrl?: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!seller || !user) {
+        return { ok: false, error: "Sign in required." };
+      }
+      const product = seller.products.find((row) => row.id === productId);
+      if (!product) {
+        return { ok: false, error: "Listing was not found." };
+      }
+      const candidate =
+        String(imageUrl ?? "").trim() ||
+        localListingPhotoCandidate(product);
+      if (!candidate) {
+        return {
+          ok: false,
+          error:
+            "Re-upload your photo to show it on the marketplace — no local photo was found for this listing.",
+        };
+      }
+      const prepared = await prepareDurableListingImage(candidate);
+      if (!prepared.ok) return { ok: false, error: prepared.error };
+      const nextProduct: SellerProduct = {
+        ...product,
+        imageUrl: prepared.imageUrl,
+        status: product.status ?? "approved",
+      };
+      const save = await postShopListing(seller, nextProduct);
+      if (!save.ok) {
+        return { ok: false, error: save.error };
+      }
+      persistCurrent({
+        ...seller,
+        products: seller.products.map((row) =>
+          row.id === productId ? nextProduct : row
+        ),
+      });
+      setListingsMissingDurableImage((prev) =>
+        prev.filter((id) => id !== productId)
+      );
+      if ((nextProduct.status ?? "pending") === "approved") {
+        void saveSellerFirstPartyListing(seller.uid, nextProduct).catch(
+          (err) => {
+            console.warn("[seller] Marketplace sync failed", err);
+          }
+        );
+      }
+      window.dispatchEvent(
+        new Event("forest-buddies-shop-applications-refresh")
+      );
+      return { ok: true };
+    },
+    [seller, user, persistCurrent, postShopListing]
+  );
 
 
   const patchListingStatus = useCallback(
@@ -1690,6 +1861,8 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       addProduct,
       addProducts,
       updateProduct,
+      listingsMissingDurableImage,
+      backfillListingPhoto,
       deleteProduct,
       requestPayout,
     }),
@@ -1713,6 +1886,8 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       addProduct,
       addProducts,
       updateProduct,
+      listingsMissingDurableImage,
+      backfillListingPhoto,
       deleteProduct,
       requestPayout,
     ]
