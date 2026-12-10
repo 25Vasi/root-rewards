@@ -17,6 +17,7 @@
     "test:offerings": "npx mocha tests/seller-application-offerings.test.mjs --timeout 10000",
     "test:listing-photos": "npx mocha tests/listing-photo-validation.test.mjs --timeout 10000",
     "test:listing-categories": "npx mocha tests/listing-categories.test.mjs --timeout 10000",
+    "test:listing-type-fields": "npx mocha tests/listing-type-fields.test.mjs --timeout 10000",
     "test:seller-listings-admin": "npx mocha tests/seller-listings-admin-flow.test.mjs --timeout 10000",
     "test:shop-modal-dedupe-images": "npx mocha tests/shop-modal-dedupe-images.test.mjs --timeout 10000",
     "test:rules": "firebase emulators:exec --only firestore \"npx mocha tests/shop-applications.rules.test.mjs --timeout 60000\"",

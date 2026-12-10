@@ -1208,13 +1208,49 @@ export function AdminSellersPanel({
                           <Badge variant="outline">{product.category}</Badge>
                         </div>
                         <p className="mt-0.5 text-sm text-muted-foreground">
-                          £{Number(product.price || 0).toFixed(2)} · {product.stock ?? 0}{" "}
+                          £{Number(product.price || 0).toFixed(2)}
+                          {product.listingType === "rental" && product.priceNote
+                            ? ` ${product.priceNote}`
+                            : ""}
                           {product.listingType === "service"
-                            ? "slots"
-                            : product.listingType === "rental"
-                              ? "units"
-                              : "stock"}
+                            ? ""
+                            : ` · ${product.stock ?? 0} ${
+                                product.listingType === "rental"
+                                  ? "units"
+                                  : "stock"
+                              }`}
                         </p>
+                        {product.listingType === "service" ? (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {[
+                              product.duration,
+                              product.deliveryMode,
+                              product.whatsIncluded || product.materials,
+                              product.availabilityNote,
+                              product.groupSize
+                                ? `Group ${product.groupSize}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        ) : null}
+                        {product.listingType === "rental" ? (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {[
+                              product.hirePeriodUnit || product.hirePeriod,
+                              product.depositAmount != null &&
+                              product.depositAmount > 0
+                                ? `Deposit £${product.depositAmount}`
+                                : null,
+                              product.pickupDelivery,
+                              product.condition,
+                              product.whatsIncluded || product.materials,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        ) : null}
                       </div>
                       {!isRejecting && (
                         <div className="flex shrink-0 flex-wrap gap-2">
@@ -1389,12 +1425,19 @@ export function AdminSellersPanel({
                           <Badge variant="outline">{product.category}</Badge>
                         </div>
                         <p className="mt-0.5 text-sm text-muted-foreground">
-                          £{Number(product.price || 0).toFixed(2)} · {product.stock ?? 0}{" "}
+                          £{Number(product.price || 0).toFixed(2)}
+                          {product.listingType === "rental" && product.priceNote
+                            ? ` ${product.priceNote}`
+                            : ""}
                           {product.listingType === "service"
-                            ? "slots"
-                            : product.listingType === "rental"
-                              ? "units"
-                              : "stock"}
+                            ? product.duration
+                              ? ` · ${product.duration}`
+                              : ""
+                            : ` · ${product.stock ?? 0} ${
+                                product.listingType === "rental"
+                                  ? "units"
+                                  : "stock"
+                              }`}
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-wrap gap-2">

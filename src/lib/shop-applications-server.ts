@@ -18,6 +18,13 @@ import {
   type ShopApplicationCredentialPath,
 } from "@/lib/shop-applications-constants";
 import { coerceServicesOfferedField } from "@/lib/seller-application-offerings";
+import { sanitizeListingDetailsForType } from "@/lib/listing-type-fields";
+import type {
+  BookableSlots,
+  HirePeriodUnit,
+  PickupDeliveryOption,
+  ServiceDeliveryMode,
+} from "@/types";
 
 /** Cap hero image payloads so shopApplications docs stay under Firestore 1 MiB. */
 export const DURABLE_LISTING_IMAGE_MAX_CHARS = 400_000;
@@ -38,6 +45,30 @@ export type StoredShopListing = {
   tags?: string[];
   ecoScore?: number;
   madeIn?: string;
+  careNotes?: string;
+  dimensions?: string;
+  fitGuide?: string;
+  duration?: string;
+  hirePeriod?: string;
+  hirePeriodUnit?: HirePeriodUnit;
+  minHirePeriods?: number;
+  maxHirePeriods?: number;
+  hireTerms?: string;
+  priceNote?: string;
+  deliveryMode?: ServiceDeliveryMode;
+  deliveryNote?: string;
+  availabilityNote?: string;
+  whatsIncluded?: string;
+  requirements?: string;
+  groupSize?: string;
+  bookableSlots?: BookableSlots;
+  depositAmount?: number;
+  pickupDelivery?: PickupDeliveryOption;
+  condition?: string;
+  vehicleMake?: string;
+  vehicleModel?: string;
+  vehicleYear?: string;
+  oemNote?: string;
   /** Durable dedupe for “Your product is now live” email. */
   liveEmailSentAt?: string;
 };
@@ -706,6 +737,7 @@ function fromAdminData(
         : undefined;
     const detailsResult = normalizeListingDetails(row);
     const details = detailsResult.ok ? detailsResult.details : {};
+    const { stock: detailStock, ...detailFields } = details;
     listings.push({
       id: listingId,
       name,
@@ -722,8 +754,11 @@ function fromAdminData(
         listingStatus === "approved" || listingStatus === "rejected"
           ? listingStatus
           : "pending",
-      stock: Math.max(0, Math.round(Number(row.stock) || 0)),
-      ...details,
+      stock: Math.max(
+        0,
+        Math.round(Number(detailStock ?? row.stock) || 0)
+      ),
+      ...detailFields,
       ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
     });
   }
@@ -812,7 +847,45 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
       .map((v) => v.stringValue?.trim().toLowerCase() || "")
       .filter(Boolean)
       .slice(0, 12);
+    const resolvedType =
+      listingType === "service" || listingType === "rental"
+        ? listingType
+        : "product";
+    const category = map?.category?.stringValue?.trim() || "Apparel";
+    const bookableRaw = map?.bookableSlots?.mapValue?.fields;
+    let bookableSlots: BookableSlots | undefined;
+    if (bookableRaw?.mode?.stringValue === "slots") {
+      bookableSlots = {
+        mode: "slots",
+        slots: (bookableRaw.slots?.arrayValue?.values ?? [])
+          .map((value) => {
+            const slot = value.mapValue?.fields;
+            if (!slot) return null;
+            return {
+              date: slot.date?.stringValue,
+              time: slot.time?.stringValue,
+              capacity: restNumber(slot.capacity) || undefined,
+            };
+          })
+          .filter((slot): slot is NonNullable<typeof slot> => slot != null),
+      };
+    } else if (bookableRaw?.mode?.stringValue === "weekly") {
+      const weekly = bookableRaw.weekly?.mapValue?.fields ?? bookableRaw;
+      bookableSlots = {
+        mode: "weekly",
+        weekly: {
+          days: (weekly.days?.arrayValue?.values ?? [])
+            .map((v) => v.stringValue?.trim() || "")
+            .filter(Boolean),
+          startTime: weekly.startTime?.stringValue,
+          endTime: weekly.endTime?.stringValue,
+          capacity: restNumber(weekly.capacity) || undefined,
+        },
+      };
+    }
     const detailsResult = normalizeListingDetails({
+      listingType: resolvedType,
+      category,
       imageUrl: map?.imageUrl?.stringValue,
       description: map?.description?.stringValue,
       subtitle: map?.subtitle?.stringValue,
@@ -820,21 +893,47 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
       tags,
       ecoScore: restNumber(map?.ecoScore) || undefined,
       madeIn: map?.madeIn?.stringValue,
+      careNotes: map?.careNotes?.stringValue,
+      dimensions: map?.dimensions?.stringValue,
+      fitGuide: map?.fitGuide?.stringValue,
+      duration: map?.duration?.stringValue,
+      hirePeriod: map?.hirePeriod?.stringValue,
+      hirePeriodUnit: map?.hirePeriodUnit?.stringValue,
+      minHirePeriods: restNumber(map?.minHirePeriods) || undefined,
+      maxHirePeriods: restNumber(map?.maxHirePeriods) || undefined,
+      hireTerms: map?.hireTerms?.stringValue,
+      priceNote: map?.priceNote?.stringValue,
+      deliveryMode: map?.deliveryMode?.stringValue,
+      deliveryNote: map?.deliveryNote?.stringValue,
+      availabilityNote: map?.availabilityNote?.stringValue,
+      whatsIncluded: map?.whatsIncluded?.stringValue,
+      requirements: map?.requirements?.stringValue,
+      groupSize: map?.groupSize?.stringValue,
+      bookableSlots,
+      depositAmount: restNumber(map?.depositAmount) || undefined,
+      pickupDelivery: map?.pickupDelivery?.stringValue,
+      condition: map?.condition?.stringValue,
+      stock: restNumber(map?.stock),
+      vehicleMake: map?.vehicleMake?.stringValue,
+      vehicleModel: map?.vehicleModel?.stringValue,
+      vehicleYear: map?.vehicleYear?.stringValue,
+      oemNote: map?.oemNote?.stringValue,
     });
     const details = detailsResult.ok ? detailsResult.details : {};
+    const { stock: detailStock, ...detailFields } = details;
     rows.push({
       id,
       name,
       price: restNumber(map?.price),
-      category: map?.category?.stringValue?.trim() || "Apparel",
-      listingType:
-        listingType === "service" || listingType === "rental"
-          ? listingType
-          : "product",
+      category,
+      listingType: resolvedType,
       status:
         status === "approved" || status === "rejected" ? status : "pending",
-      stock: Math.max(0, Math.round(restNumber(map?.stock))),
-      ...details,
+      stock: Math.max(
+        0,
+        Math.round(Number(detailStock ?? restNumber(map?.stock)) || 0)
+      ),
+      ...detailFields,
       ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
     });
   }
@@ -2112,6 +2211,30 @@ export type ShopListingInput = {
   tags?: string[];
   ecoScore?: number;
   madeIn?: string;
+  careNotes?: string;
+  dimensions?: string;
+  fitGuide?: string;
+  duration?: string;
+  hirePeriod?: string;
+  hirePeriodUnit?: HirePeriodUnit | string;
+  minHirePeriods?: number;
+  maxHirePeriods?: number;
+  hireTerms?: string;
+  priceNote?: string;
+  deliveryMode?: ServiceDeliveryMode | string;
+  deliveryNote?: string;
+  availabilityNote?: string;
+  whatsIncluded?: string;
+  requirements?: string;
+  groupSize?: string;
+  bookableSlots?: BookableSlots;
+  depositAmount?: number;
+  pickupDelivery?: PickupDeliveryOption | string;
+  condition?: string;
+  vehicleMake?: string;
+  vehicleModel?: string;
+  vehicleYear?: string;
+  oemNote?: string;
   liveEmailSentAt?: string;
 };
 
@@ -2162,6 +2285,8 @@ function normalizeListingTags(raw: unknown): string[] | undefined {
 }
 
 function normalizeListingDetails(input: {
+  listingType?: unknown;
+  category?: unknown;
   imageUrl?: unknown;
   description?: unknown;
   subtitle?: unknown;
@@ -2169,19 +2294,38 @@ function normalizeListingDetails(input: {
   tags?: unknown;
   ecoScore?: unknown;
   madeIn?: unknown;
+  careNotes?: unknown;
+  dimensions?: unknown;
+  fitGuide?: unknown;
+  duration?: unknown;
+  hirePeriod?: unknown;
+  hirePeriodUnit?: unknown;
+  minHirePeriods?: unknown;
+  maxHirePeriods?: unknown;
+  hireTerms?: unknown;
+  priceNote?: unknown;
+  deliveryMode?: unknown;
+  deliveryNote?: unknown;
+  availabilityNote?: unknown;
+  whatsIncluded?: unknown;
+  requirements?: unknown;
+  groupSize?: unknown;
+  bookableSlots?: unknown;
+  depositAmount?: unknown;
+  pickupDelivery?: unknown;
+  condition?: unknown;
+  stock?: unknown;
+  vehicleMake?: unknown;
+  vehicleModel?: unknown;
+  vehicleYear?: unknown;
+  oemNote?: unknown;
 }):
   | {
       ok: true;
-      details: Pick<
+      details: Omit<
         StoredShopListing,
-        | "imageUrl"
-        | "description"
-        | "subtitle"
-        | "materials"
-        | "tags"
-        | "ecoScore"
-        | "madeIn"
-      >;
+        "id" | "name" | "price" | "category" | "listingType" | "status" | "stock" | "liveEmailSentAt"
+      > & { stock?: number };
     }
   | { ok: false; error: string } {
   const imageResult = normalizeListingImageUrlDetailed(input.imageUrl);
@@ -2195,30 +2339,61 @@ function normalizeListingDetails(input: {
     typeof input.subtitle === "string" && input.subtitle.trim()
       ? input.subtitle.trim().slice(0, 240)
       : undefined;
-  const materials =
-    typeof input.materials === "string" && input.materials.trim()
-      ? input.materials.trim().slice(0, 1000)
-      : undefined;
   const tags = normalizeListingTags(input.tags);
   const ecoRaw = Number(input.ecoScore);
   const ecoScore =
     Number.isFinite(ecoRaw) && ecoRaw > 0
       ? Math.min(100, Math.max(0, Math.round(ecoRaw)))
       : undefined;
-  const madeIn =
-    typeof input.madeIn === "string" && input.madeIn.trim()
-      ? input.madeIn.trim().slice(0, 120)
-      : undefined;
+  const listingType =
+    input.listingType === "service" || input.listingType === "rental"
+      ? input.listingType
+      : "product";
+  const category =
+    typeof input.category === "string" ? input.category : undefined;
+  const typed = sanitizeListingDetailsForType({
+    listingType,
+    category,
+    materials: input.materials,
+    madeIn: input.madeIn,
+    careNotes: input.careNotes,
+    dimensions: input.dimensions,
+    fitGuide: input.fitGuide,
+    duration: input.duration,
+    hirePeriod: input.hirePeriod,
+    hirePeriodUnit: input.hirePeriodUnit,
+    minHirePeriods: input.minHirePeriods,
+    maxHirePeriods: input.maxHirePeriods,
+    hireTerms: input.hireTerms,
+    priceNote: input.priceNote,
+    deliveryMode: input.deliveryMode,
+    deliveryNote: input.deliveryNote,
+    availabilityNote: input.availabilityNote,
+    whatsIncluded: input.whatsIncluded,
+    requirements: input.requirements,
+    groupSize: input.groupSize,
+    bookableSlots: input.bookableSlots,
+    depositAmount: input.depositAmount,
+    pickupDelivery: input.pickupDelivery,
+    condition: input.condition,
+    stock: input.stock,
+    vehicleMake: input.vehicleMake,
+    vehicleModel: input.vehicleModel,
+    vehicleYear: input.vehicleYear,
+    oemNote: input.oemNote,
+  });
+  // Drop stock from details — normalizeStoredShopListing owns the stock field.
+  const { stock: _stock, ...typedWithoutStock } = typed;
+  void _stock;
   return {
     ok: true,
     details: {
       ...(imageUrl ? { imageUrl } : {}),
       ...(description ? { description } : {}),
       ...(subtitle ? { subtitle } : {}),
-      ...(materials ? { materials } : {}),
       ...(tags ? { tags } : {}),
       ...(ecoScore != null ? { ecoScore } : {}),
-      ...(madeIn ? { madeIn } : {}),
+      ...typedWithoutStock,
     },
   };
 }
@@ -2248,22 +2423,34 @@ function normalizeStoredShopListing(
     typeof input.liveEmailSentAt === "string" && input.liveEmailSentAt.trim()
       ? input.liveEmailSentAt.trim().slice(0, 40)
       : undefined;
-  const detailsResult = normalizeListingDetails(input);
+  const category =
+    typeof input.category === "string" && input.category.trim()
+      ? input.category.trim().slice(0, 80)
+      : "Apparel";
+  const detailsResult = normalizeListingDetails({
+    ...input,
+    listingType,
+    category,
+  });
   if (!detailsResult.ok) return detailsResult;
+  const typedStock = detailsResult.details.stock;
+  const stock =
+    listingType === "service"
+      ? Math.max(0, Math.round(Number(typedStock ?? input.stock) || 1))
+      : Math.max(0, Math.round(Number(typedStock ?? input.stock) || 0));
+  const { stock: _ignoredStock, ...detailFields } = detailsResult.details;
+  void _ignoredStock;
   return {
     ok: true,
     listing: {
       id: id.slice(0, 128),
       name: name.slice(0, 200),
       price: Math.max(0, Number(input.price) || 0),
-      category:
-        typeof input.category === "string" && input.category.trim()
-          ? input.category.trim().slice(0, 80)
-          : "Apparel",
+      category,
       listingType,
       status,
-      stock: Math.max(0, Math.round(Number(input.stock) || 0)),
-      ...detailsResult.details,
+      stock,
+      ...detailFields,
       ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
     },
   };
@@ -2280,6 +2467,87 @@ function mergeListingIntoRows(
   return copy;
 }
 
+function restOptionalString(
+  fields: Record<string, RestField>,
+  key: string,
+  value: string | undefined
+) {
+  if (value) fields[key] = { stringValue: value };
+}
+
+function restOptionalInt(
+  fields: Record<string, RestField>,
+  key: string,
+  value: number | undefined
+) {
+  if (value != null && Number.isFinite(value)) {
+    fields[key] = { integerValue: String(Math.trunc(value)) };
+  }
+}
+
+function restOptionalDouble(
+  fields: Record<string, RestField>,
+  key: string,
+  value: number | undefined
+) {
+  if (value != null && Number.isFinite(value)) {
+    fields[key] = { doubleValue: value };
+  }
+}
+
+function restBookableSlotsValue(slots: BookableSlots): RestField {
+  if (slots.mode === "slots") {
+    return {
+      mapValue: {
+        fields: {
+          mode: { stringValue: "slots" },
+          slots: {
+            arrayValue: {
+              values: slots.slots.map((slot) => {
+                const slotFields: Record<string, RestField> = {};
+                if (slot.date) slotFields.date = { stringValue: slot.date };
+                if (slot.time) slotFields.time = { stringValue: slot.time };
+                if (slot.capacity != null) {
+                  slotFields.capacity = {
+                    integerValue: String(Math.trunc(slot.capacity)),
+                  };
+                }
+                return { mapValue: { fields: slotFields } };
+              }),
+            },
+          },
+        },
+      },
+    };
+  }
+  const weeklyFields: Record<string, RestField> = {
+    days: {
+      arrayValue: {
+        values: slots.weekly.days.map((day) => ({ stringValue: day })),
+      },
+    },
+  };
+  if (slots.weekly.startTime) {
+    weeklyFields.startTime = { stringValue: slots.weekly.startTime };
+  }
+  if (slots.weekly.endTime) {
+    weeklyFields.endTime = { stringValue: slots.weekly.endTime };
+  }
+  if (slots.weekly.capacity != null) {
+    weeklyFields.capacity = {
+      integerValue: String(Math.trunc(slots.weekly.capacity)),
+    };
+  }
+  return {
+    mapValue: {
+      fields: {
+        mode: { stringValue: "weekly" },
+        weekly: { mapValue: { fields: weeklyFields } },
+      },
+    },
+  };
+}
+
 function restListingValue(listing: StoredShopListing): RestField {
   const fields: Record<string, RestField> = {
     id: { stringValue: listing.id },
@@ -2290,13 +2558,37 @@ function restListingValue(listing: StoredShopListing): RestField {
     status: { stringValue: listing.status },
     stock: { integerValue: String(Math.trunc(listing.stock)) },
   };
-  if (listing.imageUrl) fields.imageUrl = { stringValue: listing.imageUrl };
-  if (listing.description) {
-    fields.description = { stringValue: listing.description };
+  restOptionalString(fields, "imageUrl", listing.imageUrl);
+  restOptionalString(fields, "description", listing.description);
+  restOptionalString(fields, "subtitle", listing.subtitle);
+  restOptionalString(fields, "materials", listing.materials);
+  restOptionalString(fields, "madeIn", listing.madeIn);
+  restOptionalString(fields, "careNotes", listing.careNotes);
+  restOptionalString(fields, "dimensions", listing.dimensions);
+  restOptionalString(fields, "fitGuide", listing.fitGuide);
+  restOptionalString(fields, "duration", listing.duration);
+  restOptionalString(fields, "hirePeriod", listing.hirePeriod);
+  restOptionalString(fields, "hirePeriodUnit", listing.hirePeriodUnit);
+  restOptionalInt(fields, "minHirePeriods", listing.minHirePeriods);
+  restOptionalInt(fields, "maxHirePeriods", listing.maxHirePeriods);
+  restOptionalString(fields, "hireTerms", listing.hireTerms);
+  restOptionalString(fields, "priceNote", listing.priceNote);
+  restOptionalString(fields, "deliveryMode", listing.deliveryMode);
+  restOptionalString(fields, "deliveryNote", listing.deliveryNote);
+  restOptionalString(fields, "availabilityNote", listing.availabilityNote);
+  restOptionalString(fields, "whatsIncluded", listing.whatsIncluded);
+  restOptionalString(fields, "requirements", listing.requirements);
+  restOptionalString(fields, "groupSize", listing.groupSize);
+  restOptionalDouble(fields, "depositAmount", listing.depositAmount);
+  restOptionalString(fields, "pickupDelivery", listing.pickupDelivery);
+  restOptionalString(fields, "condition", listing.condition);
+  restOptionalString(fields, "vehicleMake", listing.vehicleMake);
+  restOptionalString(fields, "vehicleModel", listing.vehicleModel);
+  restOptionalString(fields, "vehicleYear", listing.vehicleYear);
+  restOptionalString(fields, "oemNote", listing.oemNote);
+  if (listing.bookableSlots) {
+    fields.bookableSlots = restBookableSlotsValue(listing.bookableSlots);
   }
-  if (listing.subtitle) fields.subtitle = { stringValue: listing.subtitle };
-  if (listing.materials) fields.materials = { stringValue: listing.materials };
-  if (listing.madeIn) fields.madeIn = { stringValue: listing.madeIn };
   if (listing.ecoScore != null) {
     fields.ecoScore = { integerValue: String(Math.trunc(listing.ecoScore)) };
   }
@@ -2396,24 +2688,18 @@ export async function upsertStoredShopListing(
   // New rows are always pending for Admin; keep prior review decision on edit.
   const prior = existing.listings.find((row) => row.id === listing.id);
   const enforced: StoredShopListing = {
-    id: listing.id,
-    name: listing.name,
-    price: listing.price,
-    category: listing.category,
-    listingType: listing.listingType,
-    stock: listing.stock,
+    // Normalized listing is the source of truth for type-specific details
+    // (hidden fields already stripped). Keep photo/copy when client omits them.
+    ...listing,
     status:
       prior?.status === "approved" || prior?.status === "rejected"
         ? prior.status
         : "pending",
-    // Prefer new detail fields; keep prior image/copy when the client omits them.
     imageUrl: listing.imageUrl || prior?.imageUrl,
     description: listing.description || prior?.description,
     subtitle: listing.subtitle || prior?.subtitle,
-    materials: listing.materials || prior?.materials,
     tags: listing.tags?.length ? listing.tags : prior?.tags,
     ecoScore: listing.ecoScore ?? prior?.ecoScore,
-    madeIn: listing.madeIn || prior?.madeIn,
     // Preserve prior live-email dedupe only — never invent from seller input.
     ...(prior?.liveEmailSentAt
       ? { liveEmailSentAt: prior.liveEmailSentAt }

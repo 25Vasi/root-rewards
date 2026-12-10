@@ -5,6 +5,7 @@
 
 import { isAffiliateProduct, isFirstPartyProduct } from "@/lib/commerce-type";
 import { isRentalListing, isServiceListing } from "@/lib/listing-categories";
+import { listingSearchExtraHaystack } from "@/lib/listing-type-fields";
 import type { Product } from "@/types";
 
 export type MarketplaceSearchable = Pick<
@@ -22,6 +23,13 @@ export type MarketplaceSearchable = Pick<
   | "sellerUid"
   | "sustainabilityScore"
   | "listingType"
+  | "whatsIncluded"
+  | "requirements"
+  | "condition"
+  | "deliveryNote"
+  | "hirePeriod"
+  | "duration"
+  | "groupSize"
 > & {
   shopName?: string;
 };
@@ -43,6 +51,7 @@ export function matchesMarketplaceSearch(
     product.providerName ?? "",
     product.shopName ?? "",
     ...(Array.isArray(product.tags) ? product.tags : []),
+    ...listingSearchExtraHaystack(product),
   ];
   return haystacks.some((value) =>
     String(value ?? "")

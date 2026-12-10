@@ -39,9 +39,70 @@ export type AdminShopApplication = {
     tags?: string[];
     ecoScore?: number;
     madeIn?: string;
+    careNotes?: string;
+    dimensions?: string;
+    fitGuide?: string;
+    duration?: string;
+    hirePeriod?: string;
+    hirePeriodUnit?: SellerProduct["hirePeriodUnit"];
+    minHirePeriods?: number;
+    maxHirePeriods?: number;
+    hireTerms?: string;
+    priceNote?: string;
+    deliveryMode?: SellerProduct["deliveryMode"];
+    deliveryNote?: string;
+    availabilityNote?: string;
+    whatsIncluded?: string;
+    requirements?: string;
+    groupSize?: string;
+    bookableSlots?: SellerProduct["bookableSlots"];
+    depositAmount?: number;
+    pickupDelivery?: SellerProduct["pickupDelivery"];
+    condition?: string;
+    vehicleMake?: string;
+    vehicleModel?: string;
+    vehicleYear?: string;
+    oemNote?: string;
     liveEmailSentAt?: string;
   }[];
 };
+
+function listingTypeDetailsFromApplication(
+  listing: NonNullable<AdminShopApplication["listings"]>[number]
+): Partial<SellerProduct> {
+  return {
+    materials: listing.materials,
+    madeIn: listing.madeIn,
+    careNotes: listing.careNotes,
+    dimensions: listing.dimensions,
+    fitGuide: listing.fitGuide,
+    duration: listing.duration,
+    hirePeriod: listing.hirePeriod,
+    hirePeriodUnit: listing.hirePeriodUnit,
+    minHirePeriods: listing.minHirePeriods,
+    maxHirePeriods: listing.maxHirePeriods,
+    hireTerms: listing.hireTerms,
+    priceNote: listing.priceNote,
+    deliveryMode: listing.deliveryMode,
+    deliveryNote: listing.deliveryNote,
+    availabilityNote: listing.availabilityNote,
+    whatsIncluded:
+      listing.whatsIncluded ||
+      (listing.listingType === "service" || listing.listingType === "rental"
+        ? listing.materials
+        : undefined),
+    requirements: listing.requirements,
+    groupSize: listing.groupSize,
+    bookableSlots: listing.bookableSlots,
+    depositAmount: listing.depositAmount,
+    pickupDelivery: listing.pickupDelivery,
+    condition: listing.condition,
+    vehicleMake: listing.vehicleMake,
+    vehicleModel: listing.vehicleModel,
+    vehicleYear: listing.vehicleYear,
+    oemNote: listing.oemNote,
+  };
+}
 
 function idKey(value?: string | null) {
   return (value ?? "").trim().toLowerCase();
@@ -183,8 +244,7 @@ function applicationToSellerProfile(
       listingType: listing.listingType,
       status: listing.status,
       imageUrl: listing.imageUrl,
-      materials: listing.materials,
-      madeIn: listing.madeIn,
+      ...listingTypeDetailsFromApplication(listing),
       views: 0,
       sales: 0,
       createdAt: application.appliedAt,
@@ -217,6 +277,7 @@ export function mergeProductsWithApplicationListings(
   const byId = new Map(products.map((product) => [product.id, product]));
   for (const listing of listings) {
     const existing = byId.get(listing.id);
+    const details = listingTypeDetailsFromApplication(listing);
     if (existing) {
       byId.set(listing.id, {
         ...existing,
@@ -231,13 +292,14 @@ export function mergeProductsWithApplicationListings(
         ),
         description: listing.description?.trim() || existing.description,
         subtitle: listing.subtitle?.trim() || existing.subtitle,
-        materials: listing.materials?.trim() || existing.materials,
         tags: listing.tags?.length ? listing.tags : existing.tags,
         ecoScore:
           listing.ecoScore && listing.ecoScore > 0
             ? listing.ecoScore
             : existing.ecoScore,
-        madeIn: listing.madeIn?.trim() || existing.madeIn,
+        ...details,
+        materials: details.materials || existing.materials,
+        madeIn: details.madeIn || existing.madeIn,
         // Firestore is the cross-device source of truth for review status.
         status: listing.status,
       });
@@ -258,8 +320,7 @@ export function mergeProductsWithApplicationListings(
       listingType: listing.listingType,
       status: listing.status,
       imageUrl: listing.imageUrl,
-      materials: listing.materials,
-      madeIn: listing.madeIn,
+      ...details,
       views: 0,
       sales: 0,
       createdAt: appliedAt || new Date().toISOString(),

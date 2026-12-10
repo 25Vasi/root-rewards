@@ -7,12 +7,17 @@ import { Button } from "@/components/ui/button";
 import {
   BOOKING_AVAILABILITY_DISCLAIMER,
   DEFAULT_BOOKING_NOTE,
+  DELIVERY_MODE_LABELS,
   formatListingPrice,
   formatProviderLine,
   isRentalListing,
   isServiceListing,
   isValidHttpUrl,
 } from "@/lib/listing-categories";
+import {
+  HIRE_PERIOD_UNIT_LABELS,
+  PICKUP_DELIVERY_LABELS,
+} from "@/lib/listing-type-fields";
 import type { Product } from "@/types";
 
 function visibleServiceArea(product: Product): string | null {
@@ -46,8 +51,12 @@ export function ServiceRentalMeta({
     : product.areaServed?.trim() || product.availabilityNote?.trim();
   const period = isService
     ? product.duration?.trim()
-    : product.hirePeriod?.trim();
-  const priceLabel = formatListingPrice(product.price, product.priceNote);
+    : product.hirePeriodUnit
+      ? HIRE_PERIOD_UNIT_LABELS[product.hirePeriodUnit]
+      : product.hirePeriod?.trim();
+  const priceLabel = isService
+    ? `from ${formatListingPrice(product.price)}`
+    : formatListingPrice(product.price, product.priceNote);
   const bookingUrl = product.bookingUrl?.trim();
   const safeBookingUrl =
     bookingUrl && isValidHttpUrl(bookingUrl) ? bookingUrl : null;
@@ -116,6 +125,27 @@ export function ServiceRentalMeta({
             {isService ? "Duration: " : "Hire period: "}
           </span>
           {period}
+        </p>
+      ) : null}
+      {isService && product.deliveryMode ? (
+        <p>
+          <span className="font-medium text-primary">Delivery: </span>
+          {DELIVERY_MODE_LABELS[product.deliveryMode]}
+          {product.deliveryNote?.trim()
+            ? ` · ${product.deliveryNote.trim()}`
+            : ""}
+        </p>
+      ) : null}
+      {isRental && product.pickupDelivery ? (
+        <p>
+          <span className="font-medium text-primary">Pickup / delivery: </span>
+          {PICKUP_DELIVERY_LABELS[product.pickupDelivery]}
+        </p>
+      ) : null}
+      {isRental && product.stock != null ? (
+        <p>
+          <span className="font-medium text-primary">Units available: </span>
+          {product.stock}
         </p>
       ) : null}
       {!hidePrice ? (
