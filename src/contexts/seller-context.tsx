@@ -106,7 +106,16 @@ interface SellerContextValue {
     productId: string,
     status: ProductApprovalStatus,
     reviewNote?: string
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    liveEmail?: {
+      ok: boolean;
+      skipped?: boolean;
+      mode?: string;
+      error?: string;
+    };
+  }>;
   addProduct: (
     product: Omit<SellerProduct, "id" | "createdAt">
   ) => Promise<void>;
@@ -1345,7 +1354,16 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
       sellerUid: string,
       productId: string,
       status: ProductApprovalStatus
-    ): Promise<{ ok: boolean; error?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      liveEmail?: {
+        ok: boolean;
+        skipped?: boolean;
+        mode?: string;
+        error?: string;
+      };
+    }> => {
       if (!user) {
         return { ok: false, error: "Sign in required to review listings." };
       }
@@ -1371,6 +1389,12 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
         });
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
+          liveEmail?: {
+            ok: boolean;
+            skipped?: boolean;
+            mode?: string;
+            error?: string;
+          };
         };
         if (!res.ok) {
           return {
@@ -1378,7 +1402,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
             error: data.error || "Could not update listing status.",
           };
         }
-        return { ok: true };
+        return { ok: true, liveEmail: data.liveEmail };
       } catch (err) {
         return {
           ok: false,
@@ -1425,7 +1449,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
           console.warn("[seller] Rejection marketplace sync failed", err);
         });
       }
-      return { ok: true };
+      return { ok: true, liveEmail: durable.liveEmail };
     },
     [refreshSellers, patchListingStatus]
   );

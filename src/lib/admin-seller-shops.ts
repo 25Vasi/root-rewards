@@ -30,6 +30,7 @@ export type AdminShopApplication = {
     listingType: "product" | "service" | "rental";
     status: "pending" | "approved" | "rejected";
     stock: number;
+    liveEmailSentAt?: string;
   }[];
 };
 

@@ -10,6 +10,7 @@ import {
 import { getAppUrlForEmail, type EmailSendResult } from "@/lib/email/config";
 import {
   assertSellerSubjectNotWelcome,
+  PRODUCT_LIVE_TEMPLATE,
   SELLER_APPLICATION_TEMPLATE,
   SELLER_APPROVED_TEMPLATE,
   SUPPORT_EMAIL,
@@ -23,6 +24,7 @@ import {
   hireRequestDecisionEmailHtml,
   membershipSuccessEmailHtml,
   orderConfirmationEmailHtml,
+  productLiveEmailHtml,
   sellerApplicationReceivedEmailHtml,
   sellerApprovedEmailHtml,
 } from "@/lib/email/templates";
@@ -271,6 +273,45 @@ export async function sendSellerApprovedEmail(opts: {
     text: content.text,
     kind: "seller_approved",
     template: SELLER_APPROVED_TEMPLATE,
+    replyTo: SUPPORT_EMAIL,
+  });
+}
+
+/** After Admin approves a listing — never welcome / application / shop-approved. */
+export async function sendProductLiveEmail(opts: {
+  to: string;
+  name?: string | null;
+  productName: string;
+  shopName: string;
+  productUrl: string;
+  sellerHubUrl: string;
+}): Promise<EmailSendResult> {
+  const content = productLiveEmailHtml({
+    name: opts.name,
+    productName: opts.productName,
+    shopName: opts.shopName,
+    productUrl: opts.productUrl,
+    sellerHubUrl: opts.sellerHubUrl,
+  });
+  const subjectGuard = assertSellerSubjectNotWelcome(
+    "product_live",
+    content.subject
+  );
+  if (subjectGuard) {
+    console.error("[email] product-live refused welcome subject", {
+      to: opts.to,
+      template: PRODUCT_LIVE_TEMPLATE,
+      error: subjectGuard,
+    });
+    return { ok: false, error: subjectGuard };
+  }
+  return sendTransactionalEmail({
+    to: opts.to,
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    kind: "product_live",
+    template: PRODUCT_LIVE_TEMPLATE,
     replyTo: SUPPORT_EMAIL,
   });
 }

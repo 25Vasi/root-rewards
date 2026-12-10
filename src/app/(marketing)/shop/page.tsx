@@ -8,6 +8,10 @@ import { useEffect, useState } from "react";
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  fetchPublicMarketplace,
+  publicShopToSellerProfile,
+} from "@/lib/public-marketplace";
 import { defaultProductImage } from "@/lib/shop-presentation";
 import {
   SELLERS_STORAGE_KEY,
@@ -102,14 +106,60 @@ export default function ShopsIndexPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+    function mergeShops(local: SellerProfile[], durable: SellerProfile[]) {
+      const byKey = new Map<string, SellerProfile>();
+      for (const shop of local) {
+        byKey.set(shop.slug || shop.uid, shop);
+      }
+      for (const shop of durable) {
+        const key = shop.slug || shop.uid;
+        const existing = byKey.get(key);
+        if (!existing) {
+          byKey.set(key, shop);
+          continue;
+        }
+        const productById = new Map(
+          (existing.products ?? []).map((product) => [product.id, product])
+        );
+        for (const product of shop.products ?? []) {
+          productById.set(product.id, {
+            ...(productById.get(product.id) ?? product),
+            ...product,
+            status: "approved",
+          });
+        }
+        byKey.set(key, {
+          ...existing,
+          ...shop,
+          email: existing.email || shop.email,
+          products: Array.from(productById.values()),
+          status: "approved",
+        });
+      }
+      return Array.from(byKey.values())
+        .filter((shop) =>
+          (shop.products ?? []).some((product) => product.status === "approved")
+        )
+        .sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)));
+    }
     function refresh() {
       ensureDemoShops();
-      setShops(
-        listPublicShops().sort((a, b) =>
-          shopLabel(a).localeCompare(shopLabel(b))
-        )
-      );
-      setLoading(false);
+      const local = listPublicShops();
+      setShops(mergeShops(local, []));
+      void fetchPublicMarketplace()
+        .then((durable) => {
+          if (cancelled) return;
+          setShops(
+            mergeShops(
+              local,
+              durable.shops.map(publicShopToSellerProfile)
+            )
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
     }
     refresh();
     const onStorage = (e: StorageEvent) => {
@@ -119,6 +169,7 @@ export default function ShopsIndexPage() {
     window.addEventListener("storage", onStorage);
     window.addEventListener("forest-buddies-sellers-updated", onCustom);
     return () => {
+      cancelled = true;
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("forest-buddies-sellers-updated", onCustom);
     };

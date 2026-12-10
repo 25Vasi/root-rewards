@@ -27,6 +27,8 @@ export type StoredShopListing = {
   listingType: "product" | "service" | "rental";
   status: "pending" | "approved" | "rejected";
   stock: number;
+  /** Durable dedupe for “Your product is now live” email. */
+  liveEmailSentAt?: string;
 };
 
 export type StoredShopApplicationStatus = "pending" | "approved" | "cancelled";
@@ -656,6 +658,10 @@ function fromAdminData(
     if (!listingId || !name || listings.some((l) => l.id === listingId)) continue;
     const listingType = row.listingType;
     const listingStatus = row.status;
+    const liveEmailSentAt =
+      typeof row.liveEmailSentAt === "string" && row.liveEmailSentAt.trim()
+        ? row.liveEmailSentAt.trim()
+        : undefined;
     listings.push({
       id: listingId,
       name,
@@ -673,6 +679,7 @@ function fromAdminData(
           ? listingStatus
           : "pending",
       stock: Math.max(0, Math.round(Number(row.stock) || 0)),
+      ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
     });
   }
   return {
@@ -754,6 +761,7 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
     if (!id || !name || rows.some((row) => row.id === id)) continue;
     const listingType = map?.listingType?.stringValue;
     const status = map?.status?.stringValue;
+    const liveEmailSentAt = map?.liveEmailSentAt?.stringValue?.trim() || "";
     rows.push({
       id,
       name,
@@ -766,6 +774,7 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
       status:
         status === "approved" || status === "rejected" ? status : "pending",
       stock: Math.max(0, Math.round(restNumber(map?.stock))),
+      ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
     });
   }
   return rows;
@@ -2007,6 +2016,7 @@ export type ShopListingInput = {
   listingType?: string;
   status?: string;
   stock?: number;
+  liveEmailSentAt?: string;
 };
 
 function normalizeStoredShopListing(
@@ -2027,6 +2037,10 @@ function normalizeStoredShopListing(
     rawStatus === "approved" || rawStatus === "rejected"
       ? rawStatus
       : "pending";
+  const liveEmailSentAt =
+    typeof input.liveEmailSentAt === "string" && input.liveEmailSentAt.trim()
+      ? input.liveEmailSentAt.trim().slice(0, 40)
+      : undefined;
   return {
     id: id.slice(0, 128),
     name: name.slice(0, 200),
@@ -2038,6 +2052,7 @@ function normalizeStoredShopListing(
     listingType,
     status,
     stock: Math.max(0, Math.round(Number(input.stock) || 0)),
+    ...(liveEmailSentAt ? { liveEmailSentAt } : {}),
   };
 }
 
@@ -2053,19 +2068,19 @@ function mergeListingIntoRows(
 }
 
 function restListingValue(listing: StoredShopListing): RestField {
-  return {
-    mapValue: {
-      fields: {
-        id: { stringValue: listing.id },
-        name: { stringValue: listing.name },
-        price: { doubleValue: listing.price },
-        category: { stringValue: listing.category },
-        listingType: { stringValue: listing.listingType },
-        status: { stringValue: listing.status },
-        stock: { integerValue: String(Math.trunc(listing.stock)) },
-      },
-    },
+  const fields: Record<string, RestField> = {
+    id: { stringValue: listing.id },
+    name: { stringValue: listing.name },
+    price: { doubleValue: listing.price },
+    category: { stringValue: listing.category },
+    listingType: { stringValue: listing.listingType },
+    status: { stringValue: listing.status },
+    stock: { integerValue: String(Math.trunc(listing.stock)) },
   };
+  if (listing.liveEmailSentAt) {
+    fields.liveEmailSentAt = { stringValue: listing.liveEmailSentAt };
+  }
+  return { mapValue: { fields } };
 }
 
 export type UpsertShopListingResult = {
@@ -2138,6 +2153,12 @@ export async function upsertStoredShopListing(
       prior?.status === "approved" || prior?.status === "rejected"
         ? prior.status
         : "pending",
+    // Never clear the live-email dedupe stamp on seller edits.
+    ...(prior?.liveEmailSentAt
+      ? { liveEmailSentAt: prior.liveEmailSentAt }
+      : listing.liveEmailSentAt
+        ? { liveEmailSentAt: listing.liveEmailSentAt }
+        : {}),
   };
 
   const listings = mergeListingIntoRows(existing.listings, enforced);
@@ -2306,9 +2327,11 @@ export async function setStoredShopListingStatus(
   applicationId: string,
   listingId: string,
   status: StoredShopListing["status"],
-  auth?: ShopApplicationAuth | null
+  auth?: ShopApplicationAuth | null,
+  opts?: { verifyReadAfterWrite?: boolean }
 ): Promise<SetShopListingStatusResult> {
   const cleanListingId = listingId.trim();
+  const verifyRead = opts?.verifyReadAfterWrite !== false;
   if (!cleanListingId) {
     return {
       application: null,
@@ -2366,6 +2389,42 @@ export async function setStoredShopListingStatus(
   listings[index] = listing;
   const nextApplication: StoredShopApplication = { ...existing, listings };
 
+  const confirmStatusVisible = async (
+    backend: "admin" | "rest"
+  ): Promise<SetShopListingStatusResult | null> => {
+    if (!verifyRead) return null;
+    const refreshed = await readStoredShopApplication(existing.id, auth);
+    const found = refreshed?.listings.find((row) => row.id === listing.id);
+    if (found?.status === status) {
+      return {
+        application: refreshed,
+        listing: found,
+        backend,
+      };
+    }
+    console.error("[seller-listing] status verify failed", {
+      applicationId: existing.id,
+      listingId: listing.id,
+      expected: status,
+      actual: found?.status ?? null,
+      backend,
+    });
+    return {
+      application: null,
+      listing: null,
+      backend,
+      error: enrichSaveError(
+        {
+          code: "write_failed",
+          reason: "write_failed",
+          message:
+            "Listing status write did not stick in Firestore (read-after-write missed the update). Check FIREBASE_SERVICE_ACCOUNT and deploy:rules.",
+        },
+        { docId: existing.id, auth, backend }
+      ),
+    };
+  };
+
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
@@ -2379,6 +2438,8 @@ export async function setStoredShopListingStatus(
         status,
         backend: "admin",
       });
+      const verified = await confirmStatusVisible("admin");
+      if (verified) return verified;
       return {
         application: nextApplication,
         listing,
@@ -2462,10 +2523,77 @@ export async function setStoredShopListingStatus(
     status,
     backend: "rest",
   });
+  const verified = await confirmStatusVisible("rest");
+  if (verified) return verified;
   return {
     application: nextApplication,
     listing,
     backend: "rest",
   };
+}
+
+/** Stamp live-email dedupe on one listing after a successful Resend send. */
+export async function markListingLiveEmailSent(
+  applicationId: string,
+  listingId: string,
+  auth?: ShopApplicationAuth | null
+): Promise<boolean> {
+  const cleanListingId = listingId.trim();
+  if (!cleanListingId) return false;
+  const existing =
+    (await findStoredShopApplication({ id: applicationId }, auth)) ??
+    (await readStoredShopApplication(
+      cleanApplicationId(applicationId),
+      auth
+    ));
+  if (!existing) return false;
+  const index = existing.listings.findIndex((row) => row.id === cleanListingId);
+  if (index < 0) return false;
+  if (existing.listings[index].liveEmailSentAt) return true;
+
+  const stamped = new Date().toISOString();
+  const listing: StoredShopListing = {
+    ...existing.listings[index],
+    liveEmailSentAt: stamped,
+  };
+  const listings = existing.listings.slice();
+  listings[index] = listing;
+
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      await adminDb
+        .collection(SHOP_APPLICATIONS_COLLECTION)
+        .doc(existing.id)
+        .update({ listings });
+      return true;
+    } catch (err) {
+      console.warn("[seller-listing] mark live email (admin) failed", err);
+      if (!hasRestAuth(auth)) return false;
+    }
+  }
+
+  const endpoints = buildRestEndpoints(auth);
+  if (!endpoints) return false;
+  const url = restPatchUrl(endpoints.collection, existing.id, ["listings"]);
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: restHeaders(auth),
+    body: JSON.stringify({
+      fields: {
+        listings: {
+          arrayValue: {
+            values: listings.map(restListingValue),
+          },
+        },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 500);
+    console.warn("[seller-listing] mark live email failed", res.status, detail);
+    return false;
+  }
+  return true;
 }
 

@@ -36,6 +36,10 @@ import {
   type AdminShopApplication,
 } from "@/lib/admin-seller-shops";
 import {
+  fetchPublicMarketplace,
+  publicShopToSellerProfile,
+} from "@/lib/public-marketplace";
+import {
   emptyAnalytics,
   emptyEarnings,
   emptyPayouts,
@@ -177,11 +181,59 @@ export default function SellerShopPage() {
     setActiveProduct(null);
     if (!studioPage) {
       setShop(next);
-      setReady(true);
+      setReady(Boolean(next));
+      void fetchPublicMarketplace()
+        .then((durable) => {
+          if (cancelled) return;
+          const match = durable.shops.find(
+            (shop) =>
+              shop.slug === slug ||
+              shop.id === slug ||
+              (next?.uid && shop.id === next.uid)
+          );
+          if (!match) {
+            setReady(true);
+            return;
+          }
+          const fromServer = publicShopToSellerProfile(match);
+          const mergedProducts = new Map(
+            (next?.products ?? []).map((product) => [product.id, product])
+          );
+          for (const product of fromServer.products) {
+            const existing = mergedProducts.get(product.id);
+            mergedProducts.set(product.id, {
+              ...(existing ?? product),
+              ...product,
+              status: "approved",
+            });
+          }
+          const merged: SellerProfile = {
+            ...(next ?? fromServer),
+            ...fromServer,
+            email: next?.email || fromServer.email,
+            bio: next?.bio || fromServer.bio,
+            products: Array.from(mergedProducts.values()),
+            status: "approved",
+          };
+          setShop(merged);
+          setOthers((prev) => {
+            if (prev.length > 0) return prev;
+            return durable.shops
+              .filter((shop) => shop.slug !== slug && shop.id !== slug)
+              .slice(0, 4)
+              .map(publicShopToSellerProfile);
+          });
+          if (merged.uid) recordShopView(merged.uid);
+        })
+        .finally(() => {
+          if (!cancelled) setReady(true);
+        });
       if (next?.uid && next.status === "approved") {
         recordShopView(next.uid);
       }
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
     const base =
       next && next.status === "approved"

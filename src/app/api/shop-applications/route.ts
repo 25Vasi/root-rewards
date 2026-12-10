@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
 
 import { isAdminUser } from "@/lib/admin";
-import { isEmailConfigured } from "@/lib/email/config";
 import {
+  getAppUrlForEmail,
+  isEmailConfigured,
+} from "@/lib/email/config";
+import {
+  PRODUCT_LIVE_TEMPLATE,
   SELLER_APPLICATION_TEMPLATE,
   SELLER_APPROVED_TEMPLATE,
 } from "@/lib/email/kinds";
 import {
+  sendProductLiveEmail,
   sendSellerApplicationReceivedEmail,
   sendSellerApprovedEmail,
 } from "@/lib/email/messages";
@@ -22,6 +27,7 @@ import {
   createStoredShopApplicationDetailed,
   findStoredShopApplication,
   listStoredShopApplicationsDetailed,
+  markListingLiveEmailSent,
   markSellerApprovalEmailSent,
   markSellerReceivedEmailSent,
   setStoredShopListingStatus,
@@ -753,7 +759,8 @@ export async function PATCH(request: Request) {
       resolvedListingApp.id,
       listingId,
       listingStatus,
-      auth
+      auth,
+      { verifyReadAfterWrite: true }
     );
     if (!save.listing || !save.application) {
       const fields = errorJsonFields(
@@ -803,12 +810,100 @@ export async function PATCH(request: Request) {
       status: save.listing.status,
       backend: save.backend,
     });
+
+    // Product-live email: only after durable approve; never rolls back status.
+    let liveEmail: {
+      ok: boolean;
+      skipped?: boolean;
+      mode?: string;
+      error?: string;
+    } | null = null;
+    if (listingStatus === "approved") {
+      const to = (save.application.email || "").trim().toLowerCase();
+      const productName = save.listing.name;
+      const shopName = save.application.shopName;
+      const shopSlug =
+        (save.application.slug || save.application.id || "").trim() ||
+        save.application.id;
+      const appUrl = getAppUrlForEmail();
+      const productUrl = `${appUrl}/shop/${encodeURIComponent(shopSlug)}`;
+      const sellerHubUrl = `${appUrl}/seller`;
+
+      if (save.listing.liveEmailSentAt) {
+        console.info("[email] product-live skipped", {
+          template: PRODUCT_LIVE_TEMPLATE,
+          to: to || null,
+          listingId: save.listing.id,
+          applicationId: save.application.id,
+          reason: "already_sent",
+        });
+        liveEmail = { ok: true, skipped: true, mode: "skipped" };
+      } else if (!to || !to.includes("@")) {
+        console.info("[email] product-live failed", {
+          template: PRODUCT_LIVE_TEMPLATE,
+          to: null,
+          listingId: save.listing.id,
+          applicationId: save.application.id,
+          error: "Seller email missing on shop application.",
+        });
+        liveEmail = {
+          ok: false,
+          error: "Seller email missing on shop application.",
+        };
+      } else {
+        console.info("[email] product-live attempt", {
+          template: PRODUCT_LIVE_TEMPLATE,
+          to,
+          listingId: save.listing.id,
+          applicationId: save.application.id,
+          productName,
+        });
+        const mail = await sendProductLiveEmail({
+          to,
+          name: shopName,
+          productName,
+          shopName,
+          productUrl,
+          sellerHubUrl,
+        });
+        if (!mail.ok) {
+          console.info("[email] product-live failed", {
+            template: PRODUCT_LIVE_TEMPLATE,
+            to,
+            listingId: save.listing.id,
+            applicationId: save.application.id,
+            error: mail.error,
+          });
+          liveEmail = { ok: false, error: mail.error };
+        } else {
+          await markListingLiveEmailSent(
+            save.application.id,
+            save.listing.id,
+            auth
+          ).catch((err) => {
+            console.warn("[email] product-live mark-sent failed", err);
+          });
+          console.info("[email] product-live succeeded", {
+            template: PRODUCT_LIVE_TEMPLATE,
+            to,
+            listingId: save.listing.id,
+            applicationId: save.application.id,
+            mode: mail.mode,
+            id: mail.id,
+          });
+          liveEmail = { ok: true, mode: mail.mode };
+        }
+      }
+    }
+
     return NextResponse.json(
       {
         listing: save.listing,
         applicationId: save.application.id,
         listings: save.application.listings,
         backend: save.backend,
+        ...(liveEmail ? { liveEmail } : {}),
+        configured: isEmailConfigured(),
       },
       { headers: noStore }
     );

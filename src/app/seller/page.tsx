@@ -1814,7 +1814,7 @@ function SellerPageInner() {
                     [
                       ["All", "All"],
                       ["pending", "Pending"],
-                      ["approved", "Approved"],
+                      ["approved", "Live"],
                       ["rejected", "Rejected"],
                     ] as const
                   ).map(([value, label]) => (

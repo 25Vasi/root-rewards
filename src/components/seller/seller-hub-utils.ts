@@ -3,7 +3,7 @@ import type { PayoutStatus, ProductApprovalStatus } from "@/types";
 export function productStatusBadge(status: ProductApprovalStatus) {
   switch (status) {
     case "approved":
-      return { label: "Approved", className: "bg-emerald-100 text-emerald-800" };
+      return { label: "Live", className: "bg-emerald-100 text-emerald-800" };
     case "rejected":
       return {
         label: "Rejected",
