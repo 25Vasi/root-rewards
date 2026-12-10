@@ -1,12 +1,20 @@
 "use client";
 
 import { Camera, ImagePlus, X } from "lucide-react";
-import { useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+  fileToListingDataUrl,
+  LISTING_PHOTO_ACCEPT_ATTR,
+  MAX_LISTING_PHOTOS,
+  validateListingPhotoBatch,
+  validateListingPhotoDataUrl,
+  validateListingPhotoFile,
+} from "@/lib/listing-photo-validation";
 import { cn } from "@/lib/utils";
 
-export const MAX_LISTING_PHOTOS = 4;
+export { MAX_LISTING_PHOTOS };
 
 export type ListingPhoto = {
   id: string;
@@ -20,6 +28,8 @@ type SellerListingPhotoUploadProps = {
   disabled?: boolean;
   label?: string;
   hint?: string;
+  optional?: boolean;
+  required?: boolean;
 };
 
 export function SellerListingPhotoUpload({
@@ -28,38 +38,109 @@ export function SellerListingPhotoUpload({
   disabled,
   label = "Listing photos",
   hint = "Up to 4 photos. The first image is the card thumbnail on Marketplace and your shop.",
+  optional = true,
+  required = false,
 }: SellerListingPhotoUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const remaining = MAX_LISTING_PHOTOS - photos.length;
 
-  async function handleFiles(fileList: FileList | null) {
-    if (!fileList || remaining <= 0) return;
-    const files = Array.from(fileList)
-      .filter((f) => f.type.startsWith("image/"))
-      .slice(0, remaining);
+  const handleFiles = useCallback(
+    async (fileList: FileList | File[] | null) => {
+      if (!fileList || remaining <= 0) return;
+      setError(null);
 
-    const next: ListingPhoto[] = [];
-    for (const file of files) {
-      const previewUrl = await readAsDataUrl(file);
-      next.push({
-        id: `listing-photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        previewUrl,
-        name: file.name,
+      const files = Array.from(fileList);
+      const batchCheck = validateListingPhotoBatch({
+        existingCount: photos.length,
+        incomingCount: Math.min(files.length, remaining),
       });
-    }
-    onChange([...photos, ...next]);
-    if (inputRef.current) inputRef.current.value = "";
-  }
+      if (!batchCheck.ok) {
+        setError(batchCheck.error);
+        return;
+      }
+
+      const accepted = files.slice(0, remaining);
+      const next: ListingPhoto[] = [];
+      setBusy(true);
+      try {
+        for (const file of accepted) {
+          const check = validateListingPhotoFile(file);
+          if (!check.ok) {
+            setError(check.error);
+            continue;
+          }
+          try {
+            const previewUrl = await fileToListingDataUrl(file);
+            const dataCheck = validateListingPhotoDataUrl(previewUrl);
+            if (!dataCheck.ok) {
+              setError(dataCheck.error);
+              continue;
+            }
+            next.push({
+              id: `listing-photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              previewUrl,
+              name: file.name,
+            });
+          } catch {
+            setError("Could not read that image — try another file.");
+          }
+        }
+        if (next.length > 0) {
+          onChange([...photos, ...next].slice(0, MAX_LISTING_PHOTOS));
+        }
+      } finally {
+        setBusy(false);
+        if (inputRef.current) inputRef.current.value = "";
+      }
+    },
+    [onChange, photos, remaining]
+  );
 
   function removePhoto(id: string) {
+    setError(null);
     onChange(photos.filter((p) => p.id !== id));
+  }
+
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(false);
+    if (disabled || busy || remaining <= 0) return;
+    void handleFiles(e.dataTransfer.files);
+  }
+
+  function onDragOver(e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (disabled || busy || remaining <= 0) return;
+    setDragging(true);
+  }
+
+  function onDragLeave(e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(false);
   }
 
   return (
     <div className="space-y-3">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-medium text-muted-foreground">{label}</p>
+          <p className="text-sm font-medium text-foreground">
+            {label}
+            {required ? (
+              <span className="text-destructive" aria-hidden>
+                {" "}
+                *
+              </span>
+            ) : null}
+            {optional ? (
+              <span className="font-normal text-foreground/70"> (optional)</span>
+            ) : null}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
         </div>
         <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium tabular-nums text-emerald-900">
@@ -80,7 +161,7 @@ export function SellerListingPhotoUpload({
                 />
                 <button
                   type="button"
-                  disabled={disabled}
+                  disabled={disabled || busy}
                   onClick={() => removePhoto(photo.id)}
                   className="absolute right-1.5 top-1.5 flex size-8 items-center justify-center rounded-full bg-foreground/80 text-background shadow-md hover:bg-destructive disabled:opacity-50"
                   aria-label={`Remove photo ${index + 1}`}
@@ -104,11 +185,11 @@ export function SellerListingPhotoUpload({
             <li>
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || busy}
                 onClick={() => inputRef.current?.click()}
                 className={cn(
                   "flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-emerald-300/80 bg-emerald-50/40 px-2 text-center text-xs text-emerald-950 hover:border-emerald-500 hover:bg-emerald-50",
-                  disabled && "pointer-events-none opacity-50"
+                  (disabled || busy) && "pointer-events-none opacity-50"
                 )}
               >
                 <ImagePlus className="size-5 text-emerald-800" />
@@ -122,21 +203,25 @@ export function SellerListingPhotoUpload({
       {photos.length === 0 && (
         <button
           type="button"
-          disabled={disabled}
+          disabled={disabled || busy}
           onClick={() => inputRef.current?.click()}
+          onDrop={onDrop}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
           className={cn(
             "flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-emerald-300/80 bg-emerald-50/30 px-4 py-8 text-center transition-colors hover:border-emerald-500 hover:bg-emerald-50/60",
-            disabled && "pointer-events-none opacity-50"
+            dragging && "border-emerald-600 bg-emerald-50",
+            (disabled || busy) && "pointer-events-none opacity-50"
           )}
         >
           <span className="flex size-12 items-center justify-center rounded-full bg-emerald-800 text-cream">
             <Camera className="size-5" />
           </span>
           <p className="text-sm font-medium text-emerald-950">
-            Add 1–4 photos
+            {busy ? "Preparing photos…" : "Drop photos here or browse"}
           </p>
           <p className="text-xs text-muted-foreground">
-            JPG or PNG · stored with your listing
+            JPG, PNG, WebP or GIF · under 5 MB each · stored with your listing
           </p>
           <Button
             type="button"
@@ -151,26 +236,37 @@ export function SellerListingPhotoUpload({
         </button>
       )}
 
+      {photos.length > 0 && remaining > 0 && (
+        <div
+          onDrop={onDrop}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          className={cn(
+            "rounded-lg border border-dashed border-border/80 px-3 py-2 text-center text-xs text-muted-foreground",
+            dragging && "border-emerald-500 bg-emerald-50/50 text-emerald-900"
+          )}
+        >
+          Or drop more images here
+        </div>
+      )}
+
+      {error ? (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept={LISTING_PHOTO_ACCEPT_ATTR}
         multiple
         className="sr-only"
-        disabled={disabled || remaining <= 0}
+        disabled={disabled || busy || remaining <= 0}
         onChange={(e) => void handleFiles(e.target.files)}
       />
     </div>
   );
-}
-
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
 }
 
 export function listingPhotosFromProduct(product: {

@@ -14,7 +14,6 @@ import {
   Plus,
   ShoppingBag,
   Store,
-  Tags,
   Trash2,
   TrendingUp,
   Upload,
@@ -29,9 +28,9 @@ import {
   BecomeSellerHero,
 } from "@/components/seller/become-seller-application";
 import { SellerAccountControls } from "@/components/seller/seller-account-controls";
+import { SellerListingForm } from "@/components/seller/seller-listing-form";
 import {
   listingPhotosFromProduct,
-  SellerListingPhotoUpload,
   type ListingPhoto,
 } from "@/components/seller/seller-listing-photo-upload";
 import { productStatusBadge } from "@/components/seller/seller-hub-utils";
@@ -58,12 +57,11 @@ import type {
   ServiceDeliveryMode,
 } from "@/types";
 import {
-  DELIVERY_MODE_LABELS,
   PRODUCT_CATEGORIES,
-  categoriesForListingType,
   defaultCategoryFor,
   listingTypeLabel,
 } from "@/lib/listing-categories";
+import { resolveListingHeroImage } from "@/lib/listing-photo-validation";
 import { getCause } from "@/lib/causes";
 import {
   hireRequestOverlapsConfirmed,
@@ -1095,10 +1093,13 @@ function SellerPageInner() {
     const isService = form.listingType === "service";
     const isRental = form.listingType === "rental";
     const uploadedUrls = listingPhotos.map((p) => p.previewUrl);
-    const heroImage =
-      uploadedUrls[0]?.trim() ||
-      form.imageUrl.trim() ||
-      existing?.imageUrl;
+    const heroImage = resolveListingHeroImage({
+      uploadedUrls,
+      imageUrl: form.imageUrl,
+      existingImageUrl: existing?.imageUrl,
+    });
+    // Empty photo list clears gallery (edit path loads existing photos into state,
+    // so untouched edits still re-save the same gallery).
     const galleryFromPhotos =
       uploadedUrls.length > 0 ? uploadedUrls.slice(0, 4) : undefined;
     const payload: Omit<SellerProduct, "id" | "createdAt"> = {
@@ -1136,12 +1137,10 @@ function SellerPageInner() {
       availabilityNote: isService
         ? form.availabilityNote.trim() || undefined
         : undefined,
-      imageUrl: isRental
-        ? heroImage
-        : form.imageUrl.trim() || existing?.imageUrl,
-      gallery: isRental
-        ? galleryFromPhotos ?? existing?.gallery
-        : galleryFromPhotos ?? existing?.gallery,
+      // Uploaded photos take priority; Image URL / existing stay as fallbacks
+      // so older URL-only listings keep working when sellers edit without re-upload.
+      imageUrl: heroImage,
+      gallery: galleryFromPhotos,
       vehicleMake:
         isService || isRental
           ? undefined
@@ -1380,617 +1379,18 @@ function SellerPageInner() {
                 </Button>
               </CardHeader>
               <CardContent className="pt-6">
-                <form
+                <SellerListingForm
+                  form={form}
+                  setForm={setForm}
+                  listingPhotos={listingPhotos}
+                  setListingPhotos={setListingPhotos}
+                  editingId={editingId}
                   onSubmit={saveProduct}
-                  className="grid gap-4 sm:grid-cols-2"
-                >
-                  <fieldset className="sm:col-span-2">
-                    <legend className="mb-2 text-xs font-medium text-muted-foreground">
-                      Listing type
-                    </legend>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      {(
-                        [
-                          {
-                            value: "product" as const,
-                            label: "Product",
-                            hint: "Physical or digital goods",
-                          },
-                          {
-                            value: "rental" as const,
-                            label: "Hire / rent",
-                            hint: "Gear, kits, equipment…",
-                          },
-                          {
-                            value: "service" as const,
-                            label: "Service",
-                            hint: "Legal, consulting, workshops…",
-                          },
-                        ] as const
-                      ).map((opt) => (
-                        <label
-                          key={opt.value}
-                          className={`cursor-pointer rounded-xl border px-3 py-3 text-sm transition-colors ${
-                            form.listingType === opt.value
-                              ? "border-primary bg-primary/5 text-primary"
-                              : "border-input bg-background hover:bg-muted/40"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="listingType"
-                            value={opt.value}
-                            checked={form.listingType === opt.value}
-                            onChange={() =>
-                              setForm((f) => ({
-                                ...f,
-                                listingType: opt.value,
-                                category: defaultCategoryFor(opt.value),
-                                includeSizeChart: false,
-                                stock:
-                                  opt.value === "product"
-                                    ? f.stock || "25"
-                                    : "1",
-                              }))
-                            }
-                            className="sr-only"
-                          />
-                          <span className="block font-medium">{opt.label}</span>
-                          <span className="mt-0.5 block text-xs text-muted-foreground">
-                            {opt.hint}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Title
-                    </label>
-                    <input
-                      required
-                      value={form.name}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, name: e.target.value }))
-                      }
-                      placeholder={
-                        form.listingType === "service"
-                          ? "e.g. Solo Founder Legal Hour"
-                          : form.listingType === "rental"
-                            ? "e.g. Family Tent Weekend Hire"
-                            : "e.g. Bamboo Travel Cutlery Set"
-                      }
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Subtitle
-                    </label>
-                    <input
-                      value={form.subtitle}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, subtitle: e.target.value }))
-                      }
-                      placeholder={
-                        form.listingType === "service"
-                          ? "Who it’s for and what they leave with"
-                          : form.listingType === "rental"
-                            ? "Who it’s for and what’s included"
-                            : "Short line that highlights the eco benefit"
-                      }
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <Tags className="size-3.5" />
-                      Keywords / tags
-                    </label>
-                    <div className="flex flex-wrap gap-1.5 rounded-lg border border-input bg-background px-2 py-2">
-                      {form.tags.map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() => removeTag(tag)}
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-900 hover:bg-emerald-200"
-                        >
-                          {tag}
-                          <X className="size-3" />
-                        </button>
-                      ))}
-                      <input
-                        value={form.tagInput}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, tagInput: e.target.value }))
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === ",") {
-                            e.preventDefault();
-                            addTagFromInput();
-                          }
-                        }}
-                        onBlur={addTagFromInput}
-                        placeholder={
-                          form.tags.length
-                            ? "Add another…"
-                            : form.listingType === "service"
-                              ? "legal, remote, workshop…"
-                              : form.listingType === "rental"
-                                ? "camping, weekend, family…"
-                                : "bamboo, zero waste, organic…"
-                        }
-                        className="min-w-[10rem] flex-1 bg-transparent px-1 py-0.5 text-sm outline-none"
-                      />
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Press Enter or comma to add. Up to 12 tags.
-                    </p>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Category
-                    </label>
-                    <select
-                      value={form.category}
-                      onChange={(e) => {
-                        const category = e.target.value;
-                        setForm((f) => ({
-                          ...f,
-                          category,
-                          includeSizeChart:
-                            f.listingType === "product" &&
-                            category === "Apparel"
-                              ? true
-                              : f.includeSizeChart,
-                        }));
-                      }}
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    >
-                      {categoriesForListingType(form.listingType).map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Price (£)
-                    </label>
-                    <input
-                      required
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={form.price}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, price: e.target.value }))
-                      }
-                      placeholder="24.00"
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Eco score (0–100)
-                    </label>
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        value={form.ecoScore}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, ecoScore: e.target.value }))
-                        }
-                        className="w-full accent-emerald-700"
-                      />
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={form.ecoScore}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, ecoScore: e.target.value }))
-                        }
-                        className="w-16 rounded-lg border border-input bg-background px-2 py-2 text-center text-sm tabular-nums"
-                      />
-                    </div>
-                    <p className="mt-1 text-xs text-emerald-800/80">
-                      Higher scores signal stronger sustainability credentials.
-                    </p>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      {form.listingType === "service"
-                        ? "Bookable slots"
-                        : form.listingType === "rental"
-                          ? "Units available"
-                          : "Stock"}
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={form.stock}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, stock: e.target.value }))
-                      }
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Description
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={form.description}
-                      onChange={(e) =>
-                        setForm((f) => ({
-                          ...f,
-                          description: e.target.value,
-                        }))
-                      }
-                      placeholder={
-                        form.listingType === "service"
-                          ? "What’s included, who it’s for, and how the session works."
-                          : "Who it’s for, how it feels, what makes it last — rich detail reduces returns."
-                      }
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  {form.listingType === "rental" && (
-                    <div className="sm:col-span-2">
-                      <SellerListingPhotoUpload
-                        photos={listingPhotos}
-                        onChange={setListingPhotos}
-                        label="Hire listing photos"
-                        hint="Add 1–4 images (same storage as product photos). The first image is the Marketplace card thumbnail."
-                      />
-                    </div>
-                  )}
-                  {form.listingType === "product" && (
-                    <>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Image URL{" "}
-                          <span className="font-normal">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="url"
-                          value={form.imageUrl}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              imageUrl: e.target.value,
-                            }))
-                          }
-                          placeholder="https://…"
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          First-party Stripe listing — Add to cart on Marketplace
-                          (no Amazon).
-                        </p>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Vehicle make{" "}
-                          <span className="font-normal">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={form.vehicleMake}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              vehicleMake: e.target.value,
-                            }))
-                          }
-                          placeholder="e.g. Ford"
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Vehicle model{" "}
-                          <span className="font-normal">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={form.vehicleModel}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              vehicleModel: e.target.value,
-                            }))
-                          }
-                          placeholder="e.g. Focus"
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Year{" "}
-                          <span className="font-normal">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={form.vehicleYear}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              vehicleYear: e.target.value,
-                            }))
-                          }
-                          placeholder="e.g. 2012–2018"
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          OEM / part note{" "}
-                          <span className="font-normal">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={form.oemNote}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              oemNote: e.target.value,
-                            }))
-                          }
-                          placeholder="OEM number or cross-ref"
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                    </>
-                  )}
-                  {form.listingType === "service" && (
-                    <>
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Duration
-                        </label>
-                        <input
-                          value={form.duration}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              duration: e.target.value,
-                            }))
-                          }
-                          placeholder="e.g. 60 min, half day"
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Delivery
-                        </label>
-                        <select
-                          value={form.deliveryMode}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              deliveryMode: e.target
-                                .value as ServiceDeliveryMode,
-                            }))
-                          }
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        >
-                          {(
-                            Object.keys(
-                              DELIVERY_MODE_LABELS
-                            ) as ServiceDeliveryMode[]
-                          ).map((mode) => (
-                            <option key={mode} value={mode}>
-                              {DELIVERY_MODE_LABELS[mode]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Availability note
-                        </label>
-                        <input
-                          value={form.availabilityNote}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              availabilityNote: e.target.value,
-                            }))
-                          }
-                          placeholder="e.g. Tue–Thu mornings · confirm within 24h"
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                    </>
-                  )}
-                  {form.listingType === "rental" && (
-                    <>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Hire period
-                        </label>
-                        <input
-                          value={form.duration}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              duration: e.target.value,
-                            }))
-                          }
-                          placeholder='e.g. "weekend" / "per day" / "Fri–Mon"'
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                          Terms
-                        </label>
-                        <textarea
-                          rows={5}
-                          maxLength={4000}
-                          value={form.hireTerms}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              hireTerms: e.target.value,
-                            }))
-                          }
-                          placeholder="Collect, return, and deposit terms for this hire. Leave blank to use the Lea Valley lines."
-                          className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                        />
-                      </div>
-                    </>
-                  )}
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      {form.listingType === "service"
-                        ? "What’s included"
-                        : form.listingType === "rental"
-                          ? "What’s included"
-                          : "Materials"}
-                    </label>
-                    <input
-                      value={form.materials}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, materials: e.target.value }))
-                      }
-                      placeholder={
-                        form.listingType === "service"
-                          ? "e.g. Written summary + checklist PDF"
-                          : form.listingType === "rental"
-                            ? "e.g. Tent, pegs, groundsheet, carry bag"
-                            : "e.g. 55% organic hemp / 45% organic cotton"
-                      }
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      {form.listingType === "service"
-                        ? "Based in / coverage"
-                        : "Made in"}
-                    </label>
-                    <input
-                      value={form.madeIn}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, madeIn: e.target.value }))
-                      }
-                      placeholder={
-                        form.listingType === "service"
-                          ? "e.g. Austin, TX (remote nationwide)"
-                          : "e.g. Portugal"
-                      }
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  {form.listingType === "product" && (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Dimensions
-                    </label>
-                    <input
-                      value={form.dimensions}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, dimensions: e.target.value }))
-                      }
-                      placeholder="e.g. 38 × 42 cm · 12 L"
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  )}
-                  {form.listingType === "product" && (
-                    <>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Care instructions
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={form.careNotes}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, careNotes: e.target.value }))
-                      }
-                      placeholder="Wash, dry, store — be specific to avoid damage returns."
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Fit guide
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={form.fitGuide}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, fitGuide: e.target.value }))
-                      }
-                      placeholder="Who it fits, model height/size, whether to size up or down…"
-                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2 rounded-xl border border-border/70 bg-secondary/20 p-3.5">
-                    <label className="flex items-start gap-2.5 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={form.includeSizeChart}
-                        onChange={(e) =>
-                          setForm((f) => ({
-                            ...f,
-                            includeSizeChart: e.target.checked,
-                          }))
-                        }
-                        className="mt-1 accent-emerald-700"
-                      />
-                      <span>
-                        <span className="font-medium text-primary">
-                          Include EU / UK / US size chart
-                        </span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground">
-                          Recommended for apparel. Shows a standard conversion
-                          table on the product page.
-                        </span>
-                      </span>
-                    </label>
-                    {form.includeSizeChart && (
-                      <input
-                        value={form.sizeChartNote}
-                        onChange={(e) =>
-                          setForm((f) => ({
-                            ...f,
-                            sizeChartNote: e.target.value,
-                          }))
-                        }
-                        placeholder="Size note: e.g. True to size — size up for a relaxed fit"
-                        className="mt-3 w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                      />
-                    )}
-                  </div>
-                    </>
-                  )}
-                  <div className="flex flex-wrap gap-2 sm:col-span-2">
-                    <Button type="submit" className="gap-1.5">
-                      <Leaf className="size-4" />
-                      {editingId
-                        ? "Save changes"
-                        : form.listingType === "service"
-                          ? "List service"
-                          : form.listingType === "rental"
-                            ? "List hire item"
-                            : "List product"}
-                    </Button>
-                    <Button type="button" variant="outline" onClick={closePanel}>
-                      Cancel
-                    </Button>
-                  </div>
-                </form>
+                  onCancel={closePanel}
+                  addTagFromInput={addTagFromInput}
+                  removeTag={removeTag}
+                  defaultCategoryFor={defaultCategoryFor}
+                />
               </CardContent>
             </Card>
           )}
