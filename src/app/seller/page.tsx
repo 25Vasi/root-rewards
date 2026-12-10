@@ -59,6 +59,8 @@ import type {
 import {
   PRODUCT_CATEGORIES,
   defaultCategoryFor,
+  isApparelCategory,
+  isVehicleCategory,
   listingTypeLabel,
 } from "@/lib/listing-categories";
 import { resolveListingHeroImage } from "@/lib/listing-photo-validation";
@@ -1102,6 +1104,9 @@ function SellerPageInner() {
       : undefined;
     const isService = form.listingType === "service";
     const isRental = form.listingType === "rental";
+    const isProduct = form.listingType === "product";
+    const vehicleListing = isProduct && isVehicleCategory(form.category);
+    const apparelListing = isProduct && isApparelCategory(form.category);
     const uploadedUrls = listingPhotos.map((p) => p.previewUrl);
     const heroImage = resolveListingHeroImage({
       uploadedUrls,
@@ -1124,20 +1129,13 @@ function SellerPageInner() {
       stock: Math.max(0, Number(form.stock) || 0),
       materials: form.materials.trim() || undefined,
       madeIn: form.madeIn.trim() || undefined,
-      careNotes:
-        isService || isRental
-          ? undefined
-          : form.careNotes.trim() || undefined,
-      fitGuide:
-        isService || isRental
-          ? undefined
-          : form.fitGuide.trim() || undefined,
-      dimensions:
-        isService || isRental
-          ? undefined
-          : form.dimensions.trim() || undefined,
+      careNotes: isProduct ? form.careNotes.trim() || undefined : undefined,
+      fitGuide: apparelListing
+        ? form.fitGuide.trim() || undefined
+        : undefined,
+      dimensions: isProduct ? form.dimensions.trim() || undefined : undefined,
       sizeChart:
-        !isService && !isRental && form.includeSizeChart
+        apparelListing && form.includeSizeChart
           ? apparelSizeChart(form.sizeChartNote.trim() || undefined)
           : undefined,
       duration: isService ? form.duration.trim() || undefined : undefined,
@@ -1151,22 +1149,17 @@ function SellerPageInner() {
       // so older URL-only listings keep working when sellers edit without re-upload.
       imageUrl: heroImage,
       gallery: galleryFromPhotos,
-      vehicleMake:
-        isService || isRental
-          ? undefined
-          : form.vehicleMake.trim() || undefined,
-      vehicleModel:
-        isService || isRental
-          ? undefined
-          : form.vehicleModel.trim() || undefined,
-      vehicleYear:
-        isService || isRental
-          ? undefined
-          : form.vehicleYear.trim() || undefined,
-      oemNote:
-        isService || isRental
-          ? undefined
-          : form.oemNote.trim() || undefined,
+      // Vehicle fitment only for Parts (and similar) — clear when category changes away.
+      vehicleMake: vehicleListing
+        ? form.vehicleMake.trim() || undefined
+        : undefined,
+      vehicleModel: vehicleListing
+        ? form.vehicleModel.trim() || undefined
+        : undefined,
+      vehicleYear: vehicleListing
+        ? form.vehicleYear.trim() || undefined
+        : undefined,
+      oemNote: vehicleListing ? form.oemNote.trim() || undefined : undefined,
       status: "pending",
       views: 0,
       sales: 0,

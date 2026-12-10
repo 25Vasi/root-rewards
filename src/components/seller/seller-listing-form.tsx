@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, Leaf, Tags, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   SellerListingPhotoUpload,
@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import {
   categoriesForListingType,
   DELIVERY_MODE_LABELS,
+  isApparelCategory,
+  isVehicleCategory,
 } from "@/lib/listing-categories";
 import { resolveListingHeroImage } from "@/lib/listing-photo-validation";
 import type { ListingType, ServiceDeliveryMode } from "@/types";
@@ -44,6 +46,22 @@ export type SellerListingFormState = {
   vehicleYear: string;
   oemNote: string;
 };
+
+type VehicleFieldStash = {
+  vehicleMake: string;
+  vehicleModel: string;
+  vehicleYear: string;
+  oemNote: string;
+};
+
+function emptyVehicleFields(): VehicleFieldStash {
+  return {
+    vehicleMake: "",
+    vehicleModel: "",
+    vehicleYear: "",
+    oemNote: "",
+  };
+}
 
 function FieldLabel({
   children,
@@ -83,6 +101,14 @@ function FieldHint({ children }: { children: React.ReactNode }) {
   );
 }
 
+function SectionHeading({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="sm:col-span-2 text-xs font-semibold uppercase tracking-wide text-primary/80">
+      {children}
+    </p>
+  );
+}
+
 const inputClass =
   "w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm";
 
@@ -116,6 +142,13 @@ export function SellerListingForm({
   submitting = false,
 }: SellerListingFormProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const vehicleStashRef = useRef<VehicleFieldStash | null>(null);
+
+  const showVehicleFields =
+    form.listingType === "product" && isVehicleCategory(form.category);
+  const showApparelFields =
+    form.listingType === "product" && isApparelCategory(form.category);
+  const showProductDetails = form.listingType === "product";
 
   const previewImage = useMemo(
     () =>
@@ -134,8 +167,78 @@ export function SellerListingForm({
         ? "List hire item"
         : "List product";
 
+  function applyCategoryChange(nextCategory: string) {
+    setForm((f) => {
+      const wasVehicle =
+        f.listingType === "product" && isVehicleCategory(f.category);
+      const willBeVehicle =
+        f.listingType === "product" && isVehicleCategory(nextCategory);
+
+      let vehiclePatch: Partial<SellerListingFormState> = {};
+      if (wasVehicle && !willBeVehicle) {
+        vehicleStashRef.current = {
+          vehicleMake: f.vehicleMake,
+          vehicleModel: f.vehicleModel,
+          vehicleYear: f.vehicleYear,
+          oemNote: f.oemNote,
+        };
+        vehiclePatch = emptyVehicleFields();
+      } else if (!wasVehicle && willBeVehicle && vehicleStashRef.current) {
+        vehiclePatch = { ...vehicleStashRef.current };
+      }
+
+      return {
+        ...f,
+        category: nextCategory,
+        ...vehiclePatch,
+        includeSizeChart:
+          f.listingType === "product" && isApparelCategory(nextCategory)
+            ? true
+            : f.listingType === "product" && !isApparelCategory(nextCategory)
+              ? false
+              : f.includeSizeChart,
+      };
+    });
+  }
+
+  function applyListingTypeChange(nextType: ListingType) {
+    setForm((f) => {
+      const nextCategory = defaultCategoryFor(nextType);
+      const wasVehicle =
+        f.listingType === "product" && isVehicleCategory(f.category);
+      const willBeVehicle =
+        nextType === "product" && isVehicleCategory(nextCategory);
+
+      let vehiclePatch: Partial<SellerListingFormState> = {};
+      if (wasVehicle && !willBeVehicle) {
+        vehicleStashRef.current = {
+          vehicleMake: f.vehicleMake,
+          vehicleModel: f.vehicleModel,
+          vehicleYear: f.vehicleYear,
+          oemNote: f.oemNote,
+        };
+        vehiclePatch = emptyVehicleFields();
+      } else if (!wasVehicle && willBeVehicle && vehicleStashRef.current) {
+        vehiclePatch = { ...vehicleStashRef.current };
+      } else if (nextType !== "product") {
+        vehiclePatch = emptyVehicleFields();
+      }
+
+      return {
+        ...f,
+        listingType: nextType,
+        category: nextCategory,
+        ...vehiclePatch,
+        includeSizeChart: false,
+        stock: nextType === "product" ? f.stock || "25" : "1",
+      };
+    });
+  }
+
   return (
     <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
+      <SectionHeading>Essentials</SectionHeading>
+
       <fieldset className="sm:col-span-2">
         <legend className="mb-2 text-sm font-medium text-foreground">
           Listing type
@@ -177,16 +280,7 @@ export function SellerListingForm({
                 name="listingType"
                 value={opt.value}
                 checked={form.listingType === opt.value}
-                onChange={() =>
-                  setForm((f) => ({
-                    ...f,
-                    listingType: opt.value,
-                    category: defaultCategoryFor(opt.value),
-                    includeSizeChart: false,
-                    stock:
-                      opt.value === "product" ? f.stock || "25" : "1",
-                  }))
-                }
+                onChange={() => applyListingTypeChange(opt.value)}
                 className="sr-only"
               />
               <span className="block font-medium">{opt.label}</span>
@@ -212,7 +306,9 @@ export function SellerListingForm({
               ? "e.g. Solo Founder Legal Hour"
               : form.listingType === "rental"
                 ? "e.g. Family Tent Weekend Hire"
-                : "e.g. Bamboo Travel Cutlery Set"
+                : showVehicleFields
+                  ? "e.g. Brake Pad Set — Focus Mk3"
+                  : "e.g. Bamboo Travel Cutlery Set"
           }
           className={inputClass}
         />
@@ -225,17 +321,7 @@ export function SellerListingForm({
         <select
           id="listing-category"
           value={form.category}
-          onChange={(e) => {
-            const category = e.target.value;
-            setForm((f) => ({
-              ...f,
-              category,
-              includeSizeChart:
-                f.listingType === "product" && category === "Apparel"
-                  ? true
-                  : f.includeSizeChart,
-            }));
-          }}
+          onChange={(e) => applyCategoryChange(e.target.value)}
           className={inputClass}
         >
           {categoriesForListingType(form.listingType).map((c) => (
@@ -244,6 +330,11 @@ export function SellerListingForm({
             </option>
           ))}
         </select>
+        {showVehicleFields ? (
+          <FieldHint>
+            Parts listings can add vehicle make, model, year, and OEM below.
+          </FieldHint>
+        ) : null}
       </div>
 
       <div>
@@ -281,7 +372,9 @@ export function SellerListingForm({
           placeholder={
             form.listingType === "service"
               ? "What’s included, who it’s for, and how the session works."
-              : "Who it’s for, how it feels, what makes it last — rich detail reduces returns."
+              : showVehicleFields
+                ? "Fitment notes, condition, and what’s in the box."
+                : "Who it’s for, how it feels, what makes it last — rich detail reduces returns."
           }
           className={inputClass}
         />
@@ -304,30 +397,6 @@ export function SellerListingForm({
       </div>
 
       <div className="sm:col-span-2">
-        <FieldLabel htmlFor="listing-image-url" optional>
-          Image URL
-        </FieldLabel>
-        <input
-          id="listing-image-url"
-          type="text"
-          inputMode="url"
-          value={form.imageUrl}
-          onChange={(e) =>
-            setForm((f) => ({
-              ...f,
-              imageUrl: e.target.value,
-            }))
-          }
-          placeholder="https://… — secondary if you prefer a link instead of upload"
-          className={inputClass}
-        />
-        <FieldHint>
-          Optional fallback when you don’t upload a file. Uploaded photos take
-          priority for the Marketplace card.
-        </FieldHint>
-      </div>
-
-      <div className="sm:col-span-2">
         <button
           type="button"
           onClick={() => setMoreOpen((o) => !o)}
@@ -344,10 +413,19 @@ export function SellerListingForm({
             }`}
           />
         </button>
+        {!moreOpen ? (
+          <FieldHint>
+            Subtitle, tags, materials, origin, care
+            {showVehicleFields ? ", vehicle fitment" : ""}
+            {showApparelFields ? ", sizing" : ""} — add only what helps buyers.
+          </FieldHint>
+        ) : null}
       </div>
 
       {moreOpen ? (
         <>
+          <SectionHeading>Details</SectionHeading>
+
           <div className="sm:col-span-2">
             <FieldLabel htmlFor="listing-subtitle" optional>
               Subtitle
@@ -407,7 +485,9 @@ export function SellerListingForm({
                       ? "legal, remote, workshop…"
                       : form.listingType === "rental"
                         ? "camping, weekend, family…"
-                        : "bamboo, zero waste, organic…"
+                        : showVehicleFields
+                          ? "brake, focus, oem…"
+                          : "bamboo, zero waste, organic…"
                 }
                 className="min-w-[10rem] flex-1 bg-transparent px-1 py-0.5 text-sm outline-none"
               />
@@ -467,8 +547,33 @@ export function SellerListingForm({
             />
           </div>
 
-          {form.listingType === "product" && (
+          <div className="sm:col-span-2">
+            <FieldLabel htmlFor="listing-image-url" optional>
+              Image URL
+            </FieldLabel>
+            <input
+              id="listing-image-url"
+              type="text"
+              inputMode="url"
+              value={form.imageUrl}
+              onChange={(e) =>
+                setForm((f) => ({
+                  ...f,
+                  imageUrl: e.target.value,
+                }))
+              }
+              placeholder="https://… — secondary if you prefer a link instead of upload"
+              className={inputClass}
+            />
+            <FieldHint>
+              Optional fallback when you don’t upload a file. Uploaded photos
+              take priority for the Marketplace card.
+            </FieldHint>
+          </div>
+
+          {showVehicleFields ? (
             <>
+              <SectionHeading>Vehicle fitment</SectionHeading>
               <div>
                 <FieldLabel htmlFor="listing-vehicle-make" optional>
                   Vehicle make
@@ -542,10 +647,11 @@ export function SellerListingForm({
                 />
               </div>
             </>
-          )}
+          ) : null}
 
           {form.listingType === "service" && (
             <>
+              <SectionHeading>Service details</SectionHeading>
               <div>
                 <FieldLabel htmlFor="listing-duration" optional>
                   Duration
@@ -609,6 +715,7 @@ export function SellerListingForm({
 
           {form.listingType === "rental" && (
             <>
+              <SectionHeading>Hire details</SectionHeading>
               <div className="sm:col-span-2">
                 <FieldLabel htmlFor="listing-hire-period" optional>
                   Hire period
@@ -648,6 +755,12 @@ export function SellerListingForm({
             </>
           )}
 
+          <SectionHeading>
+            {form.listingType === "service" || form.listingType === "rental"
+              ? "What’s included"
+              : "Product details"}
+          </SectionHeading>
+
           <div className="sm:col-span-2">
             <FieldLabel htmlFor="listing-materials" optional>
               {form.listingType === "service" || form.listingType === "rental"
@@ -665,7 +778,9 @@ export function SellerListingForm({
                   ? "e.g. Written summary + checklist PDF"
                   : form.listingType === "rental"
                     ? "e.g. Tent, pegs, groundsheet, carry bag"
-                    : "e.g. 55% organic hemp / 45% organic cotton"
+                    : showVehicleFields
+                      ? "e.g. Ceramic compound · pair of pads"
+                      : "e.g. 55% organic hemp / 45% organic cotton"
               }
               className={inputClass}
             />
@@ -675,7 +790,7 @@ export function SellerListingForm({
             <FieldLabel htmlFor="listing-made-in" optional>
               {form.listingType === "service"
                 ? "Based in / coverage"
-                : "Made in"}
+                : "Made in / origin"}
             </FieldLabel>
             <input
               id="listing-made-in"
@@ -692,37 +807,47 @@ export function SellerListingForm({
             />
           </div>
 
-          {form.listingType === "product" && (
+          {showProductDetails ? (
+            <div>
+              <FieldLabel htmlFor="listing-dimensions" optional>
+                Dimensions / weight
+              </FieldLabel>
+              <input
+                id="listing-dimensions"
+                value={form.dimensions}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, dimensions: e.target.value }))
+                }
+                placeholder="e.g. 38 × 42 cm · 280 g"
+                className={inputClass}
+              />
+              <FieldHint>
+                Size and weight in one line — no separate weight field.
+              </FieldHint>
+            </div>
+          ) : null}
+
+          {showProductDetails ? (
+            <div className="sm:col-span-2">
+              <FieldLabel htmlFor="listing-care" optional>
+                Care instructions
+              </FieldLabel>
+              <textarea
+                id="listing-care"
+                rows={2}
+                value={form.careNotes}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, careNotes: e.target.value }))
+                }
+                placeholder="Wash, dry, store — be specific to avoid damage returns."
+                className={inputClass}
+              />
+            </div>
+          ) : null}
+
+          {showApparelFields ? (
             <>
-              <div>
-                <FieldLabel htmlFor="listing-dimensions" optional>
-                  Dimensions
-                </FieldLabel>
-                <input
-                  id="listing-dimensions"
-                  value={form.dimensions}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, dimensions: e.target.value }))
-                  }
-                  placeholder="e.g. 38 × 42 cm · 12 L"
-                  className={inputClass}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <FieldLabel htmlFor="listing-care" optional>
-                  Care instructions
-                </FieldLabel>
-                <textarea
-                  id="listing-care"
-                  rows={2}
-                  value={form.careNotes}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, careNotes: e.target.value }))
-                  }
-                  placeholder="Wash, dry, store — be specific to avoid damage returns."
-                  className={inputClass}
-                />
-              </div>
+              <SectionHeading>Sizing</SectionHeading>
               <div className="sm:col-span-2">
                 <FieldLabel htmlFor="listing-fit" optional>
                   Fit guide
@@ -779,7 +904,7 @@ export function SellerListingForm({
                 )}
               </div>
             </>
-          )}
+          ) : null}
         </>
       ) : null}
 
@@ -792,6 +917,11 @@ export function SellerListingForm({
         price={form.price}
         ecoScore={form.ecoScore}
         imageUrl={previewImage}
+        materials={form.materials}
+        madeIn={form.madeIn}
+        vehicleMake={showVehicleFields ? form.vehicleMake : undefined}
+        vehicleModel={showVehicleFields ? form.vehicleModel : undefined}
+        oemNote={showVehicleFields ? form.oemNote : undefined}
       />
 
       {submitError ? (

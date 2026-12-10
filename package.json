@@ -16,6 +16,7 @@
     "smoke:welcome-email": "node scripts/smoke-welcome-email.mjs",
     "test:offerings": "npx mocha tests/seller-application-offerings.test.mjs --timeout 10000",
     "test:listing-photos": "npx mocha tests/listing-photo-validation.test.mjs --timeout 10000",
+    "test:listing-categories": "npx mocha tests/listing-categories.test.mjs --timeout 10000",
     "test:seller-listings-admin": "npx mocha tests/seller-listings-admin-flow.test.mjs --timeout 10000",
     "test:rules": "firebase emulators:exec --only firestore \"npx mocha tests/shop-applications.rules.test.mjs --timeout 60000\"",
     "deploy:rules": "firebase deploy --only firestore:rules"

@@ -4,7 +4,10 @@ import { CalendarClock, Ruler, Shirt, Sparkles } from "lucide-react";
 import Link from "next/link";
 
 import { SizeGuideTable } from "@/components/product/size-guide-table";
-import { DELIVERY_MODE_LABELS } from "@/lib/listing-categories";
+import {
+  DELIVERY_MODE_LABELS,
+  isApparelCategory,
+} from "@/lib/listing-categories";
 import { STANDARD_SIZE_CHART, hasProductSpecs } from "@/lib/product-details";
 import type { ListingType, ServiceDeliveryMode, SizeChart } from "@/types";
 
@@ -20,11 +23,6 @@ export type ProductDetailsFields = {
   deliveryMode?: ServiceDeliveryMode;
   availabilityNote?: string;
 };
-
-function isApparelCategory(category?: string | null): boolean {
-  if (!category) return false;
-  return /apparel|clothing|wear|fashion/i.test(category);
-}
 
 export function ProductDetailsPanel({
   details,

@@ -23,6 +23,11 @@ export type SellerListingPreviewProps = {
   price: string;
   ecoScore: string;
   imageUrl?: string;
+  materials?: string;
+  madeIn?: string;
+  vehicleMake?: string;
+  vehicleModel?: string;
+  oemNote?: string;
 };
 
 /**
@@ -37,6 +42,11 @@ export function SellerListingPreview({
   price,
   ecoScore,
   imageUrl,
+  materials,
+  madeIn,
+  vehicleMake,
+  vehicleModel,
+  oemNote,
 }: SellerListingPreviewProps) {
   const title = name.trim() || "Your listing title";
   const blurb =
@@ -50,6 +60,33 @@ export function SellerListingPreview({
   const eco = Math.min(100, Math.max(0, Number(ecoScore) || 0));
   const isServiceOrHire =
     listingType === "service" || listingType === "rental";
+
+  const materialChip = materials?.trim();
+  const originChip = madeIn?.trim();
+  const fitment = [vehicleMake?.trim(), vehicleModel?.trim()]
+    .filter(Boolean)
+    .join(" ");
+  const oemChip = oemNote?.trim();
+
+  const detailChips = [
+    materialChip
+      ? {
+          key: "materials",
+          label:
+            materialChip.length > 28
+              ? `${materialChip.slice(0, 26)}…`
+              : materialChip,
+        }
+      : null,
+    originChip ? { key: "origin", label: originChip } : null,
+    fitment ? { key: "fitment", label: fitment } : null,
+    oemChip
+      ? {
+          key: "oem",
+          label: oemChip.length > 22 ? `OEM ${oemChip.slice(0, 18)}…` : `OEM ${oemChip}`,
+        }
+      : null,
+  ].filter(Boolean) as { key: string; label: string }[];
 
   return (
     <div className="sm:col-span-2">
@@ -95,6 +132,19 @@ export function SellerListingPreview({
               </Badge>
             ) : null}
           </div>
+          {detailChips.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {detailChips.slice(0, 3).map((chip) => (
+                <Badge
+                  key={chip.key}
+                  variant="outline"
+                  className="max-w-full truncate text-[11px] font-normal text-muted-foreground"
+                >
+                  {chip.label}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
           <div className="mt-1 flex items-center justify-between gap-2">
             <p className="font-heading text-lg font-semibold text-primary">
               {priceLabel}
