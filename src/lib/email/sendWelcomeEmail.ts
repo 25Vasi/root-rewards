@@ -26,7 +26,6 @@ export type WelcomeEmailResult =
 export type WelcomeSignupMethod =
   | "email_password"
   | "google"
-  | "auth_bootstrap"
   | "debug";
 
 /**

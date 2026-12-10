@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 
+import { isAdminUser } from "@/lib/admin";
 import {
   logWelcomeSkipped,
   sendWelcomeEmail,
   type WelcomeSignupMethod,
 } from "@/lib/email/sendWelcomeEmail";
+import {
+  getWelcomeEmailDedupeStatus,
+  markWelcomeEmailSentDurable,
+} from "@/lib/email/welcome-dedupe";
+import { verifyFirebaseIdToken } from "@/lib/firebase/admin";
 import { validateEmail, validateName } from "@/lib/validation";
 
 /** Resend needs Node (not Edge). Default in Next 15 App Router is nodejs. */
@@ -13,14 +19,27 @@ export const runtime = "nodejs";
 /**
  * Soft dedupe within one warm instance, keyed by Firebase uid only.
  * Never key by email — recreated accounts reuse email with a new uid and must
- * still receive a welcome. Durable dedupe is welcomeEmail* on the user profile.
+ * still receive a welcome. Durable dedupe is welcomeEmail* on the user profile
+ * (server-side Admin/REST write after first successful send).
  */
 const welcomedByUid = new Set<string>();
 
-function parseSignupMethod(raw: unknown): WelcomeSignupMethod {
+const ALLOWED_SIGNUP_METHODS = new Set<WelcomeSignupMethod>([
+  "email_password",
+  "google",
+]);
+
+function parseSignupMethod(raw: unknown): WelcomeSignupMethod | null {
   const v = String(raw ?? "").trim();
-  if (v === "email_password" || v === "google" || v === "debug") return v;
-  return "auth_bootstrap";
+  if (v === "email_password" || v === "google") return v;
+  return null;
+}
+
+function bearerToken(request: Request): string | null {
+  const header = request.headers.get("authorization")?.trim() || "";
+  if (!header.toLowerCase().startsWith("bearer ")) return null;
+  const token = header.slice(7).trim();
+  return token || null;
 }
 
 export async function POST(request: Request) {
@@ -71,6 +90,29 @@ export async function POST(request: Request) {
     template: "welcome",
   });
 
+  const idToken = bearerToken(request);
+  if (!idToken) {
+    logWelcomeSkipped("missing_id_token", {
+      userId: String(raw.userId ?? "").trim() || null,
+      to: String(raw.email ?? "").trim().toLowerCase() || null,
+    });
+    return NextResponse.json(
+      { error: "Authorization Bearer ID token is required." },
+      { status: 401 }
+    );
+  }
+
+  const verified = await verifyFirebaseIdToken(idToken);
+  if (!verified) {
+    logWelcomeSkipped("invalid_id_token", {
+      userId: String(raw.userId ?? "").trim() || null,
+    });
+    return NextResponse.json(
+      { error: "Invalid or expired ID token." },
+      { status: 401 }
+    );
+  }
+
   const emailResult = validateEmail(String(raw.email ?? ""));
   if (!emailResult.ok) {
     console.warn("[email] welcome rejected — invalid email", {
@@ -92,16 +134,76 @@ export async function POST(request: Request) {
     );
   }
 
+  // Body uid + email must match the verified token (never spoof recipient).
+  if (userId !== verified.uid) {
+    logWelcomeSkipped("uid_mismatch", {
+      userId,
+      tokenUid: verified.uid,
+      to: emailResult.value,
+    });
+    return NextResponse.json(
+      { error: "userId does not match authenticated user." },
+      { status: 403 }
+    );
+  }
+
+  const tokenEmail = verified.email?.trim().toLowerCase() || null;
+  if (!tokenEmail || tokenEmail !== emailResult.value) {
+    logWelcomeSkipped("email_mismatch", {
+      userId,
+      to: emailResult.value,
+      tokenEmail,
+    });
+    return NextResponse.json(
+      {
+        error:
+          "email does not match the authenticated user's verified ID token.",
+      },
+      { status: 403 }
+    );
+  }
+
+  const signupMethod = parseSignupMethod(raw.signupMethod);
+  if (!signupMethod || !ALLOWED_SIGNUP_METHODS.has(signupMethod)) {
+    logWelcomeSkipped("not_signup_path", {
+      userId,
+      to: emailResult.value,
+      signupMethod: String(raw.signupMethod ?? "") || null,
+    });
+    return NextResponse.json(
+      {
+        error:
+          "Welcome email is only allowed immediately after signup (email_password or google).",
+        skipped: true,
+        reason: "not_signup_path",
+      },
+      { status: 403 }
+    );
+  }
+
   const nameResult = validateName(String(raw.name ?? ""), {
     required: false,
     max: 80,
     label: "Name",
   });
 
-  const signupMethod = parseSignupMethod(raw.signupMethod);
   const dedupeKey = userId.toLowerCase();
-  // Signup email from the client body — never ADMIN_EMAIL / env override.
+  // Signup email from verified token — never ADMIN_EMAIL / env override.
   const to = emailResult.value;
+
+  if (isAdminUser(to)) {
+    logWelcomeSkipped("admin_email", {
+      userId: dedupeKey,
+      to,
+      signupMethod,
+    });
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      reason: "admin_email",
+    });
+  }
+
   console.info("[email] welcome dispatch", {
     userId: dedupeKey,
     to,
@@ -114,10 +216,28 @@ export async function POST(request: Request) {
       to,
       emailDomain: to.split("@")[1] ?? null,
     });
-    // Do not claim live/demo — client must not durable-mark without a send id.
     return NextResponse.json({
       ok: true,
       skipped: true,
+      reason: "warm_instance_soft_dedupe",
+    });
+  }
+
+  const durable = await getWelcomeEmailDedupeStatus(userId, idToken);
+  if (durable.alreadySent) {
+    welcomedByUid.add(dedupeKey);
+    logWelcomeSkipped("already_sent", {
+      userId: dedupeKey,
+      to,
+      backend: durable.backend,
+      sentAt: durable.welcomeEmailSentAt,
+      id: durable.welcomeEmailId,
+      mode: durable.welcomeEmailMode,
+    });
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      reason: "already_sent",
     });
   }
 
@@ -142,7 +262,39 @@ export async function POST(request: Request) {
   }
 
   if ("skipped" in result) {
-    return NextResponse.json({ ok: true, skipped: true });
+    logWelcomeSkipped(result.reason || "send_skipped", {
+      userId: dedupeKey,
+      to,
+    });
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      reason: result.reason,
+    });
+  }
+
+  const mark = await markWelcomeEmailSentDurable({
+    uid: userId,
+    welcomeEmailId: result.id,
+    welcomeEmailMode: result.mode,
+    idToken,
+  });
+  if (!mark.ok) {
+    console.warn("[email] welcome durable mark failed after send", {
+      userId: dedupeKey,
+      to,
+      mode: result.mode,
+      id: result.id,
+      backend: mark.backend,
+      error: mark.error ?? null,
+    });
+  } else if (mark.alreadySent) {
+    // Another writer won the race after our send — still treat as success.
+    logWelcomeSkipped("already_sent_after_send", {
+      userId: dedupeKey,
+      to,
+      backend: mark.backend,
+    });
   }
 
   welcomedByUid.add(dedupeKey);
@@ -152,6 +304,8 @@ export async function POST(request: Request) {
     signupMethod,
     mode: result.mode,
     id: result.id,
+    durableBackend: mark.backend,
+    durableMarked: mark.ok && !mark.alreadySent,
   });
   return NextResponse.json({
     ok: true,

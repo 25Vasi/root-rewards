@@ -31,6 +31,7 @@ import {
   ensureWelcomeEmailForAuthUser,
   upsertUserProfile,
 } from "@/lib/firebase/firestore";
+import { isAdminUser } from "@/lib/admin";
 import {
   getProfileOverrides,
   setProfileOverrides,
@@ -98,40 +99,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Never block the signed-in session on a hung Firestore write.
+      // Welcome is NOT triggered here — only register / first Google signup.
       let data: UserProfile | null = null;
-      let profileTimedOut = false;
       try {
         data = await Promise.race([
           ensureUserProfile(nextUser),
           new Promise<null>((resolve) =>
-            window.setTimeout(() => {
-              profileTimedOut = true;
-              resolve(null);
-            }, 4000)
+            window.setTimeout(() => resolve(null), 4000)
           ),
         ]);
       } catch (err) {
         console.warn("[auth] ensureUserProfile failed", err);
         data = null;
-      }
-
-      // If profile ensure timed out or returned null, still attempt welcome
-      // without blocking setUser. register/signInGoogle already await the
-      // primary send; this is a safety net for cold session restores.
-      // Do NOT await here — a hung fallback previously delayed setUser and
-      // raced AuthForm redirects before /api/email/welcome ran.
-      if ((!data || profileTimedOut) && nextUser.email) {
-        console.info("[auth] profile ensure incomplete — welcome fallback", {
-          uid: nextUser.uid,
-          to: nextUser.email,
-          timedOut: profileTimedOut,
-          hasProfile: Boolean(data),
-        });
-        void ensureWelcomeEmailForAuthUser(nextUser, "auth_bootstrap").catch(
-          (err) => {
-            console.warn("[email] welcome auth fallback failed", err);
-          }
-        );
       }
 
       const overrides = getProfileOverrides(nextUser.uid);
@@ -193,6 +172,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV ?? null,
       })}`
     );
+    // Admin accounts never get a welcome — skip the round-trip entirely.
+    if (isAdminUser(to)) {
+      console.info(
+        `[welcome-email] skipped ${JSON.stringify({
+          reason: "admin_email",
+          userId: cred.user.uid,
+          to,
+        })}`
+      );
+      return;
+    }
     // Await POST /api/email/welcome BEFORE AuthForm router.replace.
     // Never let Resend failure block signup completion.
     try {
@@ -210,19 +200,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const emailDomain = to?.includes("@")
       ? to.split("@")[1]?.toLowerCase()
       : null;
-    if (isNewUser) {
+    if (!isNewUser) {
+      // Returning Google sign-in / refresh path — never send welcome.
+      return;
+    }
+    console.info(
+      `[signup] created ${JSON.stringify({
+        userId: cred.user.uid,
+        to,
+        emailDomain,
+        signupMethod: "google",
+        VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV ?? null,
+      })}`
+    );
+    if (isAdminUser(to)) {
       console.info(
-        `[signup] created ${JSON.stringify({
+        `[welcome-email] skipped ${JSON.stringify({
+          reason: "admin_email",
           userId: cred.user.uid,
           to,
-          emailDomain,
-          signupMethod: "google",
-          VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV ?? null,
         })}`
       );
+      return;
     }
-    // Await welcome for new Google users; durable dedupe skips returning ones.
-    // Must finish before AuthForm navigates.
+    // First-time Google only — await before AuthForm navigates.
     try {
       await ensureWelcomeEmailForAuthUser(cred.user, "google");
     } catch (err) {

@@ -112,7 +112,7 @@ export async function sendWelcomeEmail(opts: {
     to: opts.to,
     name: opts.name,
     userId: opts.userId?.trim() || "unknown",
-    signupMethod: "auth_bootstrap",
+    signupMethod: "debug",
   });
   if (!result.ok) {
     return { ok: false, error: result.error };
