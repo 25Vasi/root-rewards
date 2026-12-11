@@ -8,13 +8,14 @@ import {
   buildShopsForAdmin,
   pendingOnAdminShops,
   summarizeAdminPendingQueue,
+  summarizeAdminShopCounts,
   watchShopApplications,
   type AdminShopApplication,
 } from "@/lib/admin-seller-shops";
 
 /**
- * Pending seller applications + listings from the same sources as
- * Admin → Sellers. Refreshes via `watchShopApplications` (poll, focus,
+ * Shops, shop counts and pending seller applications + listings from the
+ * same sources as Admin → Sellers (`buildShopsForAdmin`). Refreshes via `watchShopApplications` (poll, focus,
  * visibility, manual refresh) and seller-context updates.
  */
 export function useAdminPendingQueue(enabled = true) {
@@ -43,16 +44,19 @@ export function useAdminPendingQueue(enabled = true) {
     });
   }, [user, enabled]);
 
-  const queue = useMemo(() => {
-    const { shops } = buildShopsForAdmin(allSellers, shopApplications, {
-      studioFallback: ready,
-    });
-    return pendingOnAdminShops(shops);
-  }, [allSellers, shopApplications, ready]);
+  const shops = useMemo(
+    () =>
+      buildShopsForAdmin(allSellers, shopApplications, {
+        studioFallback: ready,
+      }).shops,
+    [allSellers, shopApplications, ready]
+  );
 
+  const queue = useMemo(() => pendingOnAdminShops(shops), [shops]);
   const summary = useMemo(() => summarizeAdminPendingQueue(queue), [queue]);
+  const shopCounts = useMemo(() => summarizeAdminShopCounts(shops), [shops]);
 
-  return { ready, queue, summary };
+  return { ready, shops, shopCounts, queue, summary };
 }
 
 export type AdminPendingQueueState = ReturnType<typeof useAdminPendingQueue>;
