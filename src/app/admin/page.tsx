@@ -47,7 +47,12 @@ import { AdminOrdersPanel } from "@/components/admin/admin-orders-panel";
 import { AdminOverviewPanel } from "@/components/admin/admin-overview-panel";
 import { AdminReportsPanel } from "@/components/admin/admin-reports-panel";
 import { AdminSellersPanel } from "@/components/admin/admin-sellers-panel";
+import { useAdminPendingQueue } from "@/components/admin/use-admin-pending-queue";
 import { isAdminUser } from "@/lib/admin";
+import {
+  parseAdminSellersView,
+  type AdminSellersView,
+} from "@/lib/admin-seller-shops";
 import {
   type AdminCatalogProduct,
   deleteAdminCatalogProduct,
@@ -248,6 +253,7 @@ export default function AdminDashboard() {
   const [tab, setTab] = useState<AdminTab>("overview");
   const [sellersPanelKey, setSellersPanelKey] = useState(0);
   const [sellersShopUid, setSellersShopUid] = useState<string | null>(null);
+  const [sellersView, setSellersView] = useState<AdminSellersView>("shops");
   const [products, setProducts] = useState<AdminCatalogProduct[]>([]);
   const [productsLoading, setProductsLoading] = useState(false);
   const [productSaveError, setProductSaveError] = useState<string | null>(null);
@@ -275,6 +281,8 @@ export default function AdminDashboard() {
   );
 
   const isAdmin = isAdminUser(user?.email);
+  const pending = useAdminPendingQueue(isAdmin);
+  const sellersPendingCount = pending.ready ? pending.summary.total : 0;
 
   async function refreshCatalogProducts() {
     setProductsLoading(true);
@@ -303,12 +311,14 @@ export default function AdminDashboard() {
     }
   }, [isAdmin, refreshSellers, refreshModeration]);
 
-  // Admin review emails link to /admin?tab=sellers&shop={applicationId}.
+  // Admin review emails link to /admin?tab=sellers&shop={applicationId};
+  // Overview deep links add &view=shops|listings.
   useEffect(() => {
     if (!isAdmin) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("tab") !== "sellers") return;
     setSellersShopUid(params.get("shop")?.trim() || null);
+    setSellersView(parseAdminSellersView(params.get("view")) ?? "shops");
     setSellersPanelKey((k) => k + 1);
     setTab("sellers");
   }, [isAdmin]);
@@ -717,7 +727,10 @@ export default function AdminDashboard() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
+              onClick={() => {
+                if (item.id === "sellers") setSellersView("shops");
+                setTab(item.id);
+              }}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors sm:px-3 ${
                 tab === item.id
                   ? "bg-primary/90 text-primary-foreground"
@@ -726,6 +739,18 @@ export default function AdminDashboard() {
             >
               <item.icon className="size-4" />
               <span className="max-sm:text-xs">{item.label}</span>
+              {item.id === "sellers" && sellersPendingCount > 0 ? (
+                <span
+                  aria-label={`${sellersPendingCount} waiting for approval`}
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                    tab === item.id
+                      ? "bg-cream/20 text-cream"
+                      : "bg-amber-100 text-amber-950"
+                  }`}
+                >
+                  {sellersPendingCount}
+                </span>
+              ) : null}
             </button>
           ))}
         </nav>
@@ -735,9 +760,11 @@ export default function AdminDashboard() {
         <AdminFirestoreOpsBanner />
         {tab === "overview" && (
           <AdminOverviewPanel
-            onNavigate={(t, shopUid) => {
+            pending={pending}
+            onNavigate={(t, shopUid, view) => {
               if (t === "sellers") {
                 setSellersShopUid(shopUid ?? null);
+                setSellersView(view ?? "shops");
                 setSellersPanelKey((k) => k + 1);
               }
               setTab(t);
@@ -1521,7 +1548,7 @@ export default function AdminDashboard() {
         {tab === "sellers" && (
           <AdminSellersPanel
             key={sellersPanelKey}
-            initialSubView="shops"
+            initialSubView={sellersView}
             initialShopUid={sellersShopUid}
           />
         )}

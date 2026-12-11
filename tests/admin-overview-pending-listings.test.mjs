@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { register } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -136,18 +137,159 @@ describe("Admin Overview pending listings alert", () => {
       "utf8"
     );
     assert.match(lib, /export function summarizePendingAdminListings/);
+    assert.match(lib, /export function summarizeAdminPendingQueue/);
     assert.match(lib, /waiting for approval/);
     assert.match(lib, /All caught up/);
+
+    const hook = readFileSync(
+      join(root, "src/components/admin/use-admin-pending-queue.ts"),
+      "utf8"
+    );
+    assert.match(hook, /watchShopApplications/);
+    assert.match(hook, /buildShopsForAdmin/);
+    assert.match(hook, /pendingOnAdminShops/);
+    assert.match(hook, /summarizeAdminPendingQueue/);
 
     const overview = readFileSync(
       join(root, "src/components/admin/admin-overview-panel.tsx"),
       "utf8"
     );
-    assert.match(overview, /summarizePendingAdminListings/);
-    assert.match(overview, /pendingOnAdminShops/);
-    assert.match(overview, /buildShopsForAdmin/);
     assert.match(overview, /Review on Sellers/);
-    assert.match(overview, /onNavigate\(\s*"sellers"/);
+    assert.match(overview, /Review application/);
+    assert.match(overview, /onNavigate\("sellers", null, "listings"\)/);
+    assert.match(overview, /onNavigate\("sellers", singlePendingShopUid, "shops"\)/);
+    assert.match(overview, /adminSellersHref\(\{ view: "listings" \}\)/);
     assert.match(overview, /emptyHeadline/);
+  });
+
+  it("source: admin page shares one pending queue, deep-links view, badges Sellers nav", () => {
+    const page = readFileSync(join(root, "src/app/admin/page.tsx"), "utf8");
+    assert.match(page, /useAdminPendingQueue\(isAdmin\)/);
+    assert.match(page, /pending=\{pending\}/);
+    assert.match(page, /parseAdminSellersView\(params\.get\("view"\)\)/);
+    assert.match(page, /initialSubView=\{sellersView\}/);
+    assert.match(page, /item\.id === "sellers" && sellersPendingCount > 0/);
+  });
+});
+
+describe("Admin Overview pending queue (real module)", () => {
+  let lib;
+  before(async () => {
+    register(new URL("./helpers/ts-alias-hooks.mjs", import.meta.url));
+    lib = await import("../src/lib/admin-seller-shops.ts");
+  });
+
+  const approvedShop = (uid, products = []) => ({
+    uid,
+    shopName: uid,
+    status: "approved",
+    products,
+  });
+  const pendingShop = (uid) => ({
+    uid,
+    shopName: uid,
+    status: "pending",
+    products: [],
+  });
+
+  it("pluralises seller applications and listings separately", () => {
+    const one = lib.summarizeAdminPendingQueue(
+      lib.pendingOnAdminShops([
+        pendingShop("moss"),
+        approvedShop("fern", [
+          { id: "p1", listingType: "product", status: "pending" },
+        ]),
+      ])
+    );
+    assert.equal(one.applications, 1);
+    assert.equal(
+      one.applicationsHeadline,
+      "1 seller application waiting for approval"
+    );
+    assert.equal(one.listings.headline, "1 listing waiting for approval");
+    assert.equal(one.total, 2);
+
+    const many = lib.summarizeAdminPendingQueue(
+      lib.pendingOnAdminShops([pendingShop("a"), pendingShop("b")])
+    );
+    assert.equal(
+      many.applicationsHeadline,
+      "2 seller applications waiting for approval"
+    );
+    assert.equal(many.listings.total, 0);
+    assert.equal(many.total, 2);
+  });
+
+  it("is calm and empty once nothing is pending (e.g. after approvals)", () => {
+    const waiting = lib.summarizeAdminPendingQueue(
+      lib.pendingOnAdminShops([
+        pendingShop("moss"),
+        approvedShop("fern", [
+          { id: "p1", listingType: "service", status: "pending" },
+        ]),
+      ])
+    );
+    assert.equal(waiting.total, 2);
+
+    const cleared = lib.summarizeAdminPendingQueue(
+      lib.pendingOnAdminShops([
+        approvedShop("moss"),
+        approvedShop("fern", [
+          { id: "p1", listingType: "service", status: "approved" },
+        ]),
+      ])
+    );
+    assert.equal(cleared.total, 0);
+    assert.equal(cleared.applicationsHeadline, null);
+    assert.match(cleared.emptyHeadline, /^All caught up/);
+  });
+
+  it("counts match buildShopsForAdmin + pendingOnAdminShops (Sellers sources)", () => {
+    const applications = [
+      {
+        id: "uid-new-shop",
+        shopName: "Bramble & Co",
+        sellerType: "business",
+        companyName: "Bramble Ltd",
+        servicesOffered: "",
+        email: "bramble@example.com",
+        status: "pending",
+        appliedAt: "2026-12-01T10:00:00.000Z",
+        listings: [],
+      },
+    ];
+    const local = [
+      approvedShop("uid-fern", [
+        { id: "p1", name: "Tote", listingType: "product", status: "pending" },
+        { id: "r1", name: "Bike", listingType: "rental", status: "pending" },
+      ]),
+    ];
+    const { shops } = lib.buildShopsForAdmin(local, applications, {
+      studioFallback: true,
+    });
+    const queue = lib.pendingOnAdminShops(shops);
+    const summary = lib.summarizeAdminPendingQueue(queue);
+    assert.equal(
+      summary.applications,
+      shops.filter((s) => s.status === "pending").length
+    );
+    assert.equal(summary.listings.total, queue.products.length);
+    assert.equal(summary.listings.total, 1);
+  });
+
+  it("builds Admin → Sellers deep links the admin page understands", () => {
+    assert.equal(lib.adminSellersHref(), "/admin?tab=sellers");
+    assert.equal(
+      lib.adminSellersHref({ view: "listings" }),
+      "/admin?tab=sellers&view=listings"
+    );
+    assert.equal(
+      lib.adminSellersHref({ view: "shops", shop: " moss " }),
+      "/admin?tab=sellers&view=shops&shop=moss"
+    );
+    assert.equal(lib.parseAdminSellersView("listings"), "listings");
+    assert.equal(lib.parseAdminSellersView("shops"), "shops");
+    assert.equal(lib.parseAdminSellersView("bogus"), null);
+    assert.equal(lib.parseAdminSellersView(null), null);
   });
 });
