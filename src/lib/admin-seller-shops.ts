@@ -521,6 +521,75 @@ export function buildShopsForAdmin(
   };
 }
 
+export type AdminShopCounts = {
+  /** Every row on Admin → Sellers (`buildShopsForAdmin`). */
+  total: number;
+  pending: number;
+  approved: number;
+  paused: number;
+  /** Seeded soft-launch demo shops (uid `demo-*`) included in `total`. */
+  demo: number;
+};
+
+export function isDemoShopUid(uid?: string | null) {
+  return (uid ?? "").trim().toLowerCase().startsWith("demo-");
+}
+
+/** Shop counts for Admin → Sellers and Overview — pass `buildShopsForAdmin().shops`. */
+export function summarizeAdminShopCounts(
+  shops: Pick<SellerProfile, "uid" | "status">[]
+): AdminShopCounts {
+  const counts: AdminShopCounts = {
+    total: shops.length,
+    pending: 0,
+    approved: 0,
+    paused: 0,
+    demo: 0,
+  };
+  for (const shop of shops) {
+    if (shop.status === "pending") counts.pending += 1;
+    else if (shop.status === "approved") counts.approved += 1;
+    else if (shop.status === "paused") counts.paused += 1;
+    if (isDemoShopUid(shop.uid)) counts.demo += 1;
+  }
+  return counts;
+}
+
+/**
+ * Distinct people admin can see: seller shops (excluding seeded demo shops)
+ * plus membership ledger rows. Keyed by email, falling back to uid / Stripe
+ * customer id, so one person with a shop and a membership counts once.
+ */
+export function countKnownAccounts(
+  shops: Pick<SellerProfile, "uid" | "email">[],
+  members: { email?: string | null; stripeCustomerId?: string | null }[]
+): number {
+  const keys = new Set<string>();
+  const uidOnly = new Set<string>();
+  const emailUids = new Set<string>();
+  for (const shop of shops) {
+    if (isDemoShopUid(shop.uid)) continue;
+    const email = emailKey(shop.email);
+    const uid = idKey(shop.uid);
+    if (email) {
+      keys.add(`email:${email}`);
+      if (uid) emailUids.add(uid);
+    } else if (uid) {
+      uidOnly.add(uid);
+    }
+  }
+  for (const uid of uidOnly) {
+    if (!emailUids.has(uid)) keys.add(`uid:${uid}`);
+  }
+  for (const member of members) {
+    const email = emailKey(member.email);
+    const customer = idKey(member.stripeCustomerId);
+    if (email) keys.add(`email:${email}`);
+    else if (customer) keys.add(`stripe:${customer}`);
+  }
+  return keys.size;
+}
+
 export type AdminPendingProduct = {
   seller: SellerProfile;
   product: SellerProduct;

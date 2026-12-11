@@ -52,6 +52,7 @@ import {
   isLeaValleyCycleHireShop,
   pendingOnAdminShops,
   refreshShopApplicationsNow,
+  summarizeAdminShopCounts,
   watchShopApplications,
   type AdminShopApplication,
 } from "@/lib/admin-seller-shops";
@@ -810,13 +811,10 @@ export function AdminSellersPanel({
       });
   }
 
-  const shopCounts = useMemo(() => {
-    const total = shopsForAdmin.length;
-    const pending = shopsForAdmin.filter((s) => s.status === "pending").length;
-    const approved = shopsForAdmin.filter((s) => s.status === "approved").length;
-    const paused = shopsForAdmin.filter((s) => s.status === "paused").length;
-    return { total, pending, approved, paused };
-  }, [shopsForAdmin]);
+  const shopCounts = useMemo(
+    () => summarizeAdminShopCounts(shopsForAdmin),
+    [shopsForAdmin]
+  );
 
   // Prefer shopsForAdmin so Firestore application.listings (cross-device
   // Seller Hub submits) appear in the Listings tab — not localStorage alone.

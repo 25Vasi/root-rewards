@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BarChart3,
   CheckCircle2,
   Download,
   Flag,
@@ -28,6 +29,7 @@ import { useModeration } from "@/contexts/moderation-context";
 import { cn } from "@/lib/utils";
 import {
   adminSellersHref,
+  countKnownAccounts,
   type AdminSellersView,
 } from "@/lib/admin-seller-shops";
 import { ADMIN_EXPORT_CURRENCY } from "@/lib/admin-csv";
@@ -40,13 +42,14 @@ import {
   countActiveAdminMembers,
   loadAdminMembers,
   subscribeAdminMembers,
+  type AdminMemberRecord,
 } from "@/lib/admin-members-ledger";
 import {
   loadAdminCauseContributions,
   subscribeAdminCauses,
   sumAdminCausesThisMonth,
 } from "@/lib/admin-causes-ledger";
-import { loadAllSellers, SELLERS_STORAGE_KEY } from "@/lib/seller-storage";
+import { SELLERS_STORAGE_KEY } from "@/lib/seller-storage";
 import { readLeaValleyShopForAdmin } from "@/lib/lea-valley-admin";
 
 function StatTile({
@@ -149,46 +152,37 @@ export function AdminOverviewPanel({
   const { openReports } = useModeration();
   const {
     ready: applicationsReady,
+    shops,
+    shopCounts,
     queue: pendingQueue,
     summary: pendingSummary,
   } = pending;
   const [memberCount, setMemberCount] = useState(0);
+  const [members, setMembers] = useState<AdminMemberRecord[]>([]);
   const [causesMonth, setCausesMonth] = useState(0);
-  const [knownAccounts, setKnownAccounts] = useState(0);
-  const [storeStats, setStoreStats] = useState({
-    total: 0,
-    pending: 0,
-    approved: 0,
-    paused: 0,
-  });
   const [pendingHires, setPendingHires] = useState(0);
   const [leaShopUid, setLeaShopUid] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
 
+  const knownAccounts = useMemo(
+    () => countKnownAccounts(shops, members),
+    [shops, members]
+  );
+  // Until Firestore applications load, shops are local-only and would undercount.
+  const storesValue = applicationsReady ? String(shopCounts.total) : "…";
+  const accountsValue = applicationsReady ? String(knownAccounts) : "…";
+  const storesHint = [
+    `${shopCounts.pending} awaiting`,
+    `${pendingQueue.products.length} listings in review`,
+    `${shopCounts.approved} approved`,
+    `${shopCounts.paused} paused`,
+    ...(shopCounts.demo > 0 ? [`${shopCounts.demo} demo`] : []),
+  ].join(" · ");
+
   const refresh = () => {
     setMemberCount(countActiveAdminMembers());
+    setMembers(loadAdminMembers());
     setCausesMonth(sumAdminCausesThisMonth());
-    let sellers: { status?: string; email?: string; shopName?: string; tradingName?: string; uid?: string; products?: { listingType?: string; status?: string }[] }[] = [];
-    try {
-      sellers = Object.values(loadAllSellers());
-    } catch (err) {
-      console.warn("[admin] Overview seller read failed", err);
-    }
-    const members = loadAdminMembers();
-    const emails = new Set<string>();
-    for (const s of sellers) {
-      if (s.email?.trim()) emails.add(s.email.trim().toLowerCase());
-    }
-    for (const m of members) {
-      if (m.email?.trim()) emails.add(m.email.trim().toLowerCase());
-    }
-    setKnownAccounts(emails.size);
-    setStoreStats({
-      total: sellers.length,
-      pending: sellers.filter((s) => s.status === "pending").length,
-      approved: sellers.filter((s) => s.status === "approved").length,
-      paused: sellers.filter((s) => s.status === "paused").length,
-    });
     try {
       const lea = readLeaValleyShopForAdmin();
       setPendingHires(lea.pendingHires);
@@ -232,7 +226,7 @@ export function AdminOverviewPanel({
           id: "sellers" as const,
           label: "Stores",
           description: "Seller shops table",
-          count: storeStats.total,
+          count: shopCounts.total,
         },
         {
           id: "reports" as const,
@@ -253,7 +247,7 @@ export function AdminOverviewPanel({
           count: loadAdminCauseContributions().length,
         },
       ] as const,
-    [openReports.length, memberCount, storeStats.total]
+    [openReports.length, memberCount, shopCounts.total]
   );
 
   return (
@@ -386,16 +380,16 @@ export function AdminOverviewPanel({
             <StatTile
               icon={Store}
               label="Stores"
-              value={String(storeStats.total)}
-              hint={`${pendingQueue.shops.length} awaiting · ${pendingQueue.products.length} in review · ${storeStats.approved} approved · ${storeStats.paused} paused`}
+              value={storesValue}
+              hint={storesHint}
             />
           </button>
         ) : (
           <StatTile
             icon={Store}
             label="Stores"
-            value={String(storeStats.total)}
-            hint={`${pendingQueue.shops.length} awaiting · ${pendingQueue.products.length} in review · ${storeStats.approved} approved · ${storeStats.paused} paused`}
+            value={storesValue}
+            hint={storesHint}
           />
         )}
         <button
@@ -413,8 +407,8 @@ export function AdminOverviewPanel({
         <StatTile
           icon={Users}
           label="Known accounts"
-          value={String(knownAccounts)}
-          hint="Firebase accounts visible to admin"
+          value={accountsValue}
+          hint="Unique sellers + members (by email, demo shops excluded)"
         />
         <StatTile
           icon={HeartHandshake}
@@ -435,6 +429,30 @@ export function AdminOverviewPanel({
           hint={`Donate + checkout · ${ADMIN_EXPORT_CURRENCY}`}
         />
       </div>
+
+      <section aria-labelledby="admin-overview-analytics" className="space-y-3">
+        <h3
+          id="admin-overview-analytics"
+          className="font-heading text-lg font-semibold text-primary"
+        >
+          Analytics
+        </h3>
+        <Card className="border-dashed border-border/80 bg-muted/20">
+          <CardContent className="flex items-start gap-3 p-4 sm:p-5">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <BarChart3 className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-medium text-primary">
+                Visitor analytics coming soon
+              </p>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                Site-wide visitors and page views are not tracked yet.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
 
       <Card className="border-primary/15">
         <CardHeader className="pb-3">
