@@ -22,7 +22,8 @@
     "test:admin-overview-pending": "npx mocha tests/admin-overview-pending-listings.test.mjs --timeout 10000",
     "test:shop-modal-dedupe-images": "npx mocha tests/shop-modal-dedupe-images.test.mjs --timeout 10000",
     "test:rules": "firebase emulators:exec --only firestore \"npx mocha tests/shop-applications.rules.test.mjs --timeout 60000\"",
-    "deploy:rules": "firebase deploy --only firestore:rules"
+    "deploy:rules": "firebase deploy --only firestore:rules",
+    "test:emails": "npx mocha tests/transactional-emails.test.mjs --timeout 10000"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

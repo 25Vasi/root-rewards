@@ -984,6 +984,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
             servicesOffered: profile.servicesOffered ?? null,
             applicationId: user.uid,
             slug: profile.slug,
+            idToken: await user.getIdToken(),
           });
           if (!mail.ok) {
             console.warn("[email] seller-application failed", {

@@ -11,9 +11,16 @@ import {
   SELLER_APPROVED_TEMPLATE,
 } from "@/lib/email/kinds";
 import {
+  shouldNotifyAdminOfApplication,
+  shouldNotifyAdminOfListing,
+} from "@/lib/email/admin-review";
+import {
+  sendAdminListingReviewNotification,
+  sendAdminSellerApplicationNotification,
   sendProductLiveEmail,
   sendSellerApplicationReceivedEmail,
   sendSellerApprovedEmail,
+  type AdminNotificationResult,
 } from "@/lib/email/messages";
 import { verifyFirebaseIdToken } from "@/lib/firebase/admin";
 import { buildProductLiveListingUrl } from "@/lib/product-live-url";
@@ -188,6 +195,22 @@ function parseListingBody(
       ? { madeIn: listingRaw.madeIn.trim() }
       : {}),
   };
+}
+
+/** Admin alerts must never fail or slow a seller's save beyond one send attempt. */
+async function notifyAdminSafely(
+  send: () => Promise<AdminNotificationResult>
+): Promise<boolean> {
+  try {
+    const result = await send();
+    return result.ok && !("skipped" in result);
+  } catch (err) {
+    console.warn(
+      "[email] admin-review failed",
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  }
 }
 
 function bearerToken(request: Request): string | null {
@@ -473,11 +496,36 @@ export async function POST(request: Request) {
       status: save.listing.status,
       backend: save.backend,
     });
+
+    let adminNotified = false;
+    if (
+      shouldNotifyAdminOfListing({
+        priorExists: Boolean(prior),
+        status: save.listing.status,
+      })
+    ) {
+      adminNotified = await notifyAdminSafely(() =>
+        sendAdminListingReviewNotification({
+          applicationId: save.application!.id,
+          shopName: save.application!.shopName,
+          sellerEmail: save.application!.email || verified.email || null,
+          listingId: save.listing!.id,
+          listingName: save.listing!.name,
+          listingType: save.listing!.listingType,
+          category: save.listing!.category,
+          price: save.listing!.price,
+          description: save.listing!.description ?? null,
+          imageUrl: save.listing!.imageUrl ?? null,
+        })
+      );
+    }
+
     return NextResponse.json(
       {
         listing: save.listing,
         applicationId: save.application.id,
         backend: save.backend,
+        adminNotified,
       },
       { headers: noStore }
     );
@@ -626,6 +674,7 @@ export async function POST(request: Request) {
         shopName: saved.shopName,
         sellerType: saved.sellerType,
         servicesOffered: saved.servicesOffered || null,
+        appliedAt: saved.appliedAt,
       });
       if (mail.ok) {
         receivedEmailSent = true;
@@ -672,12 +721,35 @@ export async function POST(request: Request) {
     });
   }
 
+  let adminNotified = false;
+  if (
+    !isStudioProduct &&
+    shouldNotifyAdminOfApplication({
+      existed: save.existed,
+      status: saved.status,
+    })
+  ) {
+    adminNotified = await notifyAdminSafely(() =>
+      sendAdminSellerApplicationNotification({
+        applicationId: saved.id,
+        shopName: saved.shopName,
+        applicantName: name || null,
+        applicantEmail: saved.email || verified.email || null,
+        sellerType: saved.sellerType,
+        companyName: saved.companyName,
+        servicesOffered: saved.servicesOffered || null,
+        appliedAt: saved.appliedAt,
+      })
+    );
+  }
+
   return NextResponse.json(
     {
       application: saved,
       receivedEmailSent,
       receivedEmailId,
       receivedEmailMode,
+      adminNotified,
       configured: isEmailConfigured(),
       backend: save.backend,
       existed: Boolean(save.existed),
@@ -989,6 +1061,9 @@ export async function PATCH(request: Request) {
           shopName,
           productUrl,
           sellerHubUrl,
+          listingType: save.listing.listingType,
+          price: save.listing.price,
+          imageUrl: save.listing.imageUrl ?? null,
         });
         if (!mail.ok) {
           console.info("[email] product-live failed", {

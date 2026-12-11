@@ -721,6 +721,7 @@ export function AdminSellersPanel({
       const claimKey = data.id || applicationId || uid;
       if (
         !to ||
+        !idToken ||
         data.approvalEmailSent ||
         approvalEmailClaimed.current.has(claimKey)
       ) {
@@ -734,6 +735,7 @@ export function AdminSellersPanel({
         applicationId: data.id || applicationId,
         slug,
         adminEmail,
+        idToken,
       });
       if (!mail.ok) {
         console.warn("[admin] Seller approval email failed", {

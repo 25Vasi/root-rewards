@@ -21,6 +21,23 @@ export const SELLER_APPROVED_SUBJECT =
 export const PRODUCT_LIVE_SUBJECT =
   "Your product is now live — Forest Buddies";
 
+export type LiveListingType = "product" | "service" | "rental";
+
+/** Seller-facing noun for a listing type (rental is shown as “hire”). */
+export function listingKindNoun(type: LiveListingType | undefined): string {
+  if (type === "service") return "service";
+  if (type === "rental") return "hire listing";
+  return "product";
+}
+
+export function productLiveSubject(type: LiveListingType | undefined): string {
+  return `Your ${listingKindNoun(type)} is now live — Forest Buddies`;
+}
+
+export const ADMIN_APPLICATION_REVIEW_TEMPLATE =
+  "admin_seller_application_review" as const;
+export const ADMIN_LISTING_REVIEW_TEMPLATE = "admin_listing_review" as const;
+
 export const SUPPORT_EMAIL = "support@forestbuddies.com";
 
 export type SellerEmailKind =

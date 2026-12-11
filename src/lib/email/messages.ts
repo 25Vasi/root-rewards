@@ -9,7 +9,18 @@ import {
 } from "@/lib/causes";
 import { getAppUrlForEmail, type EmailSendResult } from "@/lib/email/config";
 import {
+  adminApplicationDedupeKey,
+  adminListingDedupeKey,
+  adminSellersReviewUrl,
+  claimAdminNotification,
+  releaseAdminNotification,
+  resolveAdminNotificationRecipient,
+} from "@/lib/email/admin-review";
+import {
+  ADMIN_APPLICATION_REVIEW_TEMPLATE,
+  ADMIN_LISTING_REVIEW_TEMPLATE,
   assertSellerSubjectNotWelcome,
+  type LiveListingType,
   PRODUCT_LIVE_TEMPLATE,
   SELLER_APPLICATION_TEMPLATE,
   SELLER_APPROVED_TEMPLATE,
@@ -24,10 +35,14 @@ import {
   hireRequestDecisionEmailHtml,
   membershipSuccessEmailHtml,
   orderConfirmationEmailHtml,
+} from "@/lib/email/templates";
+import {
+  adminListingReviewEmailHtml,
+  adminSellerApplicationReviewEmailHtml,
   productLiveEmailHtml,
   sellerApplicationReceivedEmailHtml,
   sellerApprovedEmailHtml,
-} from "@/lib/email/templates";
+} from "@/lib/email/seller-templates";
 import type { ConfirmedOrder } from "@/lib/stripe/orders";
 
 /** Stripe cause line items use Support:/Impact: names — not physical SKUs. */
@@ -214,12 +229,14 @@ export async function sendSellerApplicationReceivedEmail(opts: {
   shopName: string;
   sellerType: "individual" | "business";
   servicesOffered?: string | null;
+  appliedAt?: string | null;
 }): Promise<EmailSendResult> {
   const content = sellerApplicationReceivedEmailHtml({
     name: opts.name,
     shopName: opts.shopName,
     sellerType: opts.sellerType,
     servicesOffered: opts.servicesOffered,
+    appliedAt: opts.appliedAt,
   });
   const subjectGuard = assertSellerSubjectNotWelcome(
     "seller_application",
@@ -285,6 +302,9 @@ export async function sendProductLiveEmail(opts: {
   shopName: string;
   productUrl: string;
   sellerHubUrl: string;
+  listingType?: LiveListingType;
+  price?: number | null;
+  imageUrl?: string | null;
 }): Promise<EmailSendResult> {
   const content = productLiveEmailHtml({
     name: opts.name,
@@ -292,6 +312,9 @@ export async function sendProductLiveEmail(opts: {
     shopName: opts.shopName,
     productUrl: opts.productUrl,
     sellerHubUrl: opts.sellerHubUrl,
+    listingType: opts.listingType,
+    price: opts.price,
+    imageUrl: opts.imageUrl,
   });
   const subjectGuard = assertSellerSubjectNotWelcome(
     "product_live",
@@ -313,6 +336,111 @@ export async function sendProductLiveEmail(opts: {
     kind: "product_live",
     template: PRODUCT_LIVE_TEMPLATE,
     replyTo: SUPPORT_EMAIL,
+  });
+}
+
+export type AdminNotificationResult =
+  | EmailSendResult
+  | { ok: true; skipped: true; reason: string };
+
+function validReplyTo(email: string | null | undefined): string | undefined {
+  const value = (email ?? "").trim().toLowerCase();
+  return value.includes("@") && !/[\r\n]/.test(value) ? value : undefined;
+}
+
+async function sendAdminNotification(opts: {
+  dedupeKey: string;
+  template: string;
+  content: { subject: string; html: string; text: string };
+  replyTo?: string;
+  meta: Record<string, unknown>;
+}): Promise<AdminNotificationResult> {
+  const to = resolveAdminNotificationRecipient();
+  if (!claimAdminNotification(opts.dedupeKey)) {
+    console.info("[email] admin-review skipped", {
+      template: opts.template,
+      reason: "already_claimed",
+      ...opts.meta,
+    });
+    return { ok: true, skipped: true, reason: "already_claimed" };
+  }
+  console.info("[email] admin-review attempt", {
+    template: opts.template,
+    to,
+    ...opts.meta,
+  });
+  const result = await sendTransactionalEmail({
+    to,
+    subject: opts.content.subject,
+    html: opts.content.html,
+    text: opts.content.text,
+    kind: "admin_review",
+    template: opts.template,
+    replyTo: opts.replyTo,
+  });
+  if (!result.ok) {
+    releaseAdminNotification(opts.dedupeKey);
+    console.warn("[email] admin-review failed", {
+      template: opts.template,
+      to,
+      error: result.error,
+      ...opts.meta,
+    });
+  } else {
+    console.info("[email] admin-review succeeded", {
+      template: opts.template,
+      to,
+      mode: result.mode,
+      id: result.id,
+      ...opts.meta,
+    });
+  }
+  return result;
+}
+
+/** Admin inbox alert for a brand-new seller application. Never sent to the applicant. */
+export async function sendAdminSellerApplicationNotification(opts: {
+  applicationId: string;
+  shopName: string;
+  applicantName?: string | null;
+  applicantEmail?: string | null;
+  sellerType?: string | null;
+  companyName?: string | null;
+  servicesOffered?: string | null;
+  appliedAt?: string | null;
+}): Promise<AdminNotificationResult> {
+  const reviewUrl = adminSellersReviewUrl(getAppUrlForEmail(), opts.applicationId);
+  const content = adminSellerApplicationReviewEmailHtml({ ...opts, reviewUrl });
+  return sendAdminNotification({
+    dedupeKey: adminApplicationDedupeKey(opts.applicationId, opts.appliedAt),
+    template: ADMIN_APPLICATION_REVIEW_TEMPLATE,
+    content,
+    replyTo: validReplyTo(opts.applicantEmail),
+    meta: { applicationId: opts.applicationId },
+  });
+}
+
+/** Admin inbox alert for a seller's brand-new listing awaiting approval. */
+export async function sendAdminListingReviewNotification(opts: {
+  applicationId: string;
+  shopName: string;
+  sellerEmail?: string | null;
+  listingId: string;
+  listingName: string;
+  listingType?: LiveListingType;
+  category?: string | null;
+  price?: number | null;
+  description?: string | null;
+  imageUrl?: string | null;
+}): Promise<AdminNotificationResult> {
+  const reviewUrl = adminSellersReviewUrl(getAppUrlForEmail(), opts.applicationId);
+  const content = adminListingReviewEmailHtml({ ...opts, reviewUrl });
+  return sendAdminNotification({
+    dedupeKey: adminListingDedupeKey(opts.applicationId, opts.listingId),
+    template: ADMIN_LISTING_REVIEW_TEMPLATE,
+    content,
+    replyTo: validReplyTo(opts.sellerEmail),
+    meta: { applicationId: opts.applicationId, listingId: opts.listingId },
   });
 }
 
