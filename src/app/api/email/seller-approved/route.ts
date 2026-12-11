@@ -4,12 +4,12 @@ import { isAdminUser } from "@/lib/admin";
 import { isEmailConfigured } from "@/lib/email/config";
 import { SELLER_APPROVED_TEMPLATE } from "@/lib/email/kinds";
 import { sendSellerApprovedEmail } from "@/lib/email/messages";
+import { verifyFirebaseIdToken } from "@/lib/firebase/admin";
 import {
   findStoredShopApplication,
   markSellerApprovalEmailSent,
   type ShopApplicationAuth,
 } from "@/lib/shop-applications-server";
-import { validateEmail, validateName } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
@@ -19,91 +19,83 @@ function logSellerApprovedEmail(
 ): void {
   console.info(`[email] seller-approved ${event}`, {
     template: SELLER_APPROVED_TEMPLATE,
+    source: "email-seller-approved-backup",
     ...payload,
   });
 }
 
-function adminEmailFrom(request: Request, body: Record<string, unknown>): string {
-  return (
-    request.headers.get("x-admin-email")?.trim() ||
-    (typeof body.adminEmail === "string" ? body.adminEmail.trim() : "") ||
-    ""
-  );
-}
-
-function authFromRequest(request: Request): ShopApplicationAuth | null {
+function bearerToken(request: Request): string | null {
   const header = request.headers.get("authorization")?.trim() || "";
   if (!header.toLowerCase().startsWith("bearer ")) return null;
-  const token = header.slice(7).trim();
-  return token ? { idToken: token } : null;
+  return header.slice(7).trim() || null;
 }
 
+/**
+ * Backup approval email (primary send is PATCH /api/shop-applications).
+ * Admin identity comes from a verified ID token (never a header/body claim) and
+ * the recipient is the stored applicant email of an approved application.
+ */
 export async function POST(request: Request) {
-  const auth = authFromRequest(request);
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    console.warn("[email] seller-approved rejected — invalid JSON");
-    return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
-  }
-
-  const raw = (body && typeof body === "object" ? body : {}) as Record<
-    string,
-    unknown
-  >;
-  const adminEmail = adminEmailFrom(request, raw);
-  if (!isAdminUser(adminEmail)) {
+  const token = bearerToken(request);
+  const verified = token ? await verifyFirebaseIdToken(token) : null;
+  if (!token || !verified || !isAdminUser(verified.email)) {
     logSellerApprovedEmail("failed", {
-      to: typeof raw.email === "string" ? raw.email.trim() || null : null,
-      error: "Forbidden.",
+      error: verified ? "forbidden" : "missing_auth",
     });
     return NextResponse.json({ error: "Forbidden." }, { status: 403 });
   }
+  const auth: ShopApplicationAuth = { idToken: token };
 
-  const emailResult = validateEmail(String(raw.email ?? ""));
-  if (!emailResult.ok) {
-    logSellerApprovedEmail("failed", {
-      to: String(raw.email ?? "").trim() || null,
-      error: emailResult.error,
-    });
-    return NextResponse.json({ error: emailResult.error }, { status: 400 });
+  let raw: Record<string, unknown> = {};
+  try {
+    const body = await request.json();
+    if (body && typeof body === "object") raw = body as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
 
-  const to = emailResult.value;
-  const shopName = String(raw.shopName ?? "").trim().slice(0, 120);
-  if (!shopName) {
-    logSellerApprovedEmail("failed", {
-      to,
-      error: "Shop name is required.",
-    });
+  const applicationId = String(raw.applicationId ?? "").trim();
+  const slug = String(raw.slug ?? "").trim();
+  const emailHint = String(raw.email ?? "").trim();
+  const shopNameHint = String(raw.shopName ?? "").trim();
+  if (!applicationId && !slug && !emailHint && !shopNameHint) {
     return NextResponse.json(
-      { error: "Shop name is required." },
+      { error: "Missing application." },
       { status: 400 }
     );
   }
-
-  const nameResult = validateName(String(raw.name ?? ""), {
-    required: false,
-    max: 80,
-    label: "Name",
-  });
-  const applicationId = String(raw.applicationId ?? "").trim();
-  const slug = String(raw.slug ?? "").trim();
 
   const existing = await findStoredShopApplication(
     {
       id: applicationId || null,
       slug: slug || null,
-      email: to,
-      shopName,
+      email: emailHint || null,
+      shopName: shopNameHint || null,
     },
     auth
   );
-  if (existing?.approvalEmailSentAt) {
+  if (!existing) {
+    logSellerApprovedEmail("failed", {
+      applicationId: applicationId || null,
+      error: "application_not_found",
+    });
+    return NextResponse.json(
+      { error: "Application not found." },
+      { status: 404 }
+    );
+  }
+  if (existing.status !== "approved") {
+    logSellerApprovedEmail("failed", {
+      applicationId: existing.id,
+      error: `status_${existing.status}`,
+    });
+    return NextResponse.json(
+      { error: "Application is not approved." },
+      { status: 409 }
+    );
+  }
+  if (existing.approvalEmailSentAt) {
     logSellerApprovedEmail("succeeded", {
-      to,
-      shopName,
       applicationId: existing.id,
       skipped: true,
       reason: "already_sent",
@@ -116,39 +108,43 @@ export async function POST(request: Request) {
     });
   }
 
-  logSellerApprovedEmail("attempt", {
-    to,
-    shopName,
-    applicationId: existing?.id ?? (applicationId || null),
-  });
+  const to = existing.email.trim().toLowerCase();
+  if (!to.includes("@")) {
+    logSellerApprovedEmail("failed", {
+      applicationId: existing.id,
+      error: "missing_recipient",
+    });
+    return NextResponse.json(
+      { error: "Application has no email address." },
+      { status: 400 }
+    );
+  }
 
+  logSellerApprovedEmail("attempt", { to, applicationId: existing.id });
   const result = await sendSellerApprovedEmail({
     to,
-    name: nameResult.ok ? nameResult.value : null,
-    shopName,
+    name: existing.shopName,
+    shopName: existing.shopName,
   });
 
   if (!result.ok) {
     logSellerApprovedEmail("failed", {
       to,
-      shopName,
+      applicationId: existing.id,
       error: result.error,
     });
     return NextResponse.json({ error: result.error }, { status: 502 });
   }
 
-  if (existing?.id) {
-    await markSellerApprovalEmailSent(existing.id, auth).catch((err) => {
-      console.warn("[email] seller-approved mark-sent failed", err);
-    });
-  }
+  await markSellerApprovalEmailSent(existing.id, auth).catch((err) => {
+    console.warn("[email] seller-approved mark-sent failed", err);
+  });
 
   logSellerApprovedEmail("succeeded", {
     to,
-    shopName,
+    applicationId: existing.id,
     mode: result.mode,
     id: result.id,
-    applicationId: existing?.id ?? null,
   });
 
   return NextResponse.json({

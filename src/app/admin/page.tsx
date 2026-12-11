@@ -303,6 +303,16 @@ export default function AdminDashboard() {
     }
   }, [isAdmin, refreshSellers, refreshModeration]);
 
+  // Admin review emails link to /admin?tab=sellers&shop={applicationId}.
+  useEffect(() => {
+    if (!isAdmin) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") !== "sellers") return;
+    setSellersShopUid(params.get("shop")?.trim() || null);
+    setSellersPanelKey((k) => k + 1);
+    setTab("sellers");
+  }, [isAdmin]);
+
   useEffect(() => {
     if (!isAdmin) return;
     return subscribeFeedback(() => setFeedbackItems(loadFeedback()));

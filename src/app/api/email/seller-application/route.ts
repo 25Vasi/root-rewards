@@ -3,12 +3,14 @@ import { NextResponse } from "next/server";
 import { isEmailConfigured } from "@/lib/email/config";
 import { SELLER_APPLICATION_TEMPLATE } from "@/lib/email/kinds";
 import { sendSellerApplicationReceivedEmail } from "@/lib/email/messages";
+import { verifyFirebaseIdToken } from "@/lib/firebase/admin";
+import { cleanShopApplicationId } from "@/lib/shop-applications-constants";
 import {
   findStoredShopApplication,
   markSellerReceivedEmailSent,
   type ShopApplicationAuth,
 } from "@/lib/shop-applications-server";
-import { validateEmail, validateName } from "@/lib/validation";
+import { validateName } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
@@ -18,87 +20,72 @@ function logSellerApplicationEmail(
 ): void {
   console.info(`[email] seller-application ${event}`, {
     template: SELLER_APPLICATION_TEMPLATE,
+    source: "email-seller-application-backup",
     ...payload,
   });
 }
 
-function authFromRequest(request: Request): ShopApplicationAuth | null {
+function bearerToken(request: Request): string | null {
   const header = request.headers.get("authorization")?.trim() || "";
   if (!header.toLowerCase().startsWith("bearer ")) return null;
-  const token = header.slice(7).trim();
-  return token ? { idToken: token } : null;
+  return header.slice(7).trim() || null;
 }
 
+/**
+ * Backup applicant confirmation (primary send is POST /api/shop-applications).
+ * Recipient and content come from the stored application owned by the caller —
+ * never from the request body — so this cannot mail arbitrary addresses.
+ */
 export async function POST(request: Request) {
-  const auth = authFromRequest(request);
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    console.warn("[email] seller-application rejected — invalid JSON");
-    return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
-  }
-
-  const raw = body as {
-    email?: string;
-    name?: string;
-    shopName?: string;
-    sellerType?: string;
-    servicesOffered?: string;
-    applicationId?: string;
-    slug?: string;
-  };
-
-  const emailResult = validateEmail(String(raw.email ?? ""));
-  if (!emailResult.ok) {
-    logSellerApplicationEmail("failed", {
-      to: String(raw.email ?? "").trim() || null,
-      error: emailResult.error,
-    });
-    return NextResponse.json({ error: emailResult.error }, { status: 400 });
-  }
-
-  const to = emailResult.value;
-  const shopName = String(raw.shopName ?? "").trim().slice(0, 120);
-  if (!shopName) {
-    logSellerApplicationEmail("failed", {
-      to,
-      error: "Shop name is required.",
-    });
+  const token = bearerToken(request);
+  const verified = token ? await verifyFirebaseIdToken(token) : null;
+  if (!token || !verified) {
+    logSellerApplicationEmail("failed", { error: "missing_auth" });
     return NextResponse.json(
-      { error: "Shop name is required." },
-      { status: 400 }
+      { error: "Sign in required." },
+      { status: 401 }
     );
   }
+  const auth: ShopApplicationAuth = { idToken: token };
 
-  const sellerType =
-    raw.sellerType === "individual" ? "individual" : "business";
-  const nameResult = validateName(String(raw.name ?? ""), {
-    required: false,
-    max: 80,
-    label: "Name",
-  });
-  const servicesOffered = String(raw.servicesOffered ?? "")
-    .trim()
-    .slice(0, 400);
+  let raw: { name?: string; applicationId?: string; slug?: string } = {};
+  try {
+    raw = ((await request.json()) ?? {}) as typeof raw;
+  } catch {
+    // Body is optional; the caller's uid identifies the application.
+  }
 
+  const tokenEmail = verified.email?.trim().toLowerCase() || "";
   const existing = await findStoredShopApplication(
     {
-      id: raw.applicationId ?? null,
-      slug: raw.slug ?? null,
-      email: to,
-      shopName,
+      id: verified.uid,
+      slug: typeof raw.slug === "string" ? raw.slug : null,
+      email: tokenEmail || null,
     },
     auth
   );
-  if (existing?.receivedEmailSentAt) {
+  const owns =
+    Boolean(existing) &&
+    (cleanShopApplicationId(existing!.id) ===
+      cleanShopApplicationId(verified.uid) ||
+      (Boolean(tokenEmail) &&
+        existing!.email.trim().toLowerCase() === tokenEmail));
+  if (!existing || !owns) {
+    logSellerApplicationEmail("failed", {
+      uid: verified.uid,
+      error: "application_not_found",
+    });
+    return NextResponse.json(
+      { error: "No seller application found for this account." },
+      { status: 404 }
+    );
+  }
+
+  if (existing.receivedEmailSentAt) {
     logSellerApplicationEmail("succeeded", {
-      to,
-      shopName,
-      sellerType,
+      applicationId: existing.id,
       skipped: true,
       reason: "already_sent",
-      applicationId: existing.id,
     });
     return NextResponse.json({
       ok: true,
@@ -108,45 +95,66 @@ export async function POST(request: Request) {
     });
   }
 
-  logSellerApplicationEmail("attempt", {
-    to,
-    shopName,
-    sellerType,
-    hasServices: Boolean(servicesOffered),
-    applicationId: existing?.id ?? null,
+  if (existing.status !== "pending") {
+    logSellerApplicationEmail("succeeded", {
+      applicationId: existing.id,
+      skipped: true,
+      reason: `status_${existing.status}`,
+    });
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      mode: "skipped",
+      configured: isEmailConfigured(),
+    });
+  }
+
+  const to = (existing.email || tokenEmail).trim().toLowerCase();
+  if (!to.includes("@")) {
+    logSellerApplicationEmail("failed", {
+      applicationId: existing.id,
+      error: "missing_recipient",
+    });
+    return NextResponse.json(
+      { error: "Application has no email address." },
+      { status: 400 }
+    );
+  }
+
+  const nameResult = validateName(String(raw.name ?? ""), {
+    required: false,
+    max: 80,
+    label: "Name",
   });
 
+  logSellerApplicationEmail("attempt", { to, applicationId: existing.id });
   const result = await sendSellerApplicationReceivedEmail({
     to,
-    name: nameResult.ok ? nameResult.value : null,
-    shopName,
-    sellerType,
-    servicesOffered: servicesOffered || null,
+    name: (nameResult.ok && nameResult.value) || existing.shopName,
+    shopName: existing.shopName,
+    sellerType: existing.sellerType,
+    servicesOffered: existing.servicesOffered || null,
+    appliedAt: existing.appliedAt,
   });
 
   if (!result.ok) {
     logSellerApplicationEmail("failed", {
       to,
-      shopName,
-      sellerType,
+      applicationId: existing.id,
       error: result.error,
     });
     return NextResponse.json({ error: result.error }, { status: 502 });
   }
 
-  if (existing?.id) {
-    await markSellerReceivedEmailSent(existing.id, auth).catch((err) => {
-      console.warn("[email] seller-application mark-sent failed", err);
-    });
-  }
+  await markSellerReceivedEmailSent(existing.id, auth).catch((err) => {
+    console.warn("[email] seller-application mark-sent failed", err);
+  });
 
   logSellerApplicationEmail("succeeded", {
     to,
-    shopName,
-    sellerType,
+    applicationId: existing.id,
     mode: result.mode,
     id: result.id,
-    applicationId: existing?.id ?? null,
   });
 
   return NextResponse.json({

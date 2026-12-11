@@ -163,6 +163,8 @@ export async function requestSellerApplicationEmail(opts: {
   servicesOffered?: string | null;
   applicationId?: string | null;
   slug?: string | null;
+  /** Firebase ID token — the server resolves recipient from the caller's application. */
+  idToken: string;
 }): Promise<{
   ok: boolean;
   mode?: "live" | "demo" | "skipped";
@@ -182,7 +184,10 @@ export async function requestSellerApplicationEmail(opts: {
   try {
     const res = await fetch("/api/email/seller-application", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${opts.idToken}`,
+      },
       keepalive: true,
       body: JSON.stringify({
         email: to,
@@ -247,6 +252,8 @@ export async function requestSellerApprovedEmail(opts: {
   applicationId?: string | null;
   slug?: string | null;
   adminEmail: string;
+  /** Admin Firebase ID token — required; the server ignores claimed admin emails. */
+  idToken: string;
 }): Promise<{
   ok: boolean;
   mode?: "live" | "demo" | "skipped";
@@ -268,7 +275,7 @@ export async function requestSellerApprovedEmail(opts: {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-admin-email": adminEmail,
+        Authorization: `Bearer ${opts.idToken}`,
       },
       keepalive: true,
       body: JSON.stringify({
