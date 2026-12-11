@@ -589,6 +589,56 @@ export function summarizePendingAdminListings(
   return { total, products, services, headline, emptyHeadline };
 }
 
+export type AdminPendingAlertSummary = {
+  /** Pending seller applications — same as Sellers "awaiting approval". */
+  applications: number;
+  applicationsHeadline: string | null;
+  listings: PendingListingsAlertSummary;
+  /** Applications + listings; drives the Sellers nav badge. */
+  total: number;
+  emptyHeadline: string;
+};
+
+/** Overview + nav summary for the whole `pendingOnAdminShops` queue. */
+export function summarizeAdminPendingQueue(queue: {
+  shops: SellerProfile[];
+  products: AdminPendingProduct[];
+}): AdminPendingAlertSummary {
+  const applications = queue.shops.length;
+  const listings = summarizePendingAdminListings(queue.products);
+  return {
+    applications,
+    applicationsHeadline:
+      applications > 0
+        ? `${countPhrase(applications, "seller application", "seller applications")} waiting for approval`
+        : null,
+    listings,
+    total: applications + listings.total,
+    emptyHeadline:
+      "All caught up — no seller applications or listings waiting for approval",
+  };
+}
+
+export type AdminSellersView = "shops" | "listings";
+
+export function parseAdminSellersView(
+  value: string | null | undefined
+): AdminSellersView | null {
+  return value === "shops" || value === "listings" ? value : null;
+}
+
+/** Deep link into Admin → Sellers; the admin page reads `tab`, `view`, `shop`. */
+export function adminSellersHref(options?: {
+  view?: AdminSellersView;
+  shop?: string | null;
+}): string {
+  const params = new URLSearchParams({ tab: "sellers" });
+  if (options?.view) params.set("view", options.view);
+  const shop = options?.shop?.trim();
+  if (shop) params.set("shop", shop);
+  return `/admin?${params.toString()}`;
+}
+
 /** The approved Studio shop Admin already lists. Does not read the marketplace catalog. */
 export async function loadApprovedStudioShop(): Promise<SellerProfile | null> {
   let applications: AdminShopApplication[] = [];

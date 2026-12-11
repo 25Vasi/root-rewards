@@ -12,10 +12,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 
+import type { AdminPendingQueueState } from "@/components/admin/use-admin-pending-queue";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -23,15 +24,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { useAuth } from "@/contexts/auth-context";
 import { useModeration } from "@/contexts/moderation-context";
-import { useSeller } from "@/contexts/seller-context";
+import { cn } from "@/lib/utils";
 import {
-  buildShopsForAdmin,
-  pendingOnAdminShops,
-  summarizePendingAdminListings,
-  watchShopApplications,
-  type AdminShopApplication,
+  adminSellersHref,
+  type AdminSellersView,
 } from "@/lib/admin-seller-shops";
 import { ADMIN_EXPORT_CURRENCY } from "@/lib/admin-csv";
 import {
@@ -92,17 +89,69 @@ export type OverviewNavigateTab =
   | "sellers";
 
 type AdminOverviewPanelProps = {
-  onNavigate: (tab: OverviewNavigateTab, shopUid?: string | null) => void;
+  onNavigate: (
+    tab: OverviewNavigateTab,
+    shopUid?: string | null,
+    sellersView?: AdminSellersView
+  ) => void;
+  pending: AdminPendingQueueState;
 };
 
-export function AdminOverviewPanel({ onNavigate }: AdminOverviewPanelProps) {
-  const { user } = useAuth();
+function PendingApprovalCard({
+  icon: Icon,
+  headline,
+  detail,
+  href,
+  cta,
+  onOpen,
+}: {
+  icon: LucideIcon;
+  headline: string;
+  detail: string;
+  href: string;
+  cta: string;
+  onOpen: () => void;
+}) {
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    // Let modified clicks open the deep link in a new tab.
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    e.preventDefault();
+    onOpen();
+  };
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-3.5 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-200/60 text-amber-950">
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 space-y-1">
+          <p className="font-medium">{headline}</p>
+          <p className="text-amber-900/85">{detail}</p>
+        </div>
+      </div>
+      <a
+        href={href}
+        onClick={onClick}
+        className={cn(buttonVariants(), "h-11 shrink-0 sm:h-9")}
+      >
+        {cta}
+      </a>
+    </div>
+  );
+}
+
+export function AdminOverviewPanel({
+  onNavigate,
+  pending,
+}: AdminOverviewPanelProps) {
   const { openReports } = useModeration();
-  const { allSellers } = useSeller();
-  const [shopApplications, setShopApplications] = useState<
-    AdminShopApplication[]
-  >([]);
-  const [applicationsReady, setApplicationsReady] = useState(false);
+  const {
+    ready: applicationsReady,
+    queue: pendingQueue,
+    summary: pendingSummary,
+  } = pending;
   const [memberCount, setMemberCount] = useState(0);
   const [causesMonth, setCausesMonth] = useState(0);
   const [knownAccounts, setKnownAccounts] = useState(0);
@@ -151,34 +200,9 @@ export function AdminOverviewPanel({ onNavigate }: AdminOverviewPanelProps) {
     }
   };
 
-  useEffect(() => {
-    return watchShopApplications({
-      onRows: (rows) => {
-        setShopApplications(rows);
-        setApplicationsReady(true);
-      },
-      getAccessToken: async () => {
-        if (!user) return null;
-        try {
-          return await user.getIdToken();
-        } catch {
-          return null;
-        }
-      },
-    });
-  }, [user]);
-
-  const pendingQueue = useMemo(() => {
-    const { shops } = buildShopsForAdmin(allSellers, shopApplications, {
-      studioFallback: applicationsReady,
-    });
-    return pendingOnAdminShops(shops);
-  }, [allSellers, shopApplications, applicationsReady]);
-
-  const pendingListingsAlert = useMemo(
-    () => summarizePendingAdminListings(pendingQueue.products),
-    [pendingQueue.products]
-  );
+  const pendingListingsAlert = pendingSummary.listings;
+  const singlePendingShopUid =
+    pendingQueue.shops.length === 1 ? pendingQueue.shops[0].uid : null;
 
   const pendingTarget =
     pendingQueue.products[0]?.seller.uid ?? pendingQueue.shops[0]?.uid ?? null;
@@ -296,53 +320,60 @@ export function AdminOverviewPanel({ onNavigate }: AdminOverviewPanelProps) {
         </div>
       </div>
 
+      {applicationsReady ? (
+        <div role="status" aria-live="polite">
+          {pendingSummary.total > 0 ? (
+            <div
+              className={cn(
+                "grid gap-3",
+                pendingSummary.applications > 0 &&
+                  pendingListingsAlert.total > 0 &&
+                  "lg:grid-cols-2"
+              )}
+            >
+              {pendingSummary.applicationsHeadline ? (
+                <PendingApprovalCard
+                  icon={Store}
+                  headline={pendingSummary.applicationsHeadline}
+                  detail="Review the shop on Admin → Sellers to Approve or Reject."
+                  href={adminSellersHref({
+                    view: "shops",
+                    shop: singlePendingShopUid,
+                  })}
+                  cta={
+                    pendingSummary.applications === 1
+                      ? "Review application"
+                      : "Review applications"
+                  }
+                  onOpen={() =>
+                    onNavigate("sellers", singlePendingShopUid, "shops")
+                  }
+                />
+              ) : null}
+              {pendingListingsAlert.total > 0 ? (
+                <PendingApprovalCard
+                  icon={ShoppingBag}
+                  headline={pendingListingsAlert.headline}
+                  detail="Open Admin → Sellers → Listings to Approve or Reject."
+                  href={adminSellersHref({ view: "listings" })}
+                  cta="Review on Sellers"
+                  onOpen={() => onNavigate("sellers", null, "listings")}
+                />
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex items-start gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-950">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-800" />
+              <p>{pendingSummary.emptyHeadline}</p>
+            </div>
+          )}
+        </div>
+      ) : null}
+
       {exportNote ? (
         <p className="text-xs text-muted-foreground" role="status">
           {exportNote}
         </p>
-      ) : null}
-
-      {applicationsReady ? (
-        pendingListingsAlert.total > 0 ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex flex-col gap-3 rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-3.5 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-200/60 text-amber-950">
-                <ShoppingBag className="size-4" />
-              </span>
-              <div className="min-w-0 space-y-1">
-                <p className="font-medium">{pendingListingsAlert.headline}</p>
-                <p className="text-amber-900/85">
-                  Open Admin → Sellers to Approve or Reject.
-                </p>
-              </div>
-            </div>
-            <Button
-              type="button"
-              className="h-11 shrink-0 sm:h-9"
-              onClick={() =>
-                onNavigate(
-                  "sellers",
-                  pendingQueue.products[0]?.seller.uid ?? null
-                )
-              }
-            >
-              Review on Sellers
-            </Button>
-          </div>
-        ) : (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex items-start gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-950"
-          >
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-800" />
-            <p>{pendingListingsAlert.emptyHeadline}</p>
-          </div>
-        )
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
