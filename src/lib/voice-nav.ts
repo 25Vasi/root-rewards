@@ -33,10 +33,12 @@ export type VoiceNavCommand =
   | { type: "unknown"; transcript: string };
 
 export const VOICE_NAV_HELP_LINES = [
-  "Open Buy Local",
+  "Open Buy Local / Buy Local / Shop local",
+  "Find local stores / Local shops / Nearest store",
   "Open Leafy Kitchen",
   "Open Leafy Parts",
-  "Ask Leafy / Open Ask Leafy",
+  "Ask Leafy / Open Ask Leafy / Use Ask Leafy",
+  "Snap search / Photo search",
   "Open Marketplace",
   "Search for bamboo toothbrush",
   "Find bamboo products",
@@ -44,8 +46,6 @@ export const VOICE_NAV_HELP_LINES = [
   "Open My Forest",
   "Open cart",
   "Open donate / Support a cause",
-  "Find local stores",
-  "Nearest store",
   "How far is the nearest store?",
   "Where is Sainsbury’s near me?",
   "Directions",
@@ -57,10 +57,10 @@ export const VOICE_NAV_GREETING_STATUS =
   "Hi! How can I help you today? Here are a few things you can say:";
 
 export const VOICE_NAV_GREETING_SPOKEN =
-  "Hi! How can I help you today? You can say Open Buy Local, Ask Leafy, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
+  "Hi! How can I help you today? You can say Open Buy Local, Ask Leafy, Snap search, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
 
 export const VOICE_NAV_HELP_SPOKEN =
-  "Happy to help. You can say Open Buy Local, Open Leafy Kitchen, Open Leafy Parts, Ask Leafy, Open Marketplace, Search for bamboo toothbrush, Open My Forest, Open cart, or Open donate. Try Find local stores, Nearest store, or Where is Tesco near me. Say Help anytime.";
+  "Happy to help. You can say Open Buy Local, Shop local, Open Leafy Kitchen, Open Leafy Parts, Ask Leafy, Snap search, Open Marketplace, Search for bamboo toothbrush, Open My Forest, Open cart, or Open donate. Try Find local stores, Nearest store, or Where is Tesco near me. Say Help anytime.";
 
 /** Friendly welcome when the whole utterance is a greeting (not a command). */
 export const VOICE_NAV_GREETING_WORDS =
@@ -73,8 +73,14 @@ const GREETING_UTTERANCE = new RegExp(
   `^(?:${VOICE_NAV_GREETING_WORDS})(?:\\s+(?:${GREETING_TRAILING}))*$`
 );
 
-/** Speech-recognition friendly Leafy name (leafy / leafie / leafi). */
-const LEAFY_NAME = String.raw`leaf(?:y|ie|i)`;
+/**
+ * Speech-recognition friendly Leafy name.
+ * Covers leafy / leafie / leafi / leafey / bare “leaf”, plus common mis-hearings.
+ */
+const LEAFY_NAME = String.raw`leaf(?:ey|y|ie|i)?|leavy|levy`;
+
+/** Buy / by / bye local(ly) — ASR often hears “by local”. */
+const BUY_LOCAL_PHRASE = String.raw`(?:buy|by|bye)\s*local(?:ly)?`;
 
 const KNOWN_CHAINS =
   /\b(sainsbury'?s?|tesco|waitrose|asda|aldi|lidl|whole\s*foods|boots|marks?\s*(?:and|&)\s*spencer|m\s*&\s*s|target|walmart|trader\s*joe'?s?|costco|co-?op)\b/i;
@@ -88,8 +94,12 @@ const OPEN_TARGETS: Array<{
     href: "/local",
     label: "Buy Local",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(buy\s*local|local)\b/,
-      /^(buy\s*local)$/,
+      new RegExp(
+        String.raw`\b(open|go to|show|take me to|navigate to|use)\s+(?:the\s+)?(?:${BUY_LOCAL_PHRASE}|local)\b`
+      ),
+      new RegExp(String.raw`^(?:${BUY_LOCAL_PHRASE})$`),
+      /^(?:shop|shopping)\s+local(?:ly)?$/,
+      /\b(?:shop|shopping)\s+local(?:ly)?\b/,
       /^open\s+local$/,
     ],
   },
@@ -111,15 +121,17 @@ const OPEN_TARGETS: Array<{
   },
   {
     // Kept after Kitchen/Parts so “Leafy Kitchen/Parts” never open Ask Leafy.
-    // Flexible talk-to / leafie variants also match later via isAskLeafyIntent.
+    // Flexible talk-to / leafie / snap-search variants also match via isAskLeafyIntent.
     href: "/recommend",
     label: "Ask Leafy",
     patterns: [
       new RegExp(
-        String.raw`\b(open|go to|show|take me to|navigate to)\s+(ask\s*)?(?:${LEAFY_NAME})\b`
+        String.raw`\b(open|go to|show|take me to|navigate to|use)\s+(?:ask\s+)?(?:${LEAFY_NAME})\b`
       ),
-      new RegExp(String.raw`^(?:ask\s*)?(?:${LEAFY_NAME})$`),
-      /\b(open|go to)\s+recommend(er)?\b/,
+      new RegExp(String.raw`^(?:ask\s+)?(?:${LEAFY_NAME})$`),
+      /\b(open|go to|use)\s+recommend(er)?\b/,
+      /\b(?:snap(?:\s*(?:and|&|n|n')\s*)?search|photo(?:\s*(?:and|&)\s*)?search|snap\s*(?:&|and)\s*match)\b/,
+      /^(?:snap|photo)(?:\s+search)?$/,
     ],
   },
   {
@@ -298,20 +310,22 @@ export function extractMarketplaceSearchQuery(
   const t = stripVoiceCommandFiller(transcript);
   if (!t) return null;
 
-  // Never steal local-store / nav phrasing that belongs elsewhere
+  // Never steal local-store / Buy Local phrasing that belongs elsewhere
   if (
-    /\b(local\s+stores?|nearest|closest|near me|directions?|buy\s*local)\b/.test(
-      t
-    ) ||
+    new RegExp(
+      String.raw`\b(?:local\s+(?:stores?|shops?)|nearest|closest|near me|directions?|${BUY_LOCAL_PHRASE}|shop(?:ping)?\s+local(?:ly)?)\b`
+    ).test(t) ||
     KNOWN_CHAINS.test(t)
   ) {
     return null;
   }
 
-  // Never treat Leafy / kitchen / parts opens as product search
+  // Never treat Leafy / snap-search / kitchen / parts opens as product search.
+  // Bare “leaf” alone is allowed in product terms (e.g. “leaf blower”);
+  // only Ask-Leafy-shaped “ask leaf” / leafy / leafie block search.
   if (
     new RegExp(
-      `\\b(?:ask\\s+)?(?:${LEAFY_NAME})\\b|\\b(?:leafy\\s*)?(?:kitchen|parts)\\b|\\brecommend(?:er)?\\b`
+      String.raw`\bask\s+(?:${LEAFY_NAME})\b|\b(?:leaf(?:ey|y|ie|i)|leavy|levy)\b|\b(?:leafy\s*)?(?:kitchen|parts)\b|\brecommend(?:er)?\b|\bsnap\b|\bphoto\s+search\b`
     ).test(t)
   ) {
     return null;
@@ -368,7 +382,7 @@ export function cleanMarketplaceSearchTerm(raw: string): string {
     .trim();
 }
 
-/** Flexible Ask Leafy open intents (after other specific commands). */
+/** Flexible Ask Leafy / snap-search open intents (after other specific commands). */
 export function isAskLeafyIntent(transcript: string): boolean {
   const t = stripVoiceCommandFiller(transcript);
   if (!t) return false;
@@ -379,12 +393,29 @@ export function isAskLeafyIntent(transcript: string): boolean {
   const leafy = LEAFY_NAME;
   return (
     new RegExp(
-      `\\b(?:open|go to|show|take me to|navigate to|talk to|speak (?:to|with)|chat with)\\s+(?:ask\\s+)?(?:${leafy})\\b`
+      String.raw`\b(?:open|go to|show|take me to|navigate to|use|talk to|speak (?:to|with)|chat with)\s+(?:ask\s+)?(?:${leafy})\b`
     ).test(t) ||
-    new RegExp(`\\bask\\s+(?:${leafy})(?:\\s+a\\s+question)?\\b`).test(t) ||
-    new RegExp(`^(?:ask\\s+)?(?:${leafy})$`).test(t) ||
-    /\b(open|go to)\s+recommend(er)?\b/.test(t) ||
-    /^recommend(er)?$/.test(t)
+    new RegExp(
+      String.raw`\bask\s+(?:${leafy})(?:\s+a\s+question)?\b`
+    ).test(t) ||
+    new RegExp(String.raw`^(?:ask\s+)?(?:${leafy})$`).test(t) ||
+    /\b(?:open|go to|use)\s+recommend(er)?\b/.test(t) ||
+    /^recommend(er)?$/.test(t) ||
+    /\b(?:snap(?:\s*(?:and|&|n|n')\s*)?search|photo(?:\s*(?:and|&)\s*)?search|snap\s*(?:&|and)\s*match)\b/.test(
+      t
+    ) ||
+    /^(?:snap|photo)(?:\s+search)?$/.test(t)
+  );
+}
+
+/** True when the utterance should open Buy Local (/local), not marketplace search. */
+export function isBuyLocalIntent(transcript: string): boolean {
+  const t = stripVoiceCommandFiller(transcript);
+  if (!t) return false;
+  return (
+    new RegExp(String.raw`\b(?:${BUY_LOCAL_PHRASE})\b`).test(t) ||
+    /\b(?:shop|shopping)\s+local(?:ly)?\b/.test(t) ||
+    /^(?:open|go to|show|take me to|navigate to|use)\s+local$/.test(t)
   );
 }
 
@@ -481,10 +512,18 @@ function parseVoiceNavCommandCore(
     /^(find|show|get)\s+(the\s+)?(nearest|closest)\s+(store|shop)/.test(t) ||
     /\b(find|show|search)\s+(local\s+)?(stores?|makers?|shops?)\b/.test(t) ||
     /\bnearby\s+(stores?|shops?)\b/.test(t) ||
+    /\blocal\s+(stores?|shops?)(?:\s+near\s+me)?$/.test(t) ||
+    /^(?:stores?|shops?)\s+near\s+me$/.test(t) ||
     t === "find local stores" ||
-    t === "local stores"
+    t === "local stores" ||
+    t === "local shops"
   ) {
     return { type: "find_local_stores" };
+  }
+
+  // Buy Local page aliases that are not store-find phrasing
+  if (isBuyLocalIntent(t)) {
+    return { type: "open", href: "/local", label: "Buy Local" };
   }
 
   const whereNearMe = t.match(
