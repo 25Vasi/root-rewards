@@ -51,11 +51,60 @@ export function isSpeechSynthesisSupported(): boolean {
 }
 
 let speakGeneration = 0;
+let chromeResumeTimer: number | null = null;
+
+function clearChromeResumeTimer() {
+  if (chromeResumeTimer != null) {
+    window.clearInterval(chromeResumeTimer);
+    chromeResumeTimer = null;
+  }
+}
 
 export function stopSpeaking() {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   speakGeneration += 1;
-  window.speechSynthesis.cancel();
+  clearChromeResumeTimer();
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * iOS Safari/Chrome and Android Chrome require speak() inside a user gesture
+ * before later programmatic speech works. Call this synchronously from the
+ * mic / Speak click handler (silent priming utterance).
+ */
+export function unlockSpeechSynthesis(): boolean {
+  if (!isSpeechSynthesisSupported()) return false;
+  try {
+    // Kick off async voice loading early.
+    void window.speechSynthesis.getVoices();
+    if (typeof window.speechSynthesis.addEventListener === "function") {
+      window.speechSynthesis.addEventListener("voiceschanged", () => {}, {
+        once: true,
+      });
+    }
+
+    // Always prime on the gesture — cheap, and required again after some
+    // mobile browsers tear down the audio session.
+    const Utterance =
+      window.SpeechSynthesisUtterance ??
+      (globalThis as unknown as { SpeechSynthesisUtterance?: typeof SpeechSynthesisUtterance })
+        .SpeechSynthesisUtterance;
+    if (!Utterance) return false;
+    const prime = new Utterance(" ");
+    prime.volume = 0;
+    prime.rate = 1;
+    prime.pitch = 1;
+    prime.lang = "en-US";
+    // Do not cancel() before this speak — Chrome drops the follow-up.
+    window.speechSynthesis.speak(prime);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Prefer a calm, clear English voice when the OS provides one. */
@@ -73,7 +122,9 @@ function pickVoice(): SpeechSynthesisVoice | null {
           v.name
         )
     ) ??
-    voices.find((v) => v.lang.toLowerCase() === "en-us" && !/compact/i.test(v.name)) ??
+    voices.find(
+      (v) => v.lang.toLowerCase() === "en-us" && !/compact/i.test(v.name)
+    ) ??
     voices.find((v) => v.lang.startsWith("en") && v.localService) ??
     voices.find((v) => v.lang.startsWith("en")) ??
     voices[0];
@@ -86,12 +137,25 @@ function ensureVoicesLoaded(): Promise<void> {
   }
   if (window.speechSynthesis.getVoices().length > 0) return Promise.resolve();
   return new Promise((resolve) => {
+    let settled = false;
     const done = () => {
-      window.speechSynthesis.onvoiceschanged = null;
+      if (settled) return;
+      settled = true;
+      try {
+        window.speechSynthesis.onvoiceschanged = null;
+      } catch {
+        // ignore
+      }
+      if (typeof window.speechSynthesis.removeEventListener === "function") {
+        window.speechSynthesis.removeEventListener("voiceschanged", done);
+      }
       resolve();
     };
+    if (typeof window.speechSynthesis.addEventListener === "function") {
+      window.speechSynthesis.addEventListener("voiceschanged", done);
+    }
     window.speechSynthesis.onvoiceschanged = done;
-    window.setTimeout(done, 400);
+    window.setTimeout(done, 500);
   });
 }
 
@@ -123,6 +187,59 @@ function splitIntoSpeakableChunks(text: string, maxLen = 180): string[] {
   return chunks.length > 0 ? chunks : [text.slice(0, maxLen)];
 }
 
+function synthIsBusy(): boolean {
+  try {
+    return (
+      window.speechSynthesis.speaking ||
+      window.speechSynthesis.pending ||
+      window.speechSynthesis.paused
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clear any prior utterance without calling cancel() in the same turn as the
+ * next speak() — Chrome often drops that follow-up utterance.
+ */
+function clearSynthThen(run: () => void) {
+  clearChromeResumeTimer();
+  if (!synthIsBusy()) {
+    run();
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // ignore
+  }
+  window.setTimeout(run, 80);
+}
+
+function watchChromePauseBug(myGen: number) {
+  clearChromeResumeTimer();
+  // Chrome sometimes pauses mid-utterance; resume periodically while ours.
+  chromeResumeTimer = window.setInterval(() => {
+    if (myGen !== speakGeneration) {
+      clearChromeResumeTimer();
+      return;
+    }
+    try {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch {
+      // ignore
+    }
+  }, 5000);
+}
+
+/**
+ * Central browser TTS helper (SpeechSynthesisUtterance).
+ * Used by site voice help, Ask Leafy, and Buy Local spoken confirmations.
+ * Gracefully no-ops (still invokes onEnd) when synthesis is unavailable.
+ */
 export function speakText(
   text: string,
   opts?: {
@@ -137,81 +254,125 @@ export function speakText(
     opts?.onError?.(
       "Spoken replies aren’t supported in this browser. Try Chrome or Edge."
     );
+    // Text still shown by callers — treat as finished so listeners can re-arm.
+    opts?.onEnd?.();
     return false;
   }
 
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) {
     opts?.onError?.("Nothing for Leafy to say yet.");
+    opts?.onEnd?.();
     return false;
   }
 
   speakGeneration += 1;
   const myGen = speakGeneration;
-  window.speechSynthesis.cancel();
-
   const chunks = splitIntoSpeakableChunks(clean.slice(0, 1600));
   let started = false;
+  let finished = false;
 
-  void ensureVoicesLoaded().then(() => {
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearChromeResumeTimer();
+    opts?.onEnd?.();
+  };
+
+  const kickOff = () => {
     if (myGen !== speakGeneration) return;
-    const voice = pickVoice();
-    const rate = opts?.rate ?? 0.9;
-    const pitch = opts?.pitch ?? 1.02;
 
-    const speakChunk = (index: number) => {
+    void ensureVoicesLoaded().then(() => {
       if (myGen !== speakGeneration) return;
-      if (index >= chunks.length) {
-        opts?.onEnd?.();
-        return;
-      }
-      const utter = new SpeechSynthesisUtterance(chunks[index]);
-      utter.lang = "en-US";
-      utter.rate = rate;
-      utter.pitch = pitch;
-      if (voice) utter.voice = voice;
+      const voice = pickVoice();
+      const rate = opts?.rate ?? 0.9;
+      const pitch = opts?.pitch ?? 1.02;
 
-      if (index === 0) {
-        utter.onstart = () => {
-          if (myGen !== speakGeneration) return;
-          started = true;
-          opts?.onStart?.();
-        };
-      }
-      utter.onend = () => {
+      const speakChunk = (index: number) => {
         if (myGen !== speakGeneration) return;
-        speakChunk(index + 1);
-      };
-      utter.onerror = () => {
-        if (myGen !== speakGeneration) return;
-        if (!started) {
-          opts?.onError?.("Couldn’t start speaking. Tap Speak to try again.");
+        if (index >= chunks.length) {
+          finish();
+          return;
         }
-        opts?.onEnd?.();
+
+        const Utterance =
+          window.SpeechSynthesisUtterance ??
+          (globalThis as unknown as {
+            SpeechSynthesisUtterance?: typeof SpeechSynthesisUtterance;
+          }).SpeechSynthesisUtterance;
+        if (!Utterance) {
+          opts?.onError?.(
+            "Spoken replies aren’t supported in this browser. Try Chrome or Edge."
+          );
+          finish();
+          return;
+        }
+        const utter = new Utterance(chunks[index]);
+        utter.lang = voice?.lang?.startsWith("en") ? voice.lang : "en-US";
+        utter.rate = rate;
+        utter.pitch = pitch;
+        if (voice) utter.voice = voice;
+
+        if (index === 0) {
+          utter.onstart = () => {
+            if (myGen !== speakGeneration) return;
+            started = true;
+            watchChromePauseBug(myGen);
+            opts?.onStart?.();
+          };
+        }
+        utter.onend = () => {
+          if (myGen !== speakGeneration) return;
+          speakChunk(index + 1);
+        };
+        utter.onerror = () => {
+          if (myGen !== speakGeneration) return;
+          if (!started) {
+            opts?.onError?.(
+              "Couldn’t start speaking. Tap Speak to try again."
+            );
+          }
+          finish();
+        };
+
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+        } catch {
+          // ignore
+        }
+
+        // Do NOT cancel() here — Chrome drops speak() right after cancel().
+        window.speechSynthesis.speak(utter);
+
+        // Some engines start paused; nudge resume after queueing.
+        try {
+          window.speechSynthesis.resume();
+        } catch {
+          // ignore
+        }
       };
-      try {
-        window.speechSynthesis.resume();
-      } catch {
-        // ignore
-      }
-      window.speechSynthesis.speak(utter);
-    };
 
-    speakChunk(0);
-  });
+      speakChunk(0);
+    });
+  };
 
+  clearSynthThen(kickOff);
   return true;
 }
 
 /** Short confirmation / prompt — clear feedback for accessibility. */
 export function speakFeedback(
   text: string,
-  opts?: { onEnd?: () => void }
+  opts?: { onEnd?: () => void; onStart?: () => void; onError?: (message: string) => void }
 ): boolean {
   return speakText(text, {
     rate: 0.95,
     pitch: 1.05,
     onEnd: opts?.onEnd,
+    onStart: opts?.onStart,
+    onError: opts?.onError,
   });
 }
 

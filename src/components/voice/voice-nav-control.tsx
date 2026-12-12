@@ -12,9 +12,15 @@ import {
   isLikelyVoiceGreetingEcho,
   isSpeechRecognitionSupported,
   startListening,
+  unlockSpeechSynthesis,
   type SpeechRecognitionHandle,
 } from "@/lib/voice-nav";
 import { cn } from "@/lib/utils";
+
+/** If utterance onend never fires, still re-arm so listening is not hung. */
+const SPEAK_REARM_SAFETY_MS = 9000;
+/** Short cushion after TTS so the mic does not catch room/Bluetooth echo. */
+const POST_SPEAK_ECHO_CUSHION_MS = 400;
 
 type VoiceNavControlProps = {
   /** icon = compact header mic; menu = mobile drawer row; panel = Ask Leafy strip */
@@ -57,40 +63,34 @@ export function VoiceNavControl({
     rearmGenerationRef.current += 1;
   }
 
-  function isSpeechSynthesisBusy() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return false;
-    }
-    try {
-      return (
-        window.speechSynthesis.speaking || window.speechSynthesis.pending
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  /** Re-arm only after TTS finishes so the mic does not hear our welcome. */
-  function scheduleFollowUpListen() {
+  /**
+   * Re-arm after the spoken reply ends (utterance onend). A safety timeout
+   * covers missing onend so listening cannot hang forever.
+   */
+  function scheduleFollowUpListen(speakEnded: Promise<void>) {
     const generation = rearmGenerationRef.current;
-    const tryRearm = () => {
-      rearmTimerRef.current = null;
+    let settled = false;
+
+    const rearm = () => {
+      if (settled) return;
+      settled = true;
+      if (rearmTimerRef.current != null) {
+        window.clearTimeout(rearmTimerRef.current);
+        rearmTimerRef.current = null;
+      }
       if (generation !== rearmGenerationRef.current) return;
       if (handleRef.current) return;
-      if (isSpeechSynthesisBusy()) {
-        rearmTimerRef.current = window.setTimeout(tryRearm, 250);
-        return;
-      }
-      // Short cushion for Bluetooth / room echo after TTS ends.
       rearmTimerRef.current = window.setTimeout(() => {
         rearmTimerRef.current = null;
         if (generation !== rearmGenerationRef.current) return;
         if (handleRef.current) return;
         beginListening({ preserveStatus: true });
-      }, 450);
+      }, POST_SPEAK_ECHO_CUSHION_MS);
     };
-    // Give TTS a moment to start before we poll speaking/pending.
-    rearmTimerRef.current = window.setTimeout(tryRearm, 400);
+
+    // Missing onend must not suppress listening indefinitely.
+    rearmTimerRef.current = window.setTimeout(rearm, SPEAK_REARM_SAFETY_MS);
+    void speakEnded.then(rearm).catch(rearm);
   }
 
   useEffect(() => {
@@ -140,7 +140,10 @@ export function VoiceNavControl({
     setInterim(null);
   }
 
-  function applyTranscript(transcript: string): { keepListening: boolean } {
+  function applyTranscript(transcript: string): {
+    keepListening: boolean;
+    speakEnded: Promise<void>;
+  } {
     // Mic often hears our own welcome TTS right after a greeting re-arm.
     if (
       awaitingFollowUpRef.current &&
@@ -149,8 +152,13 @@ export function VoiceNavControl({
       setShowHelp(false);
       setError(null);
       setPanelOpen(true);
-      return { keepListening: true };
+      return { keepListening: true, speakEnded: Promise.resolve() };
     }
+
+    let resolveSpeak!: () => void;
+    const speakEnded = new Promise<void>((resolve) => {
+      resolveSpeak = resolve;
+    });
 
     const action = handleSiteVoiceTranscript(transcript, {
       pathname,
@@ -158,6 +166,7 @@ export function VoiceNavControl({
         router.push(href);
         onAfterNavigate?.();
       },
+      onSpeakEnd: () => resolveSpeak(),
     });
     setStatus(action.status);
     setError(null);
@@ -167,7 +176,7 @@ export function VoiceNavControl({
     else setShowHelp(false);
     const keep = Boolean(action.keepListening);
     awaitingFollowUpRef.current = keep;
-    return { keepListening: keep };
+    return { keepListening: keep, speakEnded };
   }
 
   function acceptOfferOpen() {
@@ -194,6 +203,9 @@ export function VoiceNavControl({
       return;
     }
 
+    // Unlock TTS inside the user gesture (mic tap) before recognition starts.
+    unlockSpeechSynthesis();
+
     clearRearmTimer();
     handleRef.current?.stop();
     handleRef.current = null;
@@ -209,6 +221,7 @@ export function VoiceNavControl({
     setPanelOpen(true);
 
     let shouldRearm = false;
+    let pendingSpeakEnded: Promise<void> = Promise.resolve();
     const handle = startListening({
       continuous: false,
       onInterim: (text) => setInterim(text),
@@ -219,8 +232,15 @@ export function VoiceNavControl({
         }
       },
       onResult: (transcript) => {
+        // Stop mic before TTS so mobile browsers do not suppress speech audio.
+        try {
+          handleRef.current?.stop();
+        } catch {
+          // ignore — startListening also stops on final result
+        }
         const result = applyTranscript(transcript);
         shouldRearm = result.keepListening;
+        pendingSpeakEnded = result.speakEnded;
       },
       onError: (message, meta) => {
         clearRearmTimer();
@@ -229,6 +249,7 @@ export function VoiceNavControl({
         // After a greeting, silence / empty catch should wait quietly — not open examples.
         if (awaitingFollowUpRef.current && meta?.soft) {
           shouldRearm = true;
+          pendingSpeakEnded = Promise.resolve();
           setError(null);
           setShowHelp(false);
           setPanelOpen(true);
@@ -247,7 +268,7 @@ export function VoiceNavControl({
         setInterim(null);
         handleRef.current = null;
         if (!shouldRearm) return;
-        scheduleFollowUpListen();
+        scheduleFollowUpListen(pendingSpeakEnded);
       },
     });
     handleRef.current = handle;
@@ -258,6 +279,8 @@ export function VoiceNavControl({
   }
 
   function toggleListen() {
+    // Prime speechSynthesis on every mic gesture (required on iOS / mobile Chrome).
+    unlockSpeechSynthesis();
     if (listening) {
       stopListening();
       setStatus(null);

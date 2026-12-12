@@ -18,6 +18,7 @@ import {
   isSpeechSynthesisSupported,
   speakFeedback,
   startListening,
+  unlockSpeechSynthesis,
   type SpeechListenErrorMeta,
   type SpeechRecognitionHandle,
 } from "@/lib/leafy-voice";
@@ -1242,11 +1243,22 @@ export function resolveVoiceNavAction(
 }
 export function confirmVoiceNav(
   text: string,
-  opts?: { enabled?: boolean }
+  opts?: {
+    enabled?: boolean;
+    onEnd?: () => void;
+    onStart?: () => void;
+  }
 ): void {
-  if (opts?.enabled === false) return;
-  if (!isSpeechSynthesisSupported()) return;
-  speakFeedback(text);
+  if (opts?.enabled === false) {
+    opts?.onEnd?.();
+    return;
+  }
+  if (!isSpeechSynthesisSupported()) {
+    // Graceful fallback: callers still show status text.
+    opts?.onEnd?.();
+    return;
+  }
+  speakFeedback(text, { onEnd: opts?.onEnd, onStart: opts?.onStart });
 }
 
 /**
@@ -1258,6 +1270,9 @@ export function runVoiceNavAction(
   opts: {
     pathname?: string | null;
     navigate: (href: string) => void;
+    /** Fires when spoken reply ends (or immediately if TTS skipped/unavailable). */
+    onSpeakEnd?: () => void;
+    onSpeakStart?: () => void;
   }
 ): void {
   if (action.focusPayload) {
@@ -1265,7 +1280,12 @@ export function runVoiceNavAction(
   }
 
   if (action.speak) {
-    confirmVoiceNav(action.speak);
+    confirmVoiceNav(action.speak, {
+      onEnd: opts.onSpeakEnd,
+      onStart: opts.onSpeakStart,
+    });
+  } else {
+    opts.onSpeakEnd?.();
   }
 
   if (action.openUrl && typeof window !== "undefined") {
@@ -1310,6 +1330,8 @@ export function handleSiteVoiceTranscript(
   opts: {
     pathname?: string | null;
     navigate: (href: string) => void;
+    onSpeakEnd?: () => void;
+    onSpeakStart?: () => void;
   }
 ): VoiceNavActionResult {
   const command = parseVoiceNavCommand(transcript, getVoiceNavPlaces());
@@ -1323,6 +1345,7 @@ export function handleSiteVoiceTranscript(
 export {
   isSpeechRecognitionSupported,
   startListening,
+  unlockSpeechSynthesis,
   type SpeechRecognitionHandle,
   type SpeechListenErrorMeta,
 };
