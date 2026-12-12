@@ -4,15 +4,25 @@ import {
   ChefHat,
   ChevronDown,
   HeartHandshake,
+  LayoutDashboard,
   MapPin,
+  ShoppingBag,
+  ShoppingCart,
   Sparkles,
+  Store,
   Trees,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -56,17 +66,34 @@ export const LEAFY_NAV_ITEMS: NavItem[] = [
   },
 ];
 
-const exploreNavItems: NavItem[] = [
-  { href: "/", label: "Home" },
-  { href: "/marketplace", label: "Marketplace" },
-  { href: "/seller", label: "Sell" },
-  { href: "/affiliates", label: "Affiliates" },
-  { href: "/feedback", label: "Feedback" },
-  { href: "/about", label: "About" },
+const primaryNavItems: NavItem[] = [
+  {
+    href: "/marketplace",
+    label: "Marketplace",
+    description: "Shop sustainable finds",
+    icon: ShoppingBag,
+  },
+  {
+    href: "/dashboard",
+    label: "Dashboard",
+    description: "Overview & account",
+    icon: LayoutDashboard,
+  },
+  {
+    href: "/cart",
+    label: "Cart",
+    description: "Your basket",
+    icon: ShoppingCart,
+  },
+  {
+    href: "/seller",
+    label: "Sell",
+    description: "List products & services",
+    icon: Store,
+  },
 ];
 
 const accountNavItems: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", description: "Overview & account" },
   {
     href: "/membership",
     label: "Membership",
@@ -84,11 +111,29 @@ const accountNavItems: NavItem[] = [
     description: "Trees, CO₂ & causes",
   },
   {
+    href: "/dashboard/settings",
+    label: "Account settings",
+    description: "Profile & security",
+  },
+];
+
+const exploreNavItems: NavItem[] = [
+  { href: "/", label: "Home" },
+  { href: "/about", label: "About" },
+  { href: "/affiliates", label: "Affiliates" },
+  { href: "/feedback", label: "Feedback" },
+];
+
+const supportNavItems: NavItem[] = [
+  {
     href: "/donate",
     label: "Donate",
-    description: "Support a cause · no purchase needed",
+    description: "Support a cause",
     icon: HeartHandshake,
   },
+  { href: "/returns", label: "Returns" },
+  { href: "/privacy", label: "Privacy" },
+  { href: "/terms", label: "Terms" },
 ];
 
 /** Always visible in the top bar (never folded into More). */
@@ -232,13 +277,103 @@ function MoreNavMenu({
   );
 }
 
+function SectionLabel({ children }: { children: ReactNode }) {
+  return (
+    <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+      {children}
+    </p>
+  );
+}
+
+function SheetLink({
+  item,
+  pathname,
+  onNavigate,
+  emphasize = false,
+  badge,
+}: {
+  item: NavItem;
+  pathname: string;
+  onNavigate?: () => void;
+  emphasize?: boolean;
+  badge?: string;
+}) {
+  const active = isActivePath(pathname, item.href);
+  const Icon = item.icon;
+
+  return (
+    <Link
+      href={item.href}
+      aria-current={active ? "page" : undefined}
+      onClick={() => onNavigate?.()}
+      className={cn(
+        "flex min-h-12 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        emphasize
+          ? active
+            ? "border border-emerald-700/40 bg-emerald-800 text-cream shadow-sm"
+            : "border border-emerald-200/80 bg-emerald-50/60 text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50"
+          : active
+            ? "bg-primary/10 text-primary"
+            : "text-foreground/85 hover:bg-muted hover:text-primary"
+      )}
+    >
+      {Icon ? (
+        <span
+          className={cn(
+            "flex size-9 shrink-0 items-center justify-center rounded-lg",
+            emphasize
+              ? active
+                ? "bg-cream/15 text-cream"
+                : "bg-emerald-800/90 text-cream"
+              : "text-emerald-800"
+          )}
+        >
+          <Icon className="size-4" aria-hidden />
+        </span>
+      ) : null}
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block leading-tight">{item.label}</span>
+        {item.description && emphasize ? (
+          <span
+            className={cn(
+              "mt-0.5 block text-xs font-normal leading-snug",
+              active ? "text-cream/80" : "text-emerald-900/70"
+            )}
+          >
+            {item.description}
+          </span>
+        ) : null}
+      </span>
+      {badge ? (
+        <span
+          className={cn(
+            "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+            emphasize && active
+              ? "bg-cream/20 text-cream"
+              : "bg-primary text-primary-foreground"
+          )}
+        >
+          {badge}
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
 export function MainNav({
   className,
   variant = "full",
+  signedIn = false,
+  cartCount = 0,
+  onNavigate,
 }: {
   className?: string;
   /** `primary` = short desktop bar; `full` = sheet / complete list */
   variant?: "full" | "primary";
+  signedIn?: boolean;
+  cartCount?: number;
+  /** Close the mobile sheet (including same-route taps). */
+  onNavigate?: () => void;
 }) {
   const pathname = usePathname();
 
@@ -267,11 +402,55 @@ export function MainNav({
     );
   }
 
+  const primaryItems = signedIn
+    ? primaryNavItems
+    : primaryNavItems.filter((item) => item.href !== "/dashboard");
+
   return (
     <nav
       className={cn("flex flex-col gap-6", className)}
       aria-label="Main menu"
     >
+      <div>
+        <SectionLabel>Primary</SectionLabel>
+        <ul className="mt-2.5 space-y-2">
+          {primaryItems.map((item) => (
+            <li key={item.href}>
+              <SheetLink
+                item={item}
+                pathname={pathname}
+                onNavigate={onNavigate}
+                emphasize
+                badge={
+                  item.href === "/cart" && cartCount > 0
+                    ? cartCount > 9
+                      ? "9+"
+                      : String(cartCount)
+                    : undefined
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {signedIn ? (
+        <div>
+          <SectionLabel>Account</SectionLabel>
+          <ul className="mt-2 space-y-1">
+            {accountNavItems.map((item) => (
+              <li key={item.href}>
+                <SheetLink
+                  item={item}
+                  pathname={pathname}
+                  onNavigate={onNavigate}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <div>
         <p className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
           <HeartHandshake className="size-3.5" aria-hidden />
@@ -285,8 +464,10 @@ export function MainNav({
               <li key={item.href}>
                 <Link
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onNavigate?.()}
                   className={cn(
-                    "flex min-h-[3.25rem] items-center gap-3 rounded-xl border px-3.5 py-3 transition-all active:scale-[0.99]",
+                    "flex min-h-[3.25rem] items-center gap-3 rounded-xl border px-3.5 py-3 transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "border-emerald-700/40 bg-emerald-800 text-cream shadow-sm"
                       : "border-emerald-200/80 bg-emerald-50/50 text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50"
@@ -327,39 +508,7 @@ export function MainNav({
       </div>
 
       <div>
-        <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Your Forest
-        </p>
-        <ul className="mt-2 space-y-1">
-          {accountNavItems.map((item) => {
-            const active = isActivePath(pathname, item.href);
-            const Icon = item.icon;
-            return (
-              <li key={item.href}>
-                <Link
-                  href={item.href}
-                  className={cn(
-                    "flex min-h-12 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors active:scale-[0.99]",
-                    active
-                      ? "bg-primary/10 text-primary"
-                      : "text-foreground/85 hover:bg-muted hover:text-primary"
-                  )}
-                >
-                  {Icon ? (
-                    <Icon className="size-4 shrink-0 opacity-80" />
-                  ) : null}
-                  {item.label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-
-      <div>
-        <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Explore
-        </p>
+        <SectionLabel>Explore</SectionLabel>
         <ul className="mt-2 flex flex-wrap gap-1.5">
           {exploreNavItems.map((item) => {
             const active = isActivePath(pathname, item.href);
@@ -367,8 +516,10 @@ export function MainNav({
               <li key={item.href}>
                 <Link
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onNavigate?.()}
                   className={cn(
-                    "inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-medium",
+                    "inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "bg-primary/10 text-primary"
                       : "text-foreground/80 hover:bg-muted"
@@ -379,6 +530,21 @@ export function MainNav({
               </li>
             );
           })}
+        </ul>
+      </div>
+
+      <div>
+        <SectionLabel>Support</SectionLabel>
+        <ul className="mt-2 space-y-1">
+          {supportNavItems.map((item) => (
+            <li key={item.href}>
+              <SheetLink
+                item={item}
+                pathname={pathname}
+                onNavigate={onNavigate}
+              />
+            </li>
+          ))}
         </ul>
       </div>
     </nav>
