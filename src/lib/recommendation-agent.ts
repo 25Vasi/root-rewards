@@ -301,32 +301,36 @@ export async function recommendProductsAsync(
 export const SUGGESTED_PROMPTS = [
   {
     label: "Eco alternatives",
-    query: "eco alternatives to plastic kitchen gadgets",
+    query:
+      "What are reusable alternatives to plastic cling film and sandwich bags under £40?",
     budget: 40,
   },
   {
     label: "Local options",
-    query: "eco home essentials I could buy local or refill",
+    query:
+      "Which eco cleaning and refill essentials can I buy locally under £50?",
     budget: 50,
   },
   {
     label: "Materials & care",
-    query: "natural materials durable easy care home products",
+    query:
+      "Show me natural wood or cotton homewares that are durable and easy to care for under £45",
     budget: 45,
   },
   {
     label: "Birthday under £30",
-    query: "gift for birthday",
+    query: "I need a thoughtful birthday gift under £30 — eco-friendly if possible",
     budget: 30,
   },
   {
     label: "Camping weekend",
-    query: "camping outdoors adventure",
+    query: "What should I pack for a low-waste camping weekend under £80?",
     budget: 80,
   },
   {
     label: "Self-care set",
-    query: "beauty self-care spa",
+    query:
+      "Suggest a gentle self-care gift set under £35 with low-waste packaging",
     budget: 35,
   },
 ];

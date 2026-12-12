@@ -2,8 +2,10 @@
 
 import {
   Camera,
+  Ear,
   ExternalLink,
   ImagePlus,
+  Keyboard,
   Leaf,
   MapPin,
   MessageSquareText,
@@ -24,7 +26,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
-import { AskLeafyExamples } from "@/components/recommend/ask-leafy-examples";
+import {
+  AskLeafyExamples,
+  type AskLeafyExample,
+} from "@/components/recommend/ask-leafy-examples";
 import {
   AskLeafyDisclaimer,
   AskLeafyNextSteps,
@@ -89,6 +94,7 @@ export default function RecommendPage() {
   const router = useRouter();
   const pathname = usePathname();
   const fileRef = useRef<HTMLInputElement>(null);
+  const queryRef = useRef<HTMLTextAreaElement>(null);
   const photoFileRef = useRef<File | null>(null);
 
   const [mode, setMode] = useState<AskMode>("text");
@@ -719,10 +725,29 @@ export default function RecommendPage() {
     }
   }
 
+  function fillExampleQuestion(
+    example: Pick<AskLeafyExample, "query" | "budget">
+  ) {
+    setMode("text");
+    setQuery(example.query);
+    setBudget(String(example.budget));
+    window.requestAnimationFrame(() => {
+      const el = queryRef.current;
+      if (!el) return;
+      el.focus();
+      const end = example.query.length;
+      el.setSelectionRange(end, end);
+    });
+  }
+
   return (
     <div className="relative overflow-hidden">
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_70%_60%_at_50%_-10%,rgba(149,213,178,0.4),transparent)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_70%_60%_at_50%_-10%,rgba(149,213,178,0.45),transparent)]"
+        aria-hidden
+      />
+      <div
+        className="pointer-events-none absolute -right-24 top-32 size-72 rounded-full bg-[radial-gradient(circle,rgba(212,163,115,0.18),transparent_70%)]"
         aria-hidden
       />
 
@@ -735,11 +760,14 @@ export default function RecommendPage() {
           </Badge>
         </div>
         <h1 className="font-heading text-3xl font-semibold tracking-tight text-primary sm:text-4xl lg:text-5xl">
-          Upload a photo or ask a question
+          Ask Leafy
         </h1>
-        <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-muted-foreground sm:mt-3 sm:text-lg">
-          Leafy helps you find matching products — snap something you like, or
-          type what you need. Guidance only, not medical or legal advice.
+        <p className="mt-2.5 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-3 sm:text-lg">
+          Your friendly forest guide for eco swaps, local finds, and photo
+          matches.
+        </p>
+        <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
+          Guidance only — not medical or legal advice.
         </p>
 
         <div className="mt-4">
@@ -755,19 +783,19 @@ export default function RecommendPage() {
           </Button>
         </div>
 
-        {/* Equal entry paths */}
-        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        {/* Equal entry paths — balanced question vs photo */}
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 sm:gap-4">
           <button
             type="button"
             onClick={() => setMode("text")}
-            className={`flex min-h-[5.5rem] flex-col items-start gap-2 rounded-2xl border px-4 py-3.5 text-left transition-all active:scale-[0.99] sm:min-h-[6rem] ${
+            className={`flex min-h-[6rem] flex-col items-start justify-between gap-3 rounded-3xl border px-4 py-4 text-left transition-all active:scale-[0.99] sm:min-h-[7rem] sm:px-5 ${
               mode === "text"
                 ? "border-emerald-800 bg-emerald-800 text-cream shadow-md"
-                : "border-emerald-200/90 bg-white/90 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50"
+                : "border-emerald-200/90 bg-white/90 text-emerald-950 shadow-xs hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-sm"
             }`}
           >
-            <span className="inline-flex items-center gap-2 text-sm font-semibold">
-              <MessageSquareText className="size-4 shrink-0" />
+            <span className="inline-flex items-center gap-2 text-sm font-semibold sm:text-base">
+              <MessageSquareText className="size-5 shrink-0" />
               Type a question
             </span>
             <span
@@ -781,14 +809,14 @@ export default function RecommendPage() {
           <button
             type="button"
             onClick={() => setMode("vision")}
-            className={`flex min-h-[5.5rem] flex-col items-start gap-2 rounded-2xl border px-4 py-3.5 text-left transition-all active:scale-[0.99] sm:min-h-[6rem] ${
+            className={`flex min-h-[6rem] flex-col items-start justify-between gap-3 rounded-3xl border px-4 py-4 text-left transition-all active:scale-[0.99] sm:min-h-[7rem] sm:px-5 ${
               mode === "vision"
                 ? "border-emerald-800 bg-emerald-800 text-cream shadow-md"
-                : "border-emerald-200/90 bg-white/90 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50"
+                : "border-emerald-200/90 bg-white/90 text-emerald-950 shadow-xs hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-sm"
             }`}
           >
-            <span className="inline-flex items-center gap-2 text-sm font-semibold">
-              <Camera className="size-4 shrink-0" />
+            <span className="inline-flex items-center gap-2 text-sm font-semibold sm:text-base">
+              <Camera className="size-5 shrink-0" />
               Upload a photo
               {visionReady === "grok" && (
                 <span
@@ -817,69 +845,76 @@ export default function RecommendPage() {
           role="region"
           aria-label="Voice controls for Ask Leafy"
         >
-          <p className="text-sm font-medium text-primary">
-            Optional voice
-          </p>
+          <p className="text-sm font-medium text-primary">Optional voice</p>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            <strong className="font-medium text-foreground">Speak</strong> dictates
-            a shopping question.{" "}
-            <strong className="font-medium text-foreground">Listen</strong> is for
-            Add to cart and follow-ups. Use{" "}
-            <strong className="font-medium text-foreground">Site voice help</strong>{" "}
-            below to open pages or find stores — that won’t fill the question box.
+            Two different tools — Speak writes into the question box; Listen
+            waits for commands like Add to cart. Site voice help (below) opens
+            pages and never fills the box.
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <Button
-              type="button"
-              size="lg"
-              variant={listening ? "default" : "outline"}
-              className={`min-h-14 gap-2 text-base ${
-                listening
-                  ? "bg-red-600 text-white hover:bg-red-600/90"
-                  : "border-emerald-300 bg-white"
-              }`}
-              aria-pressed={listening}
-              aria-label={
-                listening
-                  ? "Stop listening"
-                  : "Listen — speak a question or Add to cart"
-              }
-              disabled={thinking}
-              onClick={toggleListen}
-            >
-              <Mic className={`size-5 ${listening ? "animate-pulse" : ""}`} />
-              {listening ? "Listening… tap to stop" : "Listen"}
-            </Button>
-            <Button
-              type="button"
-              size="lg"
-              variant={dictating ? "default" : "outline"}
-              className={`min-h-14 gap-2 text-base ${
-                dictating
-                  ? "bg-red-600 text-white hover:bg-red-600/90"
-                  : "border-emerald-300 bg-white"
-              }`}
-              aria-pressed={dictating}
-              aria-label={
-                dictating
-                  ? "Stop speaking into the question"
-                  : "Speak — dictate your question into the input"
-              }
-              disabled={thinking}
-              onClick={toggleSpeakForInput}
-            >
-              {dictating ? (
-                <>
-                  <Mic className="size-5 animate-pulse" />
-                  Listening… tap to stop
-                </>
-              ) : (
-                <>
-                  <Mic className="size-5" />
-                  Speak
-                </>
-              )}
-            </Button>
+            <div className="space-y-1.5">
+              <Button
+                type="button"
+                size="lg"
+                variant={dictating ? "default" : "outline"}
+                className={`min-h-14 w-full gap-2 text-base ${
+                  dictating
+                    ? "bg-red-600 text-white hover:bg-red-600/90"
+                    : "border-emerald-300 bg-white"
+                }`}
+                aria-pressed={dictating}
+                aria-label={
+                  dictating
+                    ? "Stop speaking into the question"
+                    : "Speak — dictate your question into the input"
+                }
+                disabled={thinking}
+                onClick={toggleSpeakForInput}
+              >
+                {dictating ? (
+                  <>
+                    <Mic className="size-5 animate-pulse" />
+                    Dictating… tap to stop
+                  </>
+                ) : (
+                  <>
+                    <Keyboard className="size-5" />
+                    Speak
+                  </>
+                )}
+              </Button>
+              <p className="px-1 text-xs leading-snug text-muted-foreground">
+                <strong className="font-medium text-foreground">Speak</strong>{" "}
+                — dictate your shopping question into the box.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Button
+                type="button"
+                size="lg"
+                variant={listening ? "default" : "outline"}
+                className={`min-h-14 w-full gap-2 text-base ${
+                  listening
+                    ? "bg-red-600 text-white hover:bg-red-600/90"
+                    : "border-emerald-300 bg-white"
+                }`}
+                aria-pressed={listening}
+                aria-label={
+                  listening
+                    ? "Stop listening"
+                    : "Listen — speak a question or Add to cart"
+                }
+                disabled={thinking}
+                onClick={toggleListen}
+              >
+                <Ear className={`size-5 ${listening ? "animate-pulse" : ""}`} />
+                {listening ? "Listening… tap to stop" : "Listen"}
+              </Button>
+              <p className="px-1 text-xs leading-snug text-muted-foreground">
+                <strong className="font-medium text-foreground">Listen</strong>{" "}
+                — hear commands &amp; follow-ups after Leafy answers.
+              </p>
+            </div>
           </div>
           <p className="mt-3 rounded-xl border border-emerald-100 bg-white/70 px-3 py-2 text-xs leading-relaxed text-emerald-950 sm:text-sm">
             {VOICE_COMMAND_HINTS}
@@ -942,15 +977,12 @@ export default function RecommendPage() {
           >
             {interimHeard && (listening || dictating) && (
               <p className="text-muted-foreground">
-                Hearing: <span className="text-foreground">“{interimHeard}”</span>
+                Hearing:{" "}
+                <span className="text-foreground">“{interimHeard}”</span>
               </p>
             )}
-            {voiceStatus && (
-              <p className="text-emerald-900">{voiceStatus}</p>
-            )}
-            {voiceError && (
-              <p className="text-amber-900">{voiceError}</p>
-            )}
+            {voiceStatus && <p className="text-emerald-900">{voiceStatus}</p>}
+            {voiceError && <p className="text-amber-900">{voiceError}</p>}
             {!isSpeechRecognitionSupported() && (
               <p className="text-muted-foreground">
                 Speech recognition isn’t available here — type your question
@@ -969,18 +1001,22 @@ export default function RecommendPage() {
               First time here?
             </p>
             <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-              Choose <strong className="font-medium text-foreground">Type a question</strong>{" "}
-              or <strong className="font-medium text-foreground">Upload a photo</strong>{" "}
-              above. Try an example below — Leafy will suggest marketplace picks
-              and next steps.
+              Choose{" "}
+              <strong className="font-medium text-foreground">
+                Type a question
+              </strong>{" "}
+              or{" "}
+              <strong className="font-medium text-foreground">
+                Upload a photo
+              </strong>{" "}
+              above. Try an example — it fills the box so you can edit before
+              asking.
             </p>
             {mode === "text" && (
               <AskLeafyExamples
                 className="mt-4"
                 onSelect={(example) => {
-                  setQuery(example.query);
-                  setBudget(String(example.budget));
-                  void runRecommend(example.query, String(example.budget));
+                  fillExampleQuestion(example);
                 }}
               />
             )}
@@ -1013,7 +1049,7 @@ export default function RecommendPage() {
 
         {mode === "text" ? (
           <form
-            className="mt-5 space-y-4 rounded-2xl border border-emerald-200/80 bg-white/90 p-4 shadow-sm sm:rounded-3xl sm:p-6"
+            className="mt-5 space-y-5 rounded-2xl border border-emerald-200/80 bg-white/95 p-4 shadow-sm sm:rounded-3xl sm:p-6"
             onSubmit={(e) => {
               e.preventDefault();
               void runRecommend();
@@ -1027,12 +1063,13 @@ export default function RecommendPage() {
                 Your question
               </label>
               <textarea
+                ref={queryRef}
                 id="rec-query"
-                rows={3}
+                rows={4}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder='e.g. "alternatives to plastic wrap" or "birthday gift under £30"'
-                className="w-full resize-none rounded-2xl border border-input bg-background px-4 py-3 text-base leading-relaxed focus:outline-none focus:ring-2 focus:ring-ring"
+                placeholder='e.g. "reusable alternatives to plastic wrap under £40"'
+                className="min-h-[7.5rem] w-full resize-y rounded-2xl border border-input bg-cream/40 px-4 py-3.5 text-base leading-relaxed shadow-inner focus:outline-none focus:ring-2 focus:ring-ring sm:min-h-[8.5rem]"
               />
               <p className="mt-1.5 text-xs text-muted-foreground sm:text-sm">
                 Tip: mention budget, occasion, or “local” — or tap{" "}
@@ -1041,8 +1078,8 @@ export default function RecommendPage() {
               </p>
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="sm:w-40">
+            <div className="grid gap-3 sm:grid-cols-[8.5rem_1fr] sm:items-end">
+              <div>
                 <label
                   htmlFor="rec-budget"
                   className="mb-1.5 block text-sm font-medium"
@@ -1058,41 +1095,44 @@ export default function RecommendPage() {
                   value={budget}
                   onChange={(e) => setBudget(e.target.value)}
                   placeholder="50"
-                  className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-auto sm:py-2.5"
+                  className="h-14 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring"
                 />
               </div>
               <Button
                 type="submit"
                 size="lg"
-                className="h-12 min-h-12 flex-1 gap-2 bg-emerald-800 text-base text-cream hover:bg-emerald-900 sm:h-11"
+                className="h-14 min-h-14 w-full gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-md hover:bg-emerald-900 hover:shadow-lg sm:text-xl"
                 disabled={thinking || !query.trim()}
               >
-                <Sparkles className="size-4" />
+                <Sparkles className="size-5" />
                 {thinking ? "Leafy is thinking…" : "Ask Leafy"}
               </Button>
             </div>
 
             {hasAsked && (
-              <div className="flex flex-wrap gap-2 border-t border-border/60 pt-3">
-                {SUGGESTED_PROMPTS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => {
-                      setQuery(p.query);
-                      setBudget(String(p.budget));
-                      void runRecommend(p.query, String(p.budget));
-                    }}
-                    className="min-h-10 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-medium text-emerald-950 hover:bg-emerald-100 sm:min-h-0 sm:py-1.5 sm:text-sm"
-                  >
-                    {p.label}
-                  </button>
-                ))}
+              <div className="space-y-2 border-t border-border/60 pt-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                  Try another example
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {SUGGESTED_PROMPTS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        fillExampleQuestion(p);
+                      }}
+                      className="min-h-10 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-medium text-emerald-950 hover:bg-emerald-100 sm:min-h-0 sm:py-1.5 sm:text-sm"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </form>
         ) : (
-          <div className="mt-5 space-y-4 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/90 to-sky-50/50 p-4 shadow-sm sm:rounded-3xl sm:p-6">
+          <div className="mt-5 space-y-5 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-4 shadow-sm sm:rounded-3xl sm:p-6">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-800/10 px-2.5 py-1 text-xs font-semibold text-emerald-950">
                 <Camera className="size-3.5" />
@@ -1108,9 +1148,7 @@ export default function RecommendPage() {
             </div>
 
             <div>
-              <p className="mb-1.5 text-sm font-medium">
-                Upload a product photo
-              </p>
+              <p className="mb-1.5 text-sm font-medium">Upload a product photo</p>
               <input
                 ref={fileRef}
                 type="file"
@@ -1120,12 +1158,12 @@ export default function RecommendPage() {
                 onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
               />
               {previewUrl ? (
-                <div className="relative overflow-hidden rounded-2xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
+                <div className="relative overflow-hidden rounded-3xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={previewUrl}
                     alt="Upload preview"
-                    className="max-h-56 w-full object-contain"
+                    className="max-h-64 w-full object-contain"
                   />
                   <button
                     type="button"
@@ -1145,10 +1183,10 @@ export default function RecommendPage() {
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
-                  className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald-400/80 bg-white/70 px-4 py-12 text-center transition hover:border-emerald-500 hover:bg-emerald-50/80"
+                  className="flex min-h-[12rem] w-full flex-col items-center justify-center gap-2.5 rounded-3xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-14 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[13.5rem]"
                 >
-                  <ImagePlus className="size-9 text-emerald-800" />
-                  <span className="text-base font-medium text-primary">
+                  <ImagePlus className="size-10 text-emerald-800" />
+                  <span className="text-base font-medium text-primary sm:text-lg">
                     Drop or choose a photo
                   </span>
                   <span className="max-w-xs text-xs leading-relaxed text-muted-foreground sm:text-sm">
@@ -1176,7 +1214,7 @@ export default function RecommendPage() {
                 value={visionNote}
                 onChange={(e) => setVisionNote(e.target.value)}
                 placeholder="e.g. water bottle, rain jacket, tote…"
-                className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-auto sm:py-2.5"
+                className="h-12 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-14"
               />
             </div>
 
@@ -1204,26 +1242,26 @@ export default function RecommendPage() {
               <p className="text-sm text-amber-800">{visionError}</p>
             )}
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
               {!previewUrl && (
                 <Button
                   type="button"
                   variant="outline"
-                  className="h-12 gap-1.5 border-emerald-300/90 sm:h-11"
+                  className="h-14 gap-1.5 rounded-2xl border-emerald-300/90 text-base"
                   onClick={() => fileRef.current?.click()}
                 >
-                  <Camera className="size-4" />
+                  <Camera className="size-5" />
                   Choose photo
                 </Button>
               )}
               <Button
                 type="button"
                 size="lg"
-                className="h-12 min-h-12 flex-1 gap-2 bg-emerald-800 text-cream hover:bg-emerald-900 sm:h-11 sm:flex-none"
+                className="h-14 min-h-14 flex-1 gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-md hover:bg-emerald-900 hover:shadow-lg"
                 disabled={thinking || (!fileName && !previewUrl)}
                 onClick={() => void runVision()}
               >
-                <Camera className="size-4" />
+                <Camera className="size-5" />
                 {thinking ? "Leafy is looking…" : "Match photo"}
               </Button>
             </div>
