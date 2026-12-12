@@ -23,6 +23,10 @@ const {
   extractMarketplaceSearchQuery,
   cleanMarketplaceSearchTerm,
   marketplaceSearchHref,
+  marketplaceSectionHref,
+  isMarketplaceServicesIntent,
+  isMarketplaceRentalsIntent,
+  isLocalStoreFindIntent,
   matchExplainIntent,
   VOICE_FEATURES,
   VOICE_SITE_OVERVIEW,
@@ -785,5 +789,128 @@ describe("voice-nav unclear requests show examples", () => {
       VOICE_NAV_HELP_LINES.some((line) => /gift|present/i.test(line)),
       "help should mention gift / present examples"
     );
+  });
+});
+
+describe("voice-nav marketplace Services section", () => {
+  const phrases = [
+    "services",
+    "service",
+    "services only",
+    "take me to services",
+    "Take me to services",
+    "show services",
+    "show me services",
+    "open services",
+    "go to services",
+    "open the services",
+  ];
+
+  for (const phrase of phrases) {
+    it(`opens Marketplace Services for “${phrase}” (not Buy Local)`, () => {
+      assert.equal(isMarketplaceServicesIntent(phrase), true, phrase);
+      assert.equal(isLocalStoreFindIntent(phrase), false, phrase);
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "open", phrase);
+      assert.equal(cmd.href, marketplaceSectionHref("services"), phrase);
+      assert.equal(cmd.label, "Services", phrase);
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.href, "/marketplace?section=services", phrase);
+      assert.match(action.speak ?? "", /Opening Services/i, phrase);
+      assert.equal(extractMarketplaceSearchQuery(phrase), null, phrase);
+    });
+  }
+
+  it("does not let “local” steal services navigation", () => {
+    const cmd = parseVoiceNavCommand("take me to services");
+    assert.notEqual(cmd.type, "find_local_stores");
+    assert.notEqual(cmd.href, "/local");
+  });
+});
+
+describe("voice-nav marketplace Rentals section", () => {
+  const phrases = [
+    "rent",
+    "renting",
+    "rentals",
+    "rental",
+    "hire",
+    "hiring",
+    "take me to renting",
+    "Take me to renting",
+    "renting products",
+    "take me to renting products",
+    "show rentals",
+    "open hire",
+    "go to rentals",
+  ];
+
+  for (const phrase of phrases) {
+    it(`opens Marketplace Rentals for “${phrase}” (not Buy Local)`, () => {
+      assert.equal(isMarketplaceRentalsIntent(phrase), true, phrase);
+      assert.equal(isLocalStoreFindIntent(phrase), false, phrase);
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "open", phrase);
+      assert.equal(cmd.href, marketplaceSectionHref("rentals"), phrase);
+      assert.equal(cmd.label, "Rentals", phrase);
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.href, "/marketplace?section=rentals", phrase);
+      assert.match(action.speak ?? "", /Opening Rentals/i, phrase);
+      assert.equal(extractMarketplaceSearchQuery(phrase), null, phrase);
+    });
+  }
+});
+
+describe("voice-nav nearby store → Buy Local (not marketplace)", () => {
+  const phrases = [
+    "Find me a store nearby",
+    "find a store nearby",
+    "find me a store",
+    "store near me",
+    "stores nearby",
+    "shops nearby",
+    "nearby stores",
+    "nearest store",
+    "local stores",
+    "buy local",
+    "stores near me",
+  ];
+
+  for (const phrase of phrases) {
+    it(`routes “${phrase}” to Buy Local, not Marketplace`, () => {
+      const cmd = parseVoiceNavCommand(phrase);
+      const action = resolveVoiceNavAction(cmd);
+      if (phrase.toLowerCase() === "buy local") {
+        assert.equal(cmd.type, "open", phrase);
+        assert.equal(action.href, "/local", phrase);
+      } else {
+        assert.equal(cmd.type, "find_local_stores", phrase);
+        assert.match(action.href ?? "", /^\/local/, phrase);
+      }
+      assert.doesNotMatch(action.href ?? "", /marketplace/i, phrase);
+      assert.equal(extractMarketplaceSearchQuery(phrase), null, phrase);
+    });
+  }
+});
+
+describe("voice-nav section deep-link helpers", () => {
+  it("builds section URLs for services and rentals", () => {
+    assert.equal(marketplaceSectionHref("services"), "/marketplace?section=services");
+    assert.equal(marketplaceSectionHref("rentals"), "/marketplace?section=rentals");
+    assert.equal(marketplaceSectionHref("all"), "/marketplace");
+  });
+
+  it("keeps product search and Ask Leafy working beside section opens", () => {
+    const search = parseVoiceNavCommand("Search for bamboo toothbrush");
+    assert.equal(search.type, "search_marketplace");
+    assert.equal(search.query, "bamboo toothbrush");
+
+    const leafy = parseVoiceNavCommand("Ask Leafy");
+    assert.equal(leafy.type, "open");
+    assert.equal(leafy.href, "/recommend");
+
+    const market = parseVoiceNavCommand("go to marketplace");
+    assert.equal(market.type, "open");
+    assert.equal(market.href, "/marketplace");
   });
 });
