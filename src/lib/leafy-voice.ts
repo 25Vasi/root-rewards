@@ -548,8 +548,7 @@ export function buildLeafySpeechScript(input: {
 }
 
 export const VOICE_COMMAND_HINTS =
-  "Try: “Add to cart” · “Add pick 2” · “Add bamboo bottle” · “Find nearest store” · “Read again”";
-
+  "Try saying: “Add to cart” · “Add pick 2” · “Add bamboo bottle” · “Find nearest store” · “Read again” — or ask a new shopping question anytime.";
 export const LEAFY_AUTO_SPEAK_KEY = "forest-buddies-leafy-auto-speak";
 export const LEAFY_LISTEN_AFTER_SPEAK_KEY =
   "forest-buddies-leafy-listen-after-speak";

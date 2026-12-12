@@ -312,7 +312,7 @@ export default function RecommendPage() {
 
     if (command.type === "stop") {
       stopLeafyVoice();
-      setVoiceStatus("Okay — voice paused.");
+      setVoiceStatus("Okay — voice paused. Tap Speak whenever you’re ready again.");
       speakFeedback("Okay. Voice paused.");
       return;
     }
@@ -320,7 +320,7 @@ export default function RecommendPage() {
     if (command.type === "help") {
       setVoiceStatus(VOICE_COMMAND_HINTS);
       speakFeedback(
-        "You can say: Add to cart. Add pick 2. Or say a product name. Or find nearest store. Or ask a new shopping question."
+        "Happy to help. You can say Add to cart, Add pick 2, say a product name, Find nearest store, or ask a new shopping question."
       );
       return;
     }
@@ -350,8 +350,12 @@ export default function RecommendPage() {
 
     if (command.type === "add_cart" || command.type === "add_cart_by_name") {
       if (picks.length === 0) {
-        setVoiceError("Ask Leafy for picks first, then say Add to cart.");
-        speakFeedback("I don’t have picks yet. Ask me what you’re shopping for.");
+        setVoiceError(
+          "Ask Leafy for a few picks first — then say Add to cart anytime."
+        );
+        speakFeedback(
+          "I don’t have picks yet. Tell me what you’re shopping for, and I’ll help."
+        );
         return;
       }
       const index =
@@ -360,10 +364,10 @@ export default function RecommendPage() {
           : matchProductBySpokenName(command.productQuery, names);
       if (index < 0 || index >= picks.length) {
         setVoiceError(
-          `I couldn’t match that. Try “Add pick 1” through “Add pick ${picks.length}”.`
+          `I couldn’t quite match that. Try “Add pick 1” through “Add pick ${picks.length}”.`
         );
         speakFeedback(
-          `I couldn’t find that product. Say add pick 1 through pick ${picks.length}.`
+          `I couldn’t find that product. Say add pick 1 through pick ${picks.length}, or say Help.`
         );
         return;
       }

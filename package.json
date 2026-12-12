@@ -25,7 +25,8 @@
     "test:rules": "firebase emulators:exec --only firestore \"npx mocha tests/shop-applications.rules.test.mjs --timeout 60000\"",
     "deploy:rules": "firebase deploy --only firestore:rules",
     "test:emails": "npx mocha tests/transactional-emails.test.mjs --timeout 10000",
-    "test:auth-redirect": "npx mocha tests/auth-redirect.test.mjs --timeout 10000"
+    "test:auth-redirect": "npx mocha tests/auth-redirect.test.mjs --timeout 10000",
+    "test:voice-nav": "npx mocha tests/voice-nav.test.mjs --timeout 10000"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

@@ -28,6 +28,7 @@ export type VoiceNavCommand =
   | { type: "how_far"; place: VoiceNavPlace }
   | { type: "directions_to"; place: VoiceNavPlace }
   | { type: "help" }
+  | { type: "greeting" }
   | { type: "unknown"; transcript: string };
 
 export const VOICE_NAV_HELP_LINES = [
@@ -48,9 +49,25 @@ export const VOICE_NAV_HELP_LINES = [
   "Help / What can I say?",
 ] as const;
 
-export const VOICE_NAV_HELP_SPOKEN =
-  "You can say: Open Buy Local, Open Leafy Kitchen, Open Leafy Parts, Open Ask Leafy, Open Marketplace, Open My Forest, Open cart, or Open donate. Try Find local stores, Nearest store, or Where is Tesco near me. Say Help anytime.";
+export const VOICE_NAV_GREETING_STATUS =
+  "Hi! How can I help you today? Here are a few things you can say:";
 
+export const VOICE_NAV_GREETING_SPOKEN =
+  "Hi! How can I help you today? You can say Open Buy Local, Open Ask Leafy, Find local stores, or Help for more ideas.";
+
+export const VOICE_NAV_HELP_SPOKEN =
+  "Happy to help. You can say Open Buy Local, Open Leafy Kitchen, Open Leafy Parts, Open Ask Leafy, Open Marketplace, Open My Forest, Open cart, or Open donate. Try Find local stores, Nearest store, or Where is Tesco near me. Say Help anytime.";
+
+/** Friendly welcome when the whole utterance is a greeting (not a command). */
+export const VOICE_NAV_GREETING_WORDS =
+  "hi|hello|hey|hiya|howdy|greetings|yo|good\\s+(?:morning|afternoon|evening)";
+
+const GREETING_TRAILING =
+  "there|folks|everyone|everybody|friend|friends|forest(?:\\s+buddies)?|buddy|buddies|leafy|all|ya|you(?:\\s+all)?|team|guys|mate|pal";
+
+const GREETING_UTTERANCE = new RegExp(
+  `^(?:${VOICE_NAV_GREETING_WORDS})(?:\\s+(?:${GREETING_TRAILING}))*$`
+);
 const KNOWN_CHAINS =
   /\b(sainsbury'?s?|tesco|waitrose|asda|aldi|lidl|whole\s*foods|boots|marks?\s*(?:and|&)\s*spencer|m\s*&\s*s|target|walmart|trader\s*joe'?s?|costco|co-?op)\b/i;
 
@@ -195,15 +212,14 @@ export function consumeVoiceNavFocusQuery(): string | null {
 }
 
 function storeMatchConfirmation(place: VoiceNavPlace): string {
-  return `Showing nearby stores — ${place.name} is about ${place.distanceLabel} away`;
+  return `Found it — ${place.name} is about ${place.distanceLabel} away`;
 }
 
 function storeMatchSpoken(place: VoiceNavPlace): string {
   return `${place.name} is about ${place.distanceLabel} away.`;
 }
-
 const NEARBY_STORES_FALLBACK =
-  "Here are nearby stores on Buy Local.";
+  "Here are nearby stores on Buy Local — take a look whenever you’re ready.";
 
 function normalizeTranscript(raw: string): string {
   return raw
@@ -213,6 +229,15 @@ function normalizeTranscript(raw: string): string {
     .trim();
 }
 
+/**
+ * True when the whole utterance is a greeting (word-boundary safe).
+ * Does not match substrings inside other words (e.g. "this") or real commands.
+ */
+export function isGreetingUtterance(transcript: string): boolean {
+  const t = normalizeTranscript(transcript);
+  if (!t) return false;
+  return GREETING_UTTERANCE.test(t);
+}
 function stripFiller(name: string): string {
   return name
     .replace(
@@ -275,15 +300,14 @@ export function isSiteNavigationCommand(
 }
 
 /**
- * Parse a spoken phrase into a site navigation command.
+ * Parse navigation intents only (no greeting). Used so greetings never win
+ * over a real command that happens to include a greeting word.
  */
-export function parseVoiceNavCommand(
+function parseVoiceNavCommandCore(
+  t: string,
   transcript: string,
-  places: VoiceNavPlace[] = getVoiceNavPlaces()
+  places: VoiceNavPlace[]
 ): VoiceNavCommand {
-  const t = normalizeTranscript(transcript);
-  if (!t) return { type: "unknown", transcript };
-
   if (
     /^(help|what can i say|commands|voice help|options|what can you do)$/.test(
       t
@@ -371,6 +395,27 @@ export function parseVoiceNavCommand(
   return { type: "unknown", transcript };
 }
 
+/**
+ * Parse a spoken phrase into a site navigation command.
+ * Real commands are checked first; greetings only match when the whole
+ * utterance is a greeting (optional friendly trailing words).
+ */
+export function parseVoiceNavCommand(
+  transcript: string,
+  places: VoiceNavPlace[] = getVoiceNavPlaces()
+): VoiceNavCommand {
+  const t = normalizeTranscript(transcript);
+  if (!t) return { type: "unknown", transcript };
+
+  const command = parseVoiceNavCommandCore(t, transcript, places);
+  if (command.type !== "unknown") return command;
+
+  if (GREETING_UTTERANCE.test(t)) {
+    return { type: "greeting" };
+  }
+
+  return { type: "unknown", transcript };
+}
 export type VoiceNavActionResult = {
   status: string;
   speak?: string;
@@ -387,16 +432,22 @@ export function resolveVoiceNavAction(
   const nearest = places[0] ?? null;
 
   switch (command.type) {
+    case "greeting":
+      return {
+        status: VOICE_NAV_GREETING_STATUS,
+        speak: VOICE_NAV_GREETING_SPOKEN,
+        showHelp: true,
+      };
     case "help":
       return {
-        status: "Here are site voice commands you can say:",
+        status: "Sure — here are handy voice commands you can try:",
         speak: VOICE_NAV_HELP_SPOKEN,
         showHelp: true,
       };
     case "open":
       return {
-        status: `Opening ${command.label}…`,
-        speak: `Opening ${command.label}.`,
+        status: `Opening ${command.label} for you…`,
+        speak: `Opening ${command.label} for you.`,
         href: command.href,
       };
     case "find_local_stores": {
@@ -463,7 +514,7 @@ export function resolveVoiceNavAction(
       }
       return {
         status: `Opening directions to ${nearest.name} — about ${nearest.distanceLabel} away`,
-        speak: `Opening directions to ${nearest.name}.`,
+        speak: `Sure — opening directions to ${nearest.name}.`,
         openUrl: nearest.directionsUrl,
         href: `/local#local-${nearest.kind}-${nearest.id}`,
         focusPayload: {
@@ -490,7 +541,7 @@ export function resolveVoiceNavAction(
     case "directions_to":
       return {
         status: `Opening directions to ${command.place.name} — about ${command.place.distanceLabel} away`,
-        speak: `Opening directions to ${command.place.name}.`,
+        speak: `Sure — opening directions to ${command.place.name}.`,
         openUrl: command.place.directionsUrl,
         href: `/local#local-${command.place.kind}-${command.place.id}`,
         focusPayload: {
@@ -504,14 +555,13 @@ export function resolveVoiceNavAction(
     case "unknown":
     default:
       return {
-        status: `I didn’t recognise “${command.transcript.trim()}” as a site command. Try one of these:`,
+        status: `I didn’t quite catch “${command.transcript.trim()}”. No worries — try one of these:`,
         speak:
-          "Sorry, I didn’t catch a navigation command. Say Help for examples, or try Open Buy Local.",
+          "I didn’t quite catch that. You can say Help for examples, or try Open Buy Local.",
         showHelp: true,
       };
   }
 }
-
 export function confirmVoiceNav(
   text: string,
   opts?: { enabled?: boolean }

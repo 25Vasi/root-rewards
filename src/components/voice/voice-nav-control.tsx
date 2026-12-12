@@ -97,17 +97,17 @@ export function VoiceNavControl({
     if (!isSpeechRecognitionSupported()) {
       setSupported(false);
       setError(
-        "Voice navigation isn’t available in this browser. Try Chrome or Edge — buttons and typing still work."
+        "Voice help isn’t available in this browser. Try Chrome or Edge — the menu and buttons still work fine."
       );
       setShowHelp(true);
       setPanelOpen(true);
-      setStatus("Speech recognition isn’t supported here.");
+      setStatus("Speech recognition isn’t supported here — tap Commands for ideas.");
       return;
     }
 
     stopListening();
     setError(null);
-    setStatus("Listening for a site command… try “Open Buy Local” or “Help”");
+    setStatus("Listening… say hi, or try “Open Buy Local” or “Help”");
     setInterim(null);
     setListening(true);
     setShowHelp(false);
@@ -116,7 +116,7 @@ export function VoiceNavControl({
     const handle = startListening({
       continuous: false,
       onInterim: (text) => setInterim(text),
-      onSpeechStart: () => setStatus("Hearing you…"),
+      onSpeechStart: () => setStatus("Hearing you… go ahead"),
       onResult: (transcript) => {
         applyTranscript(transcript);
       },
@@ -176,7 +176,7 @@ export function VoiceNavControl({
       className="mt-2 grid gap-1.5 rounded-xl border border-emerald-200/80 bg-white/90 px-3 py-2.5 text-xs text-emerald-950 sm:text-sm"
     >
       <li className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-800/70">
-        Example commands
+        Friendly examples
       </li>
       {VOICE_NAV_HELP_LINES.map((line) => (
         <li key={line} className="leading-snug">
@@ -276,7 +276,7 @@ export function VoiceNavControl({
           </Button>
         </div>
         <p className="mt-1.5 text-xs text-muted-foreground">
-          Opens pages and Buy Local stores.{" "}
+          Opens pages and Buy Local stores — say hi anytime for a quick welcome.{" "}
           <strong className="font-medium text-foreground">Speak</strong> above is
           only for shopping questions — it won’t run site navigation.
         </p>
