@@ -50,6 +50,7 @@ import {
   speakText,
   startListening,
   stopSpeaking,
+  unlockSpeechSynthesis,
   type SpeechRecognitionHandle,
 } from "@/lib/leafy-voice";
 import {
@@ -230,6 +231,7 @@ export default function RecommendPage() {
       setVoiceError("Ask Leafy a question first — then tap Speak.");
       return;
     }
+    unlockSpeechSynthesis();
     listenHandleRef.current?.stop();
     setListening(false);
     setInterimHeard(null);
@@ -391,6 +393,7 @@ export default function RecommendPage() {
       return;
     }
 
+    unlockSpeechSynthesis();
     listenHandleRef.current?.stop();
     stopSpeaking();
     setSpeaking(false);
@@ -441,6 +444,7 @@ export default function RecommendPage() {
   }
 
   function toggleListen() {
+    unlockSpeechSynthesis();
     if (listening) {
       listenHandleRef.current?.stop();
       listenHandleRef.current = null;
@@ -454,6 +458,7 @@ export default function RecommendPage() {
 
   /** Speak → dictate into the question input (speech recognition). */
   function toggleSpeakForInput() {
+    unlockSpeechSynthesis();
     if (dictating) {
       listenHandleRef.current?.stop();
       listenHandleRef.current = null;

@@ -1,6 +1,6 @@
 /**
- * VoiceNavControl UI: greeting must not render Friendly examples.
- * Uses jsdom + Testing Library with a mocked SpeechRecognition.
+ * VoiceNavControl UI: greeting TTS, no Friendly examples, re-arm after onend
+ * (and safety timeout), unlock priming on mic gesture.
  *
  * Run: npm run test:voice-nav
  */
@@ -33,7 +33,6 @@ globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-// matchMedia used by some UI primitives
 window.matchMedia =
   window.matchMedia ||
   function matchMedia() {
@@ -106,7 +105,6 @@ class MockSpeechRecognition {
         },
       ],
     });
-    // startListening calls recognition.stop() which fires onend
   }
 
   emitError(code) {
@@ -114,22 +112,88 @@ class MockSpeechRecognition {
   }
 }
 
+class MockSpeechSynthesisUtterance {
+  constructor(text) {
+    this.text = text;
+    this.lang = "en-US";
+    this.rate = 1;
+    this.pitch = 1;
+    this.volume = 1;
+    this.voice = null;
+    this.onstart = null;
+    this.onend = null;
+    this.onerror = null;
+  }
+}
+
+const uttered = [];
+/** Pending utterances waiting for manual end (when autoEnd is false). */
+const pendingUtters = [];
+let autoEndSpeech = true;
+let cancelCount = 0;
+
 window.SpeechRecognition = MockSpeechRecognition;
 window.webkitSpeechRecognition = MockSpeechRecognition;
+window.SpeechSynthesisUtterance = MockSpeechSynthesisUtterance;
+globalThis.SpeechSynthesisUtterance = MockSpeechSynthesisUtterance;
+
 window.speechSynthesis = {
   speaking: false,
   pending: false,
-  cancelled: false,
-  speak() {},
+  paused: false,
+  getVoices() {
+    return [
+      {
+        name: "Google US English",
+        lang: "en-US",
+        localService: true,
+        default: true,
+        voiceURI: "google-us",
+      },
+    ];
+  },
+  speak(utter) {
+    uttered.push({
+      text: utter.text,
+      volume: utter.volume,
+      cancelCountAtSpeak: cancelCount,
+    });
+    this.speaking = true;
+    this.pending = false;
+    if (autoEndSpeech) {
+      queueMicrotask(() => {
+        utter.onstart?.();
+        queueMicrotask(() => {
+          this.speaking = false;
+          utter.onend?.();
+        });
+      });
+    } else {
+      pendingUtters.push(utter);
+    }
+  },
   cancel() {
+    cancelCount += 1;
     this.speaking = false;
     this.pending = false;
+    this.paused = false;
   },
-  getVoices() {
-    return [];
+  resume() {
+    this.paused = false;
   },
-  resume() {},
+  addEventListener() {},
+  removeEventListener() {},
+  onvoiceschanged: null,
 };
+
+function endPendingSpeech() {
+  const queue = pendingUtters.splice(0, pendingUtters.length);
+  for (const utter of queue) {
+    utter.onstart?.();
+    window.speechSynthesis.speaking = false;
+    utter.onend?.();
+  }
+}
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -170,6 +234,10 @@ function hasWelcome(container) {
   return /Hi! How can I help you today\?/i.test(container.textContent || "");
 }
 
+function audibleUtterances() {
+  return uttered.filter((u) => (u.volume ?? 1) > 0 && String(u.text).trim());
+}
+
 async function flushTimers(ms = 0) {
   await act(async () => {
     await new Promise((r) => setTimeout(r, ms));
@@ -178,9 +246,22 @@ async function flushTimers(ms = 0) {
 
 describe("VoiceNavControl UI — greeting does not show examples", () => {
   beforeEach(() => {
+    // Other speech unit tests may replace globalThis.window — restore jsdom.
+    globalThis.window = window;
+    globalThis.document = window.document;
+    window.SpeechRecognition = MockSpeechRecognition;
+    window.webkitSpeechRecognition = MockSpeechRecognition;
+    window.SpeechSynthesisUtterance = MockSpeechSynthesisUtterance;
+    globalThis.SpeechSynthesisUtterance = MockSpeechSynthesisUtterance;
+
     MockSpeechRecognition.reset();
+    uttered.length = 0;
+    pendingUtters.length = 0;
+    autoEndSpeech = true;
+    cancelCount = 0;
     window.speechSynthesis.speaking = false;
     window.speechSynthesis.pending = false;
+    window.speechSynthesis.paused = false;
     document.body.innerHTML = "";
   });
 
@@ -197,6 +278,7 @@ describe("VoiceNavControl UI — greeting does not show examples", () => {
       act(() => {
         rec.emitFinal("Hi");
       });
+      await flushTimers(40);
 
       assert.equal(hasWelcome(container), true, "welcome status visible");
       assert.equal(
@@ -205,8 +287,6 @@ describe("VoiceNavControl UI — greeting does not show examples", () => {
         "examples must not render after greeting"
       );
 
-      // Advance past TTS wait + cushion; soft silence on follow-up must stay quiet.
-      window.speechSynthesis.speaking = false;
       await flushTimers(500);
       const followUp = MockSpeechRecognition.latest();
       if (followUp && followUp !== rec && followUp._started) {
@@ -215,7 +295,6 @@ describe("VoiceNavControl UI — greeting does not show examples", () => {
         });
         await flushTimers(50);
       } else {
-        // Poll until re-arm starts (speech idle path).
         await flushTimers(600);
         const rearmed = MockSpeechRecognition.latest();
         if (rearmed && rearmed !== rec) {
@@ -236,6 +315,120 @@ describe("VoiceNavControl UI — greeting does not show examples", () => {
       unmount();
     });
 
+    it(`variant=${variant}: speaks greeting via speechSynthesis`, async () => {
+      const { container, unmount } = render(
+        React.createElement(VoiceNavControl, { variant })
+      );
+
+      clickMic(container);
+      // Let unlock priming settle so greeting speak does not wait on cancel+delay.
+      await flushTimers(30);
+      window.speechSynthesis.speaking = false;
+      window.speechSynthesis.pending = false;
+
+      act(() => {
+        MockSpeechRecognition.latest().emitFinal("Hi");
+      });
+      // clearSynthThen may delay ~80ms when synth was busy after unlock.
+      await flushTimers(150);
+
+      const spoken = audibleUtterances();
+      assert.ok(
+        spoken.some((u) => u.text === "Hi! How can I help you today?"),
+        `expected greeting speak(), got ${JSON.stringify(spoken)}`
+      );
+      assert.equal(hasFriendlyExamples(container), false);
+      unmount();
+    });
+
+    it(`variant=${variant}: unlock/priming speak occurs on mic gesture`, () => {
+      const before = uttered.length;
+      const { container, unmount } = render(
+        React.createElement(VoiceNavControl, { variant })
+      );
+      clickMic(container);
+      const primed = uttered.slice(before);
+      assert.ok(
+        primed.some((u) => (u.volume === 0 || !String(u.text).trim())),
+        "silent/empty unlock utterance on click"
+      );
+      unmount();
+    });
+
+    it(`variant=${variant}: re-arms recognition after utterance onend`, async () => {
+      autoEndSpeech = false;
+      const { container, unmount } = render(
+        React.createElement(VoiceNavControl, { variant })
+      );
+
+      clickMic(container);
+      // Finish unlock priming so greeting speak is queued without cancel delay.
+      act(() => {
+        endPendingSpeech();
+      });
+      await flushTimers(20);
+      window.speechSynthesis.speaking = false;
+
+      const first = MockSpeechRecognition.latest();
+      const countBefore = MockSpeechRecognition.instances.length;
+
+      act(() => {
+        first.emitFinal("Hi");
+      });
+      await flushTimers(120);
+
+      assert.ok(
+        pendingUtters.some((u) => u.text === "Hi! How can I help you today?"),
+        "greeting utterance should be pending"
+      );
+
+      // Still speaking — must not have re-armed yet.
+      assert.equal(
+        MockSpeechRecognition.instances.length,
+        countBefore,
+        "must not re-arm while TTS still running"
+      );
+
+      act(() => {
+        endPendingSpeech();
+      });
+      // onend → cushion 400ms
+      await flushTimers(500);
+
+      const followUp = MockSpeechRecognition.latest();
+      assert.ok(followUp, "follow-up recognition exists");
+      assert.notEqual(followUp, first, "new recognition after speak end");
+      assert.equal(followUp._started, true);
+      assert.equal(hasFriendlyExamples(container), false);
+      unmount();
+    });
+
+    it(`variant=${variant}: re-arms via safety timeout if onend never fires`, async () => {
+      autoEndSpeech = false;
+      const { container, unmount } = render(
+        React.createElement(VoiceNavControl, { variant })
+      );
+
+      clickMic(container);
+      const first = MockSpeechRecognition.latest();
+      act(() => {
+        first.emitFinal("Hi");
+      });
+      await flushTimers(40);
+
+      const countMid = MockSpeechRecognition.instances.length;
+      // Do not end utterance — wait past SPEAK_REARM_SAFETY_MS (9000) + cushion.
+      await flushTimers(9500);
+
+      assert.ok(
+        MockSpeechRecognition.instances.length > countMid,
+        "safety timeout must re-arm listening"
+      );
+      assert.equal(hasWelcome(container), true);
+      assert.equal(hasFriendlyExamples(container), false);
+      unmount();
+    });
+
     it(`variant=${variant}: TTS echo of welcome does not open examples`, async () => {
       const { container, unmount } = render(
         React.createElement(VoiceNavControl, { variant })
@@ -247,7 +440,6 @@ describe("VoiceNavControl UI — greeting does not show examples", () => {
       });
       assert.equal(hasFriendlyExamples(container), false);
 
-      window.speechSynthesis.speaking = false;
       await flushTimers(1000);
       const followUp = MockSpeechRecognition.latest();
       assert.ok(followUp, "follow-up recognition exists");
