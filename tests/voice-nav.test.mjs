@@ -1,5 +1,5 @@
 /**
- * Site voice help: greetings, command parsing, and warmer action copy.
+ * Site voice help: greetings, search, Ask Leafy, command parsing, warmer copy.
  *
  * Run: npm run test:voice-nav
  */
@@ -14,8 +14,13 @@ const {
   resolveVoiceNavAction,
   isGreetingUtterance,
   isSiteNavigationCommand,
+  isAskLeafyIntent,
+  extractMarketplaceSearchQuery,
+  cleanMarketplaceSearchTerm,
+  marketplaceSearchHref,
   VOICE_NAV_GREETING_STATUS,
   VOICE_NAV_GREETING_SPOKEN,
+  VOICE_NAV_HELP_LINES,
   setVoiceNavPlaces,
 } = await import("../src/lib/voice-nav.ts");
 
@@ -85,6 +90,8 @@ describe("voice-nav greetings", () => {
     assert.equal(parseVoiceNavCommand("find local stores").type, "find_local_stores");
     assert.equal(parseVoiceNavCommand("help").type, "help");
     assert.equal(parseVoiceNavCommand("what can I say?").type, "help");
+    assert.equal(parseVoiceNavCommand("search for bamboo").type, "search_marketplace");
+    assert.equal(parseVoiceNavCommand("ask leafy").type, "open");
   });
 });
 
@@ -128,5 +135,141 @@ describe("voice-nav existing commands still work", () => {
     assert.match(unknown.status, /didn’t quite catch/i);
     assert.equal(unknown.showHelp, true);
     assert.match(unknown.speak ?? "", /Help for examples/i);
+  });
+
+  it("lists search and Ask Leafy examples in help", () => {
+    assert.ok(
+      VOICE_NAV_HELP_LINES.some((line) => /ask leafy/i.test(line)),
+      "help should mention Ask Leafy"
+    );
+    assert.ok(
+      VOICE_NAV_HELP_LINES.some((line) => /search for/i.test(line)),
+      "help should mention search"
+    );
+    assert.ok(
+      VOICE_NAV_HELP_LINES.some((line) => /bamboo/i.test(line)),
+      "help should include a search example"
+    );
+  });
+});
+
+describe("voice-nav Ask Leafy intents", () => {
+  const phrases = [
+    "Ask Leafy",
+    "Open Ask Leafy",
+    "talk to Leafy",
+    "speak to Leafy",
+    "ask leafy a question",
+    "Leafy",
+    "please open Ask Leafy",
+    "can you talk to leafy",
+    "ask leafie",
+    "open leafie",
+    "talk to leafie",
+  ];
+
+  for (const phrase of phrases) {
+    it(`opens Ask Leafy for “${phrase}”`, () => {
+      assert.equal(isAskLeafyIntent(phrase), true);
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "open");
+      assert.equal(cmd.href, "/recommend");
+      assert.equal(cmd.label, "Ask Leafy");
+      const action = resolveVoiceNavAction(cmd);
+      assert.match(action.status, /Opening Ask Leafy/i);
+      assert.equal(action.href, "/recommend");
+    });
+  }
+
+  it("does not steal Leafy Kitchen or Parts", () => {
+    const kitchen = parseVoiceNavCommand("Open Leafy Kitchen");
+    assert.equal(kitchen.type, "open");
+    assert.equal(kitchen.href, "/kitchen");
+
+    const parts = parseVoiceNavCommand("Leafy Parts");
+    assert.equal(parts.type, "open");
+    assert.equal(parts.href, "/parts");
+  });
+});
+
+describe("voice-nav marketplace search intents", () => {
+  it("cleans filler words from search terms", () => {
+    assert.equal(
+      cleanMarketplaceSearchTerm("for me some bamboo products please"),
+      "bamboo"
+    );
+    assert.equal(cleanMarketplaceSearchTerm("bamboo toothbrush"), "bamboo toothbrush");
+  });
+
+  it("builds the real marketplace ?q= search URL", () => {
+    assert.equal(
+      marketplaceSearchHref("bamboo toothbrush"),
+      "/marketplace?q=bamboo%20toothbrush"
+    );
+  });
+
+  const cases = [
+    ["find bamboo toothbrush", "bamboo toothbrush"],
+    ["search for bamboo toothbrush", "bamboo toothbrush"],
+    ["show me bamboo products", "bamboo"],
+    ["look for reusable bottles", "reusable bottles"],
+    ["I want bamboo toothbrush", "bamboo toothbrush"],
+    ["I need some soap please", "soap"],
+    ["do you have bamboo products", "bamboo"],
+    ["buy bamboo toothbrush", "bamboo toothbrush"],
+    ["please search for eco towels", "eco towels"],
+    ["can you find beeswax wraps", "beeswax wraps"],
+  ];
+
+  for (const [phrase, expectedQuery] of cases) {
+    it(`searches marketplace for “${phrase}” → “${expectedQuery}”`, () => {
+      assert.equal(extractMarketplaceSearchQuery(phrase), expectedQuery);
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "search_marketplace");
+      assert.equal(cmd.query, expectedQuery);
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(
+        action.status,
+        `Searching the marketplace for ${expectedQuery}`
+      );
+      assert.equal(action.speak, action.status);
+      assert.equal(action.href, marketplaceSearchHref(expectedQuery));
+    });
+  }
+
+  it("falls back to help list when search has no usable term", () => {
+    const emptySearch = parseVoiceNavCommand("search for products please");
+    assert.equal(emptySearch.type, "unknown");
+    const action = resolveVoiceNavAction(emptySearch);
+    assert.equal(action.showHelp, true);
+  });
+
+  it("does not hijack local-store or Buy Local phrases as product search", () => {
+    assert.equal(parseVoiceNavCommand("find local stores").type, "find_local_stores");
+    assert.equal(parseVoiceNavCommand("buy local").type, "open");
+    assert.equal(parseVoiceNavCommand("Where is Tesco near me?").type, "how_far");
+    assert.equal(extractMarketplaceSearchQuery("find local stores"), null);
+    assert.equal(extractMarketplaceSearchQuery("buy local"), null);
+  });
+
+  it("prefers Ask Leafy over product search when both could apply", () => {
+    const cmd = parseVoiceNavCommand("ask leafy about bamboo");
+    assert.equal(cmd.type, "open");
+    assert.equal(cmd.href, "/recommend");
+  });
+});
+
+describe("voice-nav flexible recognition", () => {
+  it("tolerates case, punctuation, and polite fillers on known commands", () => {
+    const cart = parseVoiceNavCommand("PLEASE, can you open cart?");
+    assert.equal(cart.type, "open");
+    assert.equal(cart.href, "/cart");
+
+    const market = parseVoiceNavCommand("Could you take me to the marketplace please");
+    assert.equal(market.type, "open");
+    assert.equal(market.href, "/marketplace");
+
+    const help = parseVoiceNavCommand("What can I say?!");
+    assert.equal(help.type, "help");
   });
 });

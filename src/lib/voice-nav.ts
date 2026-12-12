@@ -22,6 +22,7 @@ export type VoiceNavPlace = {
 
 export type VoiceNavCommand =
   | { type: "open"; href: string; label: string }
+  | { type: "search_marketplace"; query: string }
   | { type: "find_local_stores"; focusQuery?: string }
   | { type: "nearest_distance" }
   | { type: "directions_nearest" }
@@ -35,8 +36,11 @@ export const VOICE_NAV_HELP_LINES = [
   "Open Buy Local",
   "Open Leafy Kitchen",
   "Open Leafy Parts",
-  "Open Ask Leafy",
+  "Ask Leafy / Open Ask Leafy",
   "Open Marketplace",
+  "Search for bamboo toothbrush",
+  "Find bamboo products",
+  "Show me bamboo products",
   "Open My Forest",
   "Open cart",
   "Open donate / Support a cause",
@@ -53,10 +57,10 @@ export const VOICE_NAV_GREETING_STATUS =
   "Hi! How can I help you today? Here are a few things you can say:";
 
 export const VOICE_NAV_GREETING_SPOKEN =
-  "Hi! How can I help you today? You can say Open Buy Local, Open Ask Leafy, Find local stores, or Help for more ideas.";
+  "Hi! How can I help you today? You can say Open Buy Local, Ask Leafy, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
 
 export const VOICE_NAV_HELP_SPOKEN =
-  "Happy to help. You can say Open Buy Local, Open Leafy Kitchen, Open Leafy Parts, Open Ask Leafy, Open Marketplace, Open My Forest, Open cart, or Open donate. Try Find local stores, Nearest store, or Where is Tesco near me. Say Help anytime.";
+  "Happy to help. You can say Open Buy Local, Open Leafy Kitchen, Open Leafy Parts, Ask Leafy, Open Marketplace, Search for bamboo toothbrush, Open My Forest, Open cart, or Open donate. Try Find local stores, Nearest store, or Where is Tesco near me. Say Help anytime.";
 
 /** Friendly welcome when the whole utterance is a greeting (not a command). */
 export const VOICE_NAV_GREETING_WORDS =
@@ -68,6 +72,10 @@ const GREETING_TRAILING =
 const GREETING_UTTERANCE = new RegExp(
   `^(?:${VOICE_NAV_GREETING_WORDS})(?:\\s+(?:${GREETING_TRAILING}))*$`
 );
+
+/** Speech-recognition friendly Leafy name (leafy / leafie / leafi). */
+const LEAFY_NAME = String.raw`leaf(?:y|ie|i)`;
+
 const KNOWN_CHAINS =
   /\b(sainsbury'?s?|tesco|waitrose|asda|aldi|lidl|whole\s*foods|boots|marks?\s*(?:and|&)\s*spencer|m\s*&\s*s|target|walmart|trader\s*joe'?s?|costco|co-?op)\b/i;
 
@@ -102,11 +110,15 @@ const OPEN_TARGETS: Array<{
     ],
   },
   {
+    // Kept after Kitchen/Parts so “Leafy Kitchen/Parts” never open Ask Leafy.
+    // Flexible talk-to / leafie variants also match later via isAskLeafyIntent.
     href: "/recommend",
     label: "Ask Leafy",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(ask\s*)?leafy\b/,
-      /^(ask\s*)?leafy$/,
+      new RegExp(
+        String.raw`\b(open|go to|show|take me to|navigate to)\s+(ask\s*)?(?:${LEAFY_NAME})\b`
+      ),
+      new RegExp(String.raw`^(?:ask\s*)?(?:${LEAFY_NAME})$`),
       /\b(open|go to)\s+recommend(er)?\b/,
     ],
   },
@@ -230,6 +242,28 @@ function normalizeTranscript(raw: string): string {
 }
 
 /**
+ * Strip polite / navigation filler so “please can you open cart” still matches.
+ * Does not strip product/search content words.
+ */
+export function stripVoiceCommandFiller(transcript: string): string {
+  let t = normalizeTranscript(transcript);
+  if (!t) return t;
+
+  // Leading politeness / soft requests
+  t = t.replace(
+    /^(?:(?:please|kindly)\s+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)+/g,
+    ""
+  );
+  t = t.replace(/^(?:please|kindly)\s+/g, "");
+  t = t.replace(/^(?:i\s+)?(?:wanna|want to|need to|would like to)\s+/g, "");
+
+  // Trailing please / thanks
+  t = t.replace(/\s+(?:please|thanks|thank you)$/g, "");
+
+  return t.replace(/\s+/g, " ").trim();
+}
+
+/**
  * True when the whole utterance is a greeting (word-boundary safe).
  * Does not match substrings inside other words (e.g. "this") or real commands.
  */
@@ -248,6 +282,112 @@ function stripFiller(name: string): string {
     .trim();
 }
 
+/** Build the marketplace search results URL for a spoken query. */
+export function marketplaceSearchHref(query: string): string {
+  const q = query.trim();
+  return `/marketplace?q=${encodeURIComponent(q)}`;
+}
+
+/**
+ * Extract a product search term from natural voice requests.
+ * Returns null when the utterance is not a search intent or has no usable term.
+ */
+export function extractMarketplaceSearchQuery(
+  transcript: string
+): string | null {
+  const t = stripVoiceCommandFiller(transcript);
+  if (!t) return null;
+
+  // Never steal local-store / nav phrasing that belongs elsewhere
+  if (
+    /\b(local\s+stores?|nearest|closest|near me|directions?|buy\s*local)\b/.test(
+      t
+    ) ||
+    KNOWN_CHAINS.test(t)
+  ) {
+    return null;
+  }
+
+  // Never treat Leafy / kitchen / parts opens as product search
+  if (
+    new RegExp(
+      `\\b(?:ask\\s+)?(?:${LEAFY_NAME})\\b|\\b(?:leafy\\s*)?(?:kitchen|parts)\\b|\\brecommend(?:er)?\\b`
+    ).test(t)
+  ) {
+    return null;
+  }
+
+  const intentPatterns: RegExp[] = [
+    /^(?:search(?:\s+for)?|look(?:\s+for)?|find|show(?:\s+me)?|get(?:\s+me)?)\s+(.+)$/,
+    /^(?:i\s+)?(?:want|need|wanna)\s+(.+)$/,
+    /^(?:do\s+you\s+have|have\s+you\s+got|got\s+any)\s+(.+)$/,
+    /^(?:buy|purchase|shop\s+for)\s+(.+)$/,
+  ];
+
+  let rawTerm: string | null = null;
+  for (const re of intentPatterns) {
+    const m = t.match(re);
+    if (m?.[1]?.trim()) {
+      rawTerm = m[1].trim();
+      break;
+    }
+  }
+  if (!rawTerm) return null;
+
+  const cleaned = cleanMarketplaceSearchTerm(rawTerm);
+  return cleaned || null;
+}
+
+/** Strip filler words from an extracted search phrase. */
+export function cleanMarketplaceSearchTerm(raw: string): string {
+  const stop = new Set([
+    "a",
+    "an",
+    "the",
+    "some",
+    "any",
+    "for",
+    "me",
+    "us",
+    "please",
+    "now",
+    "product",
+    "products",
+    "item",
+    "items",
+    "thing",
+    "things",
+    "listing",
+    "listings",
+    "something",
+  ]);
+  return normalizeTranscript(raw)
+    .split(/\s+/)
+    .filter((w) => w && !stop.has(w))
+    .join(" ")
+    .trim();
+}
+
+/** Flexible Ask Leafy open intents (after other specific commands). */
+export function isAskLeafyIntent(transcript: string): boolean {
+  const t = stripVoiceCommandFiller(transcript);
+  if (!t) return false;
+
+  // Kitchen / Parts win elsewhere — do not treat as Ask Leafy
+  if (/\b(?:leafy\s*)?(?:kitchen|parts)\b/.test(t)) return false;
+
+  const leafy = LEAFY_NAME;
+  return (
+    new RegExp(
+      `\\b(?:open|go to|show|take me to|navigate to|talk to|speak (?:to|with)|chat with)\\s+(?:ask\\s+)?(?:${leafy})\\b`
+    ).test(t) ||
+    new RegExp(`\\bask\\s+(?:${leafy})(?:\\s+a\\s+question)?\\b`).test(t) ||
+    new RegExp(`^(?:ask\\s+)?(?:${leafy})$`).test(t) ||
+    /\b(open|go to)\s+recommend(er)?\b/.test(t) ||
+    /^recommend(er)?$/.test(t)
+  );
+}
+
 /** Score how well a spoken query matches a place name (higher is better). */
 export function scorePlaceNameMatch(query: string, name: string): number {
   const q = normalizeTranscript(stripFiller(query));
@@ -257,9 +397,9 @@ export function scorePlaceNameMatch(query: string, name: string): number {
   if (n.startsWith(q) || q.startsWith(n)) return 92;
   if (n.includes(q)) return 85;
   if (q.includes(n) && n.length >= 4) return 80;
-  const tokens = q.split(" ").filter((t) => t.length > 2);
+  const tokens = q.split(" ").filter((tok) => tok.length > 2);
   if (tokens.length === 0) return 0;
-  const hits = tokens.filter((t) => n.includes(t)).length;
+  const hits = tokens.filter((tok) => n.includes(tok)).length;
   if (hits === 0) return 0;
   return (hits / tokens.length) * 70;
 }
@@ -302,6 +442,9 @@ export function isSiteNavigationCommand(
 /**
  * Parse navigation intents only (no greeting). Used so greetings never win
  * over a real command that happens to include a greeting word.
+ *
+ * Order: help → open pages (except Ask Leafy) → local/store intents →
+ * Ask Leafy → marketplace search → unknown.
  */
 function parseVoiceNavCommandCore(
   t: string,
@@ -379,6 +522,9 @@ function parseVoiceNavCommandCore(
     /(?:directions?|navigate|take me)\s+to\s+(.+)/
   );
   if (directionsToMatch?.[1]) {
+    // Avoid stealing “take me to cart/marketplace/…” page opens — already
+    // handled above when the target matched OPEN_TARGETS. Remaining
+    // “directions/take me to [store]” goes to Buy Local.
     const place = matchPlaceByName(directionsToMatch[1], places);
     if (place) return { type: "directions_to", place };
     const focus = stripFiller(directionsToMatch[1]);
@@ -390,6 +536,29 @@ function parseVoiceNavCommandCore(
     /\b(directions?|navigate)\s+(please|now)?$/.test(t)
   ) {
     return { type: "directions_nearest" };
+  }
+
+  // Ask Leafy after other specific commands (speech variants included)
+  if (isAskLeafyIntent(t)) {
+    return { type: "open", href: "/recommend", label: "Ask Leafy" };
+  }
+
+  // Product / marketplace search intents
+  const searchQuery = extractMarketplaceSearchQuery(t);
+  if (searchQuery) {
+    return { type: "search_marketplace", query: searchQuery };
+  }
+
+  // Search-shaped but empty term → fall through to unknown/help list
+  if (
+    /^(?:search(?:\s+for)?|look(?:\s+for)?|find|show(?:\s+me)?|get(?:\s+me)?|i\s+(?:want|need)|do\s+you\s+have|buy)\s*$/.test(
+      t
+    ) ||
+    /^(?:search(?:\s+for)?|look(?:\s+for)?|find|show(?:\s+me)?)\s+(?:some\s+)?(?:products?|items?)(?:\s+please)?$/.test(
+      t
+    )
+  ) {
+    return { type: "unknown", transcript };
   }
 
   return { type: "unknown", transcript };
@@ -404,13 +573,17 @@ export function parseVoiceNavCommand(
   transcript: string,
   places: VoiceNavPlace[] = getVoiceNavPlaces()
 ): VoiceNavCommand {
-  const t = normalizeTranscript(transcript);
+  const normalized = normalizeTranscript(transcript);
+  if (!normalized) return { type: "unknown", transcript };
+
+  const t = stripVoiceCommandFiller(normalized);
   if (!t) return { type: "unknown", transcript };
 
   const command = parseVoiceNavCommandCore(t, transcript, places);
   if (command.type !== "unknown") return command;
 
-  if (GREETING_UTTERANCE.test(t)) {
+  // Greetings: whole-utterance only (use original normalized text, not filler strip)
+  if (GREETING_UTTERANCE.test(normalized)) {
     return { type: "greeting" };
   }
 
@@ -450,6 +623,15 @@ export function resolveVoiceNavAction(
         speak: `Opening ${command.label} for you.`,
         href: command.href,
       };
+    case "search_marketplace": {
+      const query = command.query.trim();
+      const status = `Searching the marketplace for ${query}`;
+      return {
+        status,
+        speak: status,
+        href: marketplaceSearchHref(query),
+      };
+    }
     case "find_local_stores": {
       const focus = command.focusQuery?.trim();
       if (focus) {
@@ -597,11 +779,18 @@ export function runVoiceNavAction(
 
   const href = action.href;
   const hashIdx = href.indexOf("#");
-  const path = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+  const pathWithQuery = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
   const hash = hashIdx >= 0 ? href.slice(hashIdx + 1) : "";
+  const path = pathWithQuery.split("?")[0] || pathWithQuery;
   const pathname = opts.pathname ?? "";
 
   if (path && path !== pathname) {
+    opts.navigate(href);
+    return;
+  }
+
+  // Same path — still navigate when query/hash changed (e.g. marketplace ?q=)
+  if (pathWithQuery.includes("?") || pathWithQuery !== pathname) {
     opts.navigate(href);
     return;
   }
