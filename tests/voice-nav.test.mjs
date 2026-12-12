@@ -78,14 +78,19 @@ describe("voice-nav greetings", () => {
   ];
 
   for (const phrase of greetings) {
-    it(`treats “${phrase}” as a greeting`, () => {
+    it(`treats “${phrase}” as a greeting with welcome only (no examples)`, () => {
       assert.equal(isGreetingUtterance(phrase), true);
       assert.equal(parseVoiceNavCommand(phrase).type, "greeting");
       assert.equal(isSiteNavigationCommand(phrase), true);
       const action = resolveVoiceNavAction(parseVoiceNavCommand(phrase));
       assert.equal(action.status, VOICE_NAV_GREETING_STATUS);
       assert.equal(action.speak, VOICE_NAV_GREETING_SPOKEN);
-      assert.equal(action.showHelp, true);
+      assert.equal(action.status, "Hi! How can I help you today?");
+      assert.equal(action.speak, "Hi! How can I help you today?");
+      assert.equal(action.showHelp, false);
+      assert.equal(action.keepListening, true);
+      assert.doesNotMatch(action.status, /here are|things you can say|examples/i);
+      assert.doesNotMatch(action.speak ?? "", /open buy local|help for more|examples/i);
     });
   }
 
@@ -136,17 +141,35 @@ describe("voice-nav existing commands still work", () => {
     assert.match(directions.place.name, /Sainsbury/i);
   });
 
-  it("keeps help and unknown warmer copy", () => {
+  it("keeps help and unknown warmer copy with examples", () => {
     const help = resolveVoiceNavAction(parseVoiceNavCommand("help"));
     assert.match(help.status, /handy voice commands/i);
     assert.equal(help.showHelp, true);
+    assert.equal(help.keepListening, undefined);
 
     const unknown = resolveVoiceNavAction(
       parseVoiceNavCommand("fly me to the moon")
     );
     assert.match(unknown.status, /didn’t quite catch/i);
     assert.equal(unknown.showHelp, true);
+    assert.equal(unknown.keepListening, undefined);
     assert.match(unknown.speak ?? "", /Help for examples/i);
+  });
+
+  it("shows examples for help aliases like show commands / examples", () => {
+    for (const phrase of [
+      "show commands",
+      "show me the commands",
+      "examples",
+      "show examples",
+      "list commands",
+      "what can I say",
+    ]) {
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "help", phrase);
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.showHelp, true, phrase);
+    }
   });
 
   it("lists Buy Local, Ask Leafy, snap search, and marketplace examples in help", () => {
@@ -721,7 +744,15 @@ describe("voice-nav unclear requests show examples", () => {
       parseVoiceNavCommand("blargle fizz buzz")
     );
     assert.equal(action.showHelp, true);
+    assert.notEqual(action.keepListening, true);
     assert.match(action.status, /didn’t quite catch/i);
+  });
+
+  it("does not auto-show examples after a greeting", () => {
+    const action = resolveVoiceNavAction(parseVoiceNavCommand("Hi"));
+    assert.equal(action.showHelp, false);
+    assert.equal(action.keepListening, true);
+    assert.equal(action.status, VOICE_NAV_GREETING_STATUS);
   });
 
   it("includes gift help examples when showing the help list", () => {
