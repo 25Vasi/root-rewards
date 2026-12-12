@@ -1,5 +1,6 @@
 /**
- * Ask Leafy (/recommend) UI regressions: example chips fill + focus,
+ * Ask Leafy (/recommend) UI regressions: visible redesign v2 —
+ * large heading, chips above question, selected state + highlight,
  * prominent Ask Leafy CTA, Speak vs Listen clarity.
  *
  * Run: npx mocha tests/ask-leafy-ui.test.mjs --timeout 10000
@@ -21,6 +22,10 @@ const pageSource = readFileSync(
 );
 const examplesSource = readFileSync(
   join(root, "src/components/recommend/ask-leafy-examples.tsx"),
+  "utf8"
+);
+const globalsSource = readFileSync(
+  join(root, "src/app/globals.css"),
   "utf8"
 );
 
@@ -55,24 +60,41 @@ describe("Ask Leafy example chips", () => {
     }
   });
 
-  it("page fills the question box and focuses it on chip select", () => {
+  it("page fills the question box, focuses it, and highlights on chip select", () => {
     assert.match(pageSource, /function fillExampleQuestion/);
     assert.match(pageSource, /queryRef\.current/);
     assert.match(pageSource, /el\.focus\(\)/);
+    assert.match(pageSource, /setQueryHighlight\(true\)/);
+    assert.match(pageSource, /animate-fb-query-glow/);
+    assert.match(pageSource, /setSelectedExampleId/);
     assert.match(pageSource, /fillExampleQuestion\(example\)/);
     assert.doesNotMatch(
       pageSource,
       /onSelect=\{\(example\) => \{\s*setQuery\(example\.query\);\s*setBudget\(String\(example\.budget\)\);\s*void runRecommend/
     );
-    assert.match(examplesSource, /Tap a chip to fill your question/);
+    assert.match(examplesSource, /Try asking/);
+    assert.match(examplesSource, /selectedId/);
+    assert.match(examplesSource, /aria-pressed=\{selected\}/);
+    assert.match(globalsSource, /animate-fb-query-glow/);
+  });
+
+  it("places example chips above the question textarea", () => {
+    const examplesIdx = pageSource.indexOf("<AskLeafyExamples");
+    const queryIdx = pageSource.indexOf('id="rec-query"');
+    assert.ok(examplesIdx > 0, "AskLeafyExamples should be rendered");
+    assert.ok(queryIdx > 0, "question textarea should exist");
+    assert.ok(
+      examplesIdx < queryIdx,
+      "example chips must appear above the question box"
+    );
   });
 });
 
 describe("Ask Leafy page chrome", () => {
-  it("shows a friendly subtitle under the Ask Leafy heading", () => {
+  it("shows a much larger Ask Leafy heading with friendly subtitle", () => {
     assert.match(
       pageSource,
-      /font-heading[\s\S]*?>\s*Ask Leafy\s*</
+      /font-heading text-4xl[\s\S]*?>\s*Ask Leafy\s*</
     );
     assert.match(
       pageSource,
@@ -80,10 +102,17 @@ describe("Ask Leafy page chrome", () => {
     );
   });
 
-  it("makes the Ask Leafy submit action large and prominent", () => {
+  it("renders Type a question and Upload a photo as clear side-by-side cards", () => {
+    assert.match(pageSource, /Type a question/);
+    assert.match(pageSource, /Upload a photo/);
+    assert.match(pageSource, /sm:grid-cols-2 sm:gap-5/);
+    assert.match(pageSource, /min-h-\[7\.5rem\]/);
+  });
+
+  it("makes the Ask Leafy submit action large, full-width, and prominent", () => {
     assert.match(
       pageSource,
-      /className="h-14 min-h-14 w-full gap-2\.5 rounded-2xl bg-emerald-800 text-lg font-semibold/
+      /className="h-16 min-h-16 w-full gap-3 rounded-2xl bg-emerald-800 text-xl font-semibold/
     );
     assert.match(
       pageSource,
