@@ -16,6 +16,10 @@ const {
   isSiteNavigationCommand,
   isAskLeafyIntent,
   isBuyLocalIntent,
+  isGiftShoppingIntent,
+  isEcoShoppingHelpIntent,
+  isOpenEndedShoppingIntent,
+  matchShoppingHelpIntent,
   extractMarketplaceSearchQuery,
   cleanMarketplaceSearchTerm,
   marketplaceSearchHref,
@@ -24,6 +28,10 @@ const {
   VOICE_SITE_OVERVIEW,
   VOICE_NAV_GREETING_STATUS,
   VOICE_NAV_GREETING_SPOKEN,
+  VOICE_NAV_GIFT_HELP_STATUS,
+  VOICE_NAV_GIFT_HELP_SPOKEN,
+  VOICE_NAV_ECO_HELP_STATUS,
+  VOICE_NAV_RECOMMEND_HELP_STATUS,
   VOICE_NAV_HELP_LINES,
   setVoiceNavPlaces,
 } = await import("../src/lib/voice-nav.ts");
@@ -546,8 +554,155 @@ describe("voice-nav product search still works after expansions", () => {
   }
 });
 
-describe("voice-nav help examples cover nav, explain, and search", () => {
-  it("lists navigation, explanation, and search examples", () => {
+describe("voice-nav gift and shopping help", () => {
+  const giftPhrases = [
+    "Can you help me buy a present for someone?",
+    "Help me find a gift",
+    "I need a present",
+    "Show me gift ideas",
+    "What can I buy as a gift?",
+    "gift for my mum",
+    "gift for my friend",
+    "gift for birthday",
+    "birthday present",
+    "something for a friend",
+    "Help me buy a present for someone",
+    "looking for a gift",
+    "I want a present for my mum",
+    "find me a birthday present",
+    "show me presents",
+  ];
+
+  for (const phrase of giftPhrases) {
+    it(`routes gift help “${phrase}” to marketplace?q=gift`, () => {
+      assert.equal(isGiftShoppingIntent(phrase), true);
+      assert.equal(extractMarketplaceSearchQuery(phrase), null);
+      assert.equal(matchExplainIntent(phrase), null);
+
+      const matched = matchShoppingHelpIntent(phrase);
+      assert.ok(matched);
+      assert.equal(matched.type, "shopping_help");
+      assert.equal(matched.kind, "gift");
+
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "shopping_help");
+      assert.equal(cmd.kind, "gift");
+      assert.equal(cmd.href, marketplaceSearchHref("gift"));
+
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.href, marketplaceSearchHref("gift"));
+      assert.equal(action.status, VOICE_NAV_GIFT_HELP_STATUS);
+      assert.equal(action.speak, VOICE_NAV_GIFT_HELP_SPOKEN);
+      assert.match(action.status, /Ask Leafy/i);
+      assert.match(action.speak ?? "", /Ask Leafy/i);
+      assert.equal(action.offerOpen, undefined);
+    });
+  }
+
+  it("does not let product search hijack gift present phrasing", () => {
+    const phrase = "Can you help me buy a present for someone?";
+    const cmd = parseVoiceNavCommand(phrase);
+    assert.notEqual(cmd.type, "search_marketplace");
+    assert.equal(cmd.type, "shopping_help");
+    assert.notEqual(cmd.href, marketplaceSearchHref("a present for someone"));
+    assert.equal(cmd.href, marketplaceSearchHref("gift"));
+  });
+
+  it("does not treat What can I buy as a gift? as a feature explanation", () => {
+    const phrase = "What can I buy as a gift?";
+    assert.equal(matchExplainIntent(phrase), null);
+    const cmd = parseVoiceNavCommand(phrase);
+    assert.notEqual(cmd.type, "explain");
+    assert.notEqual(cmd.type, "explain_here");
+    assert.notEqual(cmd.type, "help");
+    assert.equal(cmd.type, "shopping_help");
+    assert.equal(cmd.kind, "gift");
+  });
+
+  const ecoPhrases = [
+    "Help me find something eco-friendly",
+    "help me find something eco friendly",
+    "I need something eco-friendly",
+    "looking for something eco-friendly",
+    "help me shop eco-friendly",
+  ];
+
+  for (const phrase of ecoPhrases) {
+    it(`routes eco shopping help “${phrase}” to marketplace eco search`, () => {
+      assert.equal(isEcoShoppingHelpIntent(phrase), true);
+      assert.equal(extractMarketplaceSearchQuery(phrase), null);
+
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "shopping_help");
+      assert.equal(cmd.kind, "eco");
+      assert.equal(cmd.href, marketplaceSearchHref("eco-friendly"));
+
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.href, marketplaceSearchHref("eco-friendly"));
+      assert.equal(action.status, VOICE_NAV_ECO_HELP_STATUS);
+      assert.match(action.status, /Ask Leafy/i);
+    });
+  }
+
+  it("keeps Show me eco products as product search, not eco shopping help", () => {
+    assert.equal(isEcoShoppingHelpIntent("Show me eco products"), false);
+    const cmd = parseVoiceNavCommand("Show me eco products");
+    assert.equal(cmd.type, "search_marketplace");
+    assert.equal(cmd.query, "eco");
+  });
+
+  const recommendPhrases = [
+    "What should I buy",
+    "recommend something",
+    "I want to buy something",
+    "help me shop",
+    "looking for ideas",
+    "I'm looking for ideas",
+    "suggest something",
+    "help me choose",
+    "any ideas",
+    "what should I get",
+  ];
+
+  for (const phrase of recommendPhrases) {
+    it(`opens Ask Leafy for open-ended “${phrase}”`, () => {
+      assert.equal(isOpenEndedShoppingIntent(phrase), true);
+      assert.equal(isGiftShoppingIntent(phrase), false);
+      assert.equal(extractMarketplaceSearchQuery(phrase), null);
+
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "shopping_help");
+      assert.equal(cmd.kind, "recommend");
+      assert.equal(cmd.href, "/recommend");
+
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.href, "/recommend");
+      assert.equal(action.status, VOICE_NAV_RECOMMEND_HELP_STATUS);
+      assert.match(action.status, /Ask Leafy/i);
+    });
+  }
+
+  it("still opens Ask Leafy normally for Open Ask Leafy / bare recommend", () => {
+    const open = parseVoiceNavCommand("Open Ask Leafy");
+    assert.equal(open.type, "open");
+    assert.equal(open.href, "/recommend");
+
+    const bare = parseVoiceNavCommand("recommend");
+    assert.equal(bare.type, "open");
+    assert.equal(bare.href, "/recommend");
+  });
+
+  it("prefers gift help over generic want/need product search", () => {
+    const cmd = parseVoiceNavCommand("I need a present");
+    assert.equal(cmd.type, "shopping_help");
+    assert.equal(cmd.kind, "gift");
+    assert.notEqual(cmd.type, "search_marketplace");
+    assert.notEqual(cmd.type, "unknown");
+  });
+});
+
+describe("voice-nav help examples cover nav, explain, search, and gifts", () => {
+  it("lists navigation, explanation, search, and gift help examples", () => {
     const blob = VOICE_NAV_HELP_LINES.join("\n");
     assert.match(blob, /Leafy Parts|Leafy Kitchen/i);
     assert.match(blob, /Buy Local|marketplace|Ask Leafy/i);
@@ -555,6 +710,8 @@ describe("voice-nav help examples cover nav, explain, and search", () => {
     assert.match(blob, /How do I sell|How do I fund/i);
     assert.match(blob, /Search for|eco products|reusable/i);
     assert.match(blob, /What can I do here/i);
+    assert.match(blob, /gift|present/i);
+    assert.match(blob, /eco-friendly|Help me shop|Recommend something/i);
   });
 });
 
@@ -565,5 +722,12 @@ describe("voice-nav unclear requests show examples", () => {
     );
     assert.equal(action.showHelp, true);
     assert.match(action.status, /didn’t quite catch/i);
+  });
+
+  it("includes gift help examples when showing the help list", () => {
+    assert.ok(
+      VOICE_NAV_HELP_LINES.some((line) => /gift|present/i.test(line)),
+      "help should mention gift / present examples"
+    );
   });
 });

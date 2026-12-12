@@ -4,12 +4,13 @@
  *
  * Parser order (after filler strip):
  * 1. Help (voice command list)
- * 2. Feature explanations (“what is / how does / explain …”)
- * 3. Specific opens + local/store intents
- * 4. Ask Leafy / Buy Local flexible aliases
- * 5. Marketplace product search
- * 6. Greetings (whole-utterance only)
- * 7. Unknown → friendly examples
+ * 2. Gift / general shopping help (before explain + product search)
+ * 3. Feature explanations (“what is / how does / explain …”)
+ * 4. Specific opens + local/store intents
+ * 5. Ask Leafy / Buy Local flexible aliases
+ * 6. Marketplace product search
+ * 7. Greetings (whole-utterance only)
+ * 8. Unknown → friendly examples
  */
 
 import {
@@ -45,6 +46,14 @@ export type VoiceNavCommand =
       description: string;
     }
   | { type: "explain_here" }
+  | {
+      /** Gift ideas or open-ended shopping help — warm reply + navigate. */
+      type: "shopping_help";
+      href: string;
+      kind: "gift" | "eco" | "recommend";
+      status: string;
+      speak: string;
+    }
   | { type: "search_marketplace"; query: string }
   | { type: "find_local_stores"; focusQuery?: string }
   | { type: "nearest_distance" }
@@ -65,6 +74,10 @@ export const VOICE_NAV_HELP_LINES = [
   "How does Ask Leafy work? / Explain the marketplace",
   "How do I sell something? / How do I fund a cause?",
   "What can I do here?",
+  "Help me find a gift / Show me gift ideas",
+  "What can I buy as a gift? / I need a present",
+  "Help me find something eco-friendly",
+  "What should I buy? / Recommend something / Help me shop",
   "Search for bamboo toothbrush / Find reusable bottles",
   "Show me eco products",
   "Find local stores / Nearest store",
@@ -77,10 +90,31 @@ export const VOICE_NAV_GREETING_STATUS =
   "Hi! How can I help you today? Here are a few things you can say:";
 
 export const VOICE_NAV_GREETING_SPOKEN =
-  "Hi! How can I help you today? You can say Open Buy Local, What is Buy Local, Ask Leafy, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
+  "Hi! How can I help you today? You can say Open Buy Local, Help me find a gift, Ask Leafy, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
 
 export const VOICE_NAV_HELP_SPOKEN =
-  "Happy to help. You can open pages like Buy Local, Leafy Kitchen, Ask Leafy, Marketplace, Sell, or My Forest. Ask what a feature does, search for products, or try Find local stores. Say Help anytime.";
+  "Happy to help. You can open pages like Buy Local, Leafy Kitchen, Ask Leafy, Marketplace, Sell, or My Forest. Ask what a feature does, search for products, ask for gift ideas, or try Find local stores. Say Help anytime.";
+
+/** Warm gift-help reply — marketplace browse + Ask Leafy tip. */
+export const VOICE_NAV_GIFT_HELP_STATUS =
+  "Happy to help with a present — here’s the marketplace gift browse. You can also Ask Leafy for tailored ideas.";
+
+export const VOICE_NAV_GIFT_HELP_SPOKEN =
+  "Happy to help with a present. I’m opening gift ideas on the marketplace — or say Ask Leafy if you’d like a personal recommendation.";
+
+/** General eco shopping help — eco search + Ask Leafy tip. */
+export const VOICE_NAV_ECO_HELP_STATUS =
+  "Let’s find something eco-friendly — browsing the marketplace now. Ask Leafy if you want a personal suggestion.";
+
+export const VOICE_NAV_ECO_HELP_SPOKEN =
+  "Sure — opening eco-friendly finds on the marketplace. You can also Ask Leafy for a tailored tip.";
+
+/** Open-ended shopping / recommendation → Ask Leafy. */
+export const VOICE_NAV_RECOMMEND_HELP_STATUS =
+  "Happy to help you pick something — opening Ask Leafy for friendly recommendations.";
+
+export const VOICE_NAV_RECOMMEND_HELP_SPOKEN =
+  "Happy to help. I’m opening Ask Leafy so we can find a good fit — you can also browse the marketplace anytime.";
 
 /** Re-export registry for callers / tests. */
 export {
@@ -391,12 +425,170 @@ function explainCommandFromFeature(feature: VoiceFeatureInfo): VoiceNavCommand {
 }
 
 /**
+ * Light politeness strip that keeps “I need / I want / help me …” so gift
+ * and shopping-help phrases stay recognizable.
+ */
+function stripPoliteOnly(transcript: string): string {
+  let t = normalizeTranscript(transcript);
+  if (!t) return t;
+  t = t.replace(
+    /^(?:(?:please|kindly)\s+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)+/g,
+    ""
+  );
+  t = t.replace(/^(?:please|kindly)\s+/g, "");
+  t = t.replace(/\s+(?:please|thanks|thank you)$/g, "");
+  return t.replace(/\s+/g, " ").trim();
+}
+
+/** True when the utterance is about gifts / presents (not a named product). */
+export function isGiftShoppingIntent(transcript: string): boolean {
+  const t = stripPoliteOnly(transcript);
+  if (!t) return false;
+
+  // Explicit gift / present / birthday language
+  if (
+    /\b(?:gifts?|presents?|birthday\s+presents?|gift\s+ideas?|present\s+ideas?)\b/.test(
+      t
+    )
+  ) {
+    return true;
+  }
+
+  // “something for a friend / my mum” style present requests
+  if (
+    /\bsomething\s+for\s+(?:a\s+)?(?:friend|friends|mum|mom|mother|dad|father|sister|brother|partner|wife|husband|colleague|coworker|kid|child|children|them|him|her|someone)\b/.test(
+      t
+    )
+  ) {
+    return true;
+  }
+
+  // “buy a present for someone” / “help me buy a present”
+  if (
+    /\b(?:buy|find|get|looking\s+for|need|want)\b.*\b(?:gifts?|presents?)\b/.test(
+      t
+    ) ||
+    /\b(?:gifts?|presents?)\b.*\b(?:for|ideas?)\b/.test(t)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/** Open-ended shopping help that suits Ask Leafy better than a product search. */
+export function isOpenEndedShoppingIntent(transcript: string): boolean {
+  const t = stripPoliteOnly(transcript);
+  if (!t) return false;
+
+  // Gift language is handled separately
+  if (isGiftShoppingIntent(t)) return false;
+
+  return (
+    /^what should i (?:buy|get)(?:\s+as\s+a\s+gift)?$/.test(t) ||
+    /^what(?:'s| is) a good (?:gift|present|buy|thing\s+to\s+buy)$/.test(t) ||
+    /^recommend(?:\s+me)?\s+(?:something|a\s+(?:gift|present|product))$/.test(
+      t
+    ) ||
+    /^suggest(?:\s+me)?\s+(?:something|a\s+(?:gift|present))$/.test(t) ||
+    /^(?:i\s+)?(?:want|wanna|need)\s+to\s+buy\s+something$/.test(t) ||
+    /^help me shop(?:ping)?$/.test(t) ||
+    /^(?:i(?:'m| am)\s+)?looking for ideas$/.test(t) ||
+    /^help me (?:choose|pick|decide)(?:\s+something)?$/.test(t) ||
+    /^any (?:ideas|recommendations|suggestions)$/.test(t)
+  );
+}
+
+/** General eco shopping help (not a specific “show me eco products” search). */
+export function isEcoShoppingHelpIntent(transcript: string): boolean {
+  const t = stripPoliteOnly(transcript);
+  if (!t) return false;
+
+  // Keep “Show me eco products” as normal product search
+  if (
+    /^(?:search(?:\s+for)?|look(?:\s+for)?|find|show(?:\s+me)?|get(?:\s+me)?)\s+eco(?:\s+friendly)?\s+products?$/.test(
+      t
+    )
+  ) {
+    return false;
+  }
+
+  return (
+    /\bhelp me find something eco(?:[-\s]?friendly)?\b/.test(t) ||
+    /\b(?:find|looking for|need|want)\s+something\s+eco(?:[-\s]?friendly)?\b/.test(
+      t
+    ) ||
+    /^something eco(?:[-\s]?friendly)?$/.test(t) ||
+    /^help me (?:shop|find)(?:\s+something)?\s+eco(?:[-\s]?friendly)?$/.test(t)
+  );
+}
+
+/**
+ * Gift / general shopping help — must run before feature explanations and
+ * product search so “a present for someone” is never searched as a product
+ * and “What can I buy as a gift?” is never treated as a feature explanation.
+ */
+export function matchShoppingHelpIntent(
+  transcript: string
+): VoiceNavCommand | null {
+  const t = stripPoliteOnly(transcript);
+  if (!t) return null;
+
+  // Bare “help” stays voice-command help (handled earlier)
+  if (/^help$/.test(t)) return null;
+
+  if (isGiftShoppingIntent(t)) {
+    return {
+      type: "shopping_help",
+      href: marketplaceSearchHref("gift"),
+      kind: "gift",
+      status: VOICE_NAV_GIFT_HELP_STATUS,
+      speak: VOICE_NAV_GIFT_HELP_SPOKEN,
+    };
+  }
+
+  if (isEcoShoppingHelpIntent(t)) {
+    return {
+      type: "shopping_help",
+      href: marketplaceSearchHref("eco-friendly"),
+      kind: "eco",
+      status: VOICE_NAV_ECO_HELP_STATUS,
+      speak: VOICE_NAV_ECO_HELP_SPOKEN,
+    };
+  }
+
+  if (isOpenEndedShoppingIntent(t)) {
+    return {
+      type: "shopping_help",
+      href: "/recommend",
+      kind: "recommend",
+      status: VOICE_NAV_RECOMMEND_HELP_STATUS,
+      speak: VOICE_NAV_RECOMMEND_HELP_SPOKEN,
+    };
+  }
+
+  return null;
+}
+
+/**
  * Explanation intents — must run before navigation / product search so
  * “what is Buy Local” explains rather than opens or searches.
+ * Gift / shopping-help phrases are excluded (matched earlier).
  */
 export function matchExplainIntent(transcript: string): VoiceNavCommand | null {
   const t = stripVoiceCommandFiller(transcript);
   if (!t) return null;
+
+  // Never treat gift / shopping-help as a feature explanation
+  // (“What can I buy as a gift?” must not land here).
+  if (
+    isGiftShoppingIntent(transcript) ||
+    isEcoShoppingHelpIntent(transcript) ||
+    isOpenEndedShoppingIntent(transcript) ||
+    /\b(?:gift|present|buy as a gift|something to buy)\b/.test(t)
+  ) {
+    return null;
+  }
 
   // Context / overview — not the voice-command help list
   if (
@@ -433,6 +625,10 @@ export function matchExplainIntent(transcript: string): VoiceNavCommand | null {
       .replace(/^(?:the|a|an|my|our)\s+/, "")
       .trim();
     if (!subject) continue;
+    // “what can I buy …” is shopping help, not a feature subject
+    if (/^can i\b/.test(subject) || /\b(?:gift|present)\b/.test(subject)) {
+      continue;
+    }
     const feature = findVoiceFeatureBySubject(subject);
     if (feature) return explainCommandFromFeature(feature);
   }
@@ -473,6 +669,16 @@ export function extractMarketplaceSearchQuery(
     new RegExp(
       String.raw`\bask\s+(?:${LEAFY_NAME})\b|\b(?:leaf(?:ey|y|ie|i)|leavy|levy)\b|\b(?:leafy\s*)?(?:kitchen|parts)\b|\brecommend(?:er)?\b|\bsnap\b|\bphoto\s+search\b`
     ).test(t)
+  ) {
+    return null;
+  }
+
+  // Gift / shopping-help intents must not become product searches
+  // (“show me gift ideas”, “help me buy a present for someone”).
+  if (
+    isGiftShoppingIntent(transcript) ||
+    isEcoShoppingHelpIntent(transcript) ||
+    isOpenEndedShoppingIntent(transcript)
   ) {
     return null;
   }
@@ -637,8 +843,8 @@ export function isSiteNavigationCommand(
  * Parse navigation intents only (no greeting). Used so greetings never win
  * over a real command that happens to include a greeting word.
  *
- * Order: help → explanations → open pages → local/store intents →
- * Ask Leafy / Buy Local → marketplace search → unknown.
+ * Order: help → gift/shopping help → explanations → open pages →
+ * local/store intents → Ask Leafy / Buy Local → marketplace search → unknown.
  */
 function parseVoiceNavCommandCore(
   t: string,
@@ -656,6 +862,12 @@ function parseVoiceNavCommandCore(
   ) {
     return { type: "help" };
   }
+
+  // Gift / shopping help before explanations and product search.
+  // Use the original transcript so “I need a present” is not reduced to
+  // “a present” by want/need filler stripping.
+  const shoppingHelp = matchShoppingHelpIntent(transcript);
+  if (shoppingHelp) return shoppingHelp;
 
   // Explanations before navigation / search
   const explained = matchExplainIntent(t);
@@ -870,6 +1082,12 @@ export function resolveVoiceNavAction(
       return {
         status: `Opening ${command.label} for you…`,
         speak: `Opening ${command.label} for you.`,
+        href: command.href,
+      };
+    case "shopping_help":
+      return {
+        status: command.status,
+        speak: command.speak,
         href: command.href,
       };
     case "search_marketplace": {
