@@ -12,8 +12,8 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { ReportProductButton } from "@/components/marketplace/ReportProductButton";
 import { MarketplaceProductDetail } from "@/components/marketplace/marketplace-product-detail";
@@ -170,13 +170,29 @@ function formatResultsLabel(
 }
 
 export default function MarketplaceClient() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-6xl px-4 py-14 text-muted-foreground">
+          Loading marketplace…
+        </div>
+      }
+    >
+      <MarketplaceClientInner />
+    </Suspense>
+  );
+}
+
+function MarketplaceClientInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const qFromUrl = searchParams.get("q")?.trim() ?? "";
   const { addToCart, cart } = useCart();
   const { t, lang } = useI18n(); // lang forces re-render on change
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [section, setSection] = useState<MarketSection>("all");
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(qFromUrl);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
@@ -189,7 +205,13 @@ export default function MarketplaceClient() {
     null
   );
   const [isListening, setIsListening] = useState(false);
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(qFromUrl);
+
+  // Voice help / deep links: /marketplace?q=term filters listings (incl. sellers).
+  useEffect(() => {
+    setSearchTerm(qFromUrl);
+    setDebouncedSearchTerm(qFromUrl);
+  }, [qFromUrl]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -317,6 +339,16 @@ export default function MarketplaceClient() {
   const pools = useMemo(() => poolsFromCatalog(catalog), [catalog]);
   const { PRODUCT_POOL, SERVICE_POOL, RENTAL_POOL, FULL_CATALOG_COUNT } = pools;
 
+  const clearMarketplaceQueryParam = () => {
+    if (!searchParams.get("q")) return;
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("q");
+    const qs = next.toString();
+    router.replace(qs ? `/marketplace?${qs}` : "/marketplace", {
+      scroll: false,
+    });
+  };
+
   const resetListingFilters = () => {
     setSelectedCategory("All");
     setSearchTerm("");
@@ -326,6 +358,7 @@ export default function MarketplaceClient() {
     setMinEcoScore(70);
     setBestDealsOnly(false);
     setProviderFilter("all");
+    clearMarketplaceQueryParam();
   };
 
   const goToSection = (next: MarketSection) => {
