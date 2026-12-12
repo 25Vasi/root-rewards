@@ -1,4 +1,4 @@
-import { MARKETPLACE_PRODUCTS } from "@/lib/marketplace-catalog";
+import { recommendationCatalog } from "@/lib/marketplace-catalog";
 import type { ProductRecommendation } from "@/lib/recommendation-agent";
 import type { VisionLabel } from "@/lib/vision/types";
 import type { Product } from "@/types";
@@ -14,7 +14,8 @@ export type CatalogSlice = {
 
 /** Compact catalog for the vision model (keeps prompts lean). */
 export function catalogForVisionPrompt(limit = 40): CatalogSlice[] {
-  return MARKETPLACE_PRODUCTS.filter((p) => p.listingType !== "service")
+  return recommendationCatalog()
+    .filter((p) => p.listingType !== "service")
     .slice(0, limit)
     .map((p) => ({
       id: p.id,
@@ -27,7 +28,7 @@ export function catalogForVisionPrompt(limit = 40): CatalogSlice[] {
 }
 
 export function productsByIds(ids: string[]): Product[] {
-  const map = new Map(MARKETPLACE_PRODUCTS.map((p) => [p.id, p]));
+  const map = new Map(recommendationCatalog().map((p) => [p.id, p]));
   const out: Product[] = [];
   for (const id of ids) {
     const p = map.get(id);
@@ -45,18 +46,18 @@ export function matchProductsByKeywords(
   const tokens = keywords
     .map((k) => k.toLowerCase().trim())
     .filter((k) => k.length > 1);
-  const scored = MARKETPLACE_PRODUCTS.filter(
-    (p) => p.listingType !== "service"
-  ).map((p) => {
-    const hay = `${p.name} ${p.description} ${p.category}`.toLowerCase();
-    let score = 0;
-    for (const t of tokens) {
-      if (hay.includes(t)) score += t.length > 4 ? 3 : 2;
-    }
-    if (categoryHint && p.category === categoryHint) score += 4;
-    if (p.sustainabilityScore >= 90) score += 1;
-    return { p, score };
-  });
+  const scored = recommendationCatalog()
+    .filter((p) => p.listingType !== "service")
+    .map((p) => {
+      const hay = `${p.name} ${p.description} ${p.category}`.toLowerCase();
+      let score = 0;
+      for (const t of tokens) {
+        if (hay.includes(t)) score += t.length > 4 ? 3 : 2;
+      }
+      if (categoryHint && p.category === categoryHint) score += 4;
+      if (p.sustainabilityScore >= 90) score += 1;
+      return { p, score };
+    });
   scored.sort((a, b) => b.score - a.score || b.p.sustainabilityScore - a.p.sustainabilityScore);
   const hits = scored.filter((s) => s.score > 0).map((s) => s.p);
   if (hits.length >= limit) return hits.slice(0, limit);

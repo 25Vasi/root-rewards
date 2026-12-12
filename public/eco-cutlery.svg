@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" fill="none">
+  <defs>
+    <linearGradient id="bg-eco-cutlery" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ecfdf5"/>
+      <stop offset="1" stop-color="#a7f3d0"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg-eco-cutlery)"/>
+  <rect x="250" y="150" width="40" height="300" rx="16" fill="#f0fdf4" stroke="#065f46" stroke-width="10"/><rect x="340" y="150" width="40" height="300" rx="16" fill="#f0fdf4" stroke="#065f46" stroke-width="10"/><path d="M200 180c0 40 28 56 28 100v140" stroke="#065f46" stroke-width="12" fill="none" stroke-linecap="round"/><circle cx="470" cy="200" r="28" fill="#95d5b2"/>
+  <circle cx="500" cy="150" r="36" fill="#95d5b2" opacity="0.65"/>
+</svg>

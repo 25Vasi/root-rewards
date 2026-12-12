@@ -1,4 +1,4 @@
-import { MARKETPLACE_PRODUCTS } from "@/lib/marketplace-catalog";
+import { recommendationCatalog } from "@/lib/marketplace-catalog";
 import type { Product } from "@/types";
 
 export interface RecommendInput {
@@ -238,7 +238,8 @@ export function recommendProducts(input: RecommendInput): RecommendResult {
     /\bgift|present|birthday|anniversary|thank you\b/i.test(query) ||
     themes.some((t) => t.giftBoost);
 
-  const scored = MARKETPLACE_PRODUCTS.map((product) => {
+  const catalog = recommendationCatalog();
+  const scored = catalog.map((product) => {
     const { score, tags, reasonBits } = scoreProduct(
       product,
       query,
@@ -263,9 +264,8 @@ export function recommendProducts(input: RecommendInput): RecommendResult {
   const finalPicks =
     picks.length > 0
       ? picks
-      : MARKETPLACE_PRODUCTS.filter((p) =>
-          budget != null ? p.price <= budget : true
-        )
+      : catalog
+          .filter((p) => (budget != null ? p.price <= budget : true))
           .sort((a, b) => b.sustainabilityScore - a.sustainabilityScore)
           .slice(0, limit)
           .map((product) => ({

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" fill="none">
+  <defs>
+    <linearGradient id="bg-eco-notebook" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ecfdf5"/>
+      <stop offset="1" stop-color="#a7f3d0"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg-eco-notebook)"/>
+  <rect x="190" y="140" width="260" height="360" rx="20" fill="#f0fdf4" stroke="#065f46" stroke-width="12"/><path d="M250 140v360" stroke="#34d399" stroke-width="16"/><path d="M280 220h120M280 280h120M280 340h80" stroke="#86efac" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="500" cy="150" r="36" fill="#95d5b2" opacity="0.65"/>
+</svg>

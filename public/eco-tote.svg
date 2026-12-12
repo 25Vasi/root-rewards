@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" fill="none">
+  <defs>
+    <linearGradient id="bg-eco-tote" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ecfdf5"/>
+      <stop offset="1" stop-color="#6ee7b7"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg-eco-tote)"/>
+  <path d="M200 240h240l32 32v248c0 18-14 32-32 32H200c-18 0-32-14-32-32V272c0-18 14-32 32-32z" fill="#f0fdf4" stroke="#065f46" stroke-width="12"/><path d="M232 240v-36c0-18 14-32 32-32h112c18 0 32 14 32 32v36" stroke="#065f46" stroke-width="12" fill="none"/><path d="M250 340h140M250 390h100" stroke="#34d399" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="500" cy="150" r="36" fill="#95d5b2" opacity="0.65"/>
+</svg>
