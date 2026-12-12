@@ -15,6 +15,7 @@ const {
   isGreetingUtterance,
   isSiteNavigationCommand,
   isAskLeafyIntent,
+  isBuyLocalIntent,
   extractMarketplaceSearchQuery,
   cleanMarketplaceSearchTerm,
   marketplaceSearchHref,
@@ -137,10 +138,22 @@ describe("voice-nav existing commands still work", () => {
     assert.match(unknown.speak ?? "", /Help for examples/i);
   });
 
-  it("lists search and Ask Leafy examples in help", () => {
+  it("lists Buy Local, Ask Leafy, snap search, and marketplace examples in help", () => {
+    assert.ok(
+      VOICE_NAV_HELP_LINES.some((line) => /buy local/i.test(line)),
+      "help should mention Buy Local"
+    );
+    assert.ok(
+      VOICE_NAV_HELP_LINES.some((line) => /shop local|local shops|find local/i.test(line)),
+      "help should mention Buy Local / local store examples"
+    );
     assert.ok(
       VOICE_NAV_HELP_LINES.some((line) => /ask leafy/i.test(line)),
       "help should mention Ask Leafy"
+    );
+    assert.ok(
+      VOICE_NAV_HELP_LINES.some((line) => /snap search|photo search/i.test(line)),
+      "help should mention Snap search / Photo search"
     );
     assert.ok(
       VOICE_NAV_HELP_LINES.some((line) => /search for/i.test(line)),
@@ -153,23 +166,89 @@ describe("voice-nav existing commands still work", () => {
   });
 });
 
+describe("voice-nav Buy Local intents", () => {
+  const openPhrases = [
+    "Buy Local",
+    "Open Buy Local",
+    "shop local",
+    "buy locally",
+    "by local",
+    "bye local",
+    "shopping locally",
+    "please open Buy Local",
+    "can you go to buy local",
+  ];
+
+  for (const phrase of openPhrases) {
+    it(`opens Buy Local (/local) for “${phrase}”`, () => {
+      assert.equal(isBuyLocalIntent(phrase), true);
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "open");
+      assert.equal(cmd.href, "/local");
+      assert.equal(cmd.label, "Buy Local");
+      const action = resolveVoiceNavAction(cmd);
+      assert.match(action.status, /Opening Buy Local/i);
+      assert.equal(action.href, "/local");
+      assert.equal(extractMarketplaceSearchQuery(phrase), null);
+    });
+  }
+
+  const storePhrases = [
+    "Find local stores",
+    "Nearest store",
+    "local stores near me",
+    "local shops",
+    "stores near me",
+    "shops near me",
+    "nearby stores",
+  ];
+
+  for (const phrase of storePhrases) {
+    it(`routes “${phrase}” to Buy Local stores (not marketplace search)`, () => {
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "find_local_stores");
+      assert.equal(extractMarketplaceSearchQuery(phrase), null);
+      const action = resolveVoiceNavAction(cmd);
+      assert.match(action.href ?? "", /^\/local/);
+    });
+  }
+
+  it("matches Buy Local before generic “buy …” product search", () => {
+    assert.equal(parseVoiceNavCommand("buy locally").type, "open");
+    assert.equal(parseVoiceNavCommand("buy locally").href, "/local");
+    assert.equal(parseVoiceNavCommand("buy bamboo toothbrush").type, "search_marketplace");
+    assert.equal(parseVoiceNavCommand("buy bamboo toothbrush").query, "bamboo toothbrush");
+  });
+});
+
 describe("voice-nav Ask Leafy intents", () => {
   const phrases = [
     "Ask Leafy",
     "Open Ask Leafy",
+    "Use Ask Leafy",
+    "use leafy",
     "talk to Leafy",
     "speak to Leafy",
     "ask leafy a question",
     "Leafy",
+    "leaf",
+    "ask leaf",
     "please open Ask Leafy",
     "can you talk to leafy",
     "ask leafie",
     "open leafie",
     "talk to leafie",
+    "Snap search",
+    "snap and search",
+    "snap & search",
+    "snap n search",
+    "photo search",
+    "photo and search",
+    "snap and match",
   ];
 
   for (const phrase of phrases) {
-    it(`opens Ask Leafy for “${phrase}”`, () => {
+    it(`opens Ask Leafy (/recommend) for “${phrase}”`, () => {
       assert.equal(isAskLeafyIntent(phrase), true);
       const cmd = parseVoiceNavCommand(phrase);
       assert.equal(cmd.type, "open");
@@ -189,6 +268,12 @@ describe("voice-nav Ask Leafy intents", () => {
     const parts = parseVoiceNavCommand("Leafy Parts");
     assert.equal(parts.type, "open");
     assert.equal(parts.href, "/parts");
+  });
+
+  it("still allows product search for leaf items that are not Ask Leafy", () => {
+    const cmd = parseVoiceNavCommand("find leaf blower");
+    assert.equal(cmd.type, "search_marketplace");
+    assert.equal(cmd.query, "leaf blower");
   });
 });
 
@@ -246,10 +331,17 @@ describe("voice-nav marketplace search intents", () => {
 
   it("does not hijack local-store or Buy Local phrases as product search", () => {
     assert.equal(parseVoiceNavCommand("find local stores").type, "find_local_stores");
+    assert.equal(parseVoiceNavCommand("local stores near me").type, "find_local_stores");
     assert.equal(parseVoiceNavCommand("buy local").type, "open");
+    assert.equal(parseVoiceNavCommand("buy locally").type, "open");
+    assert.equal(parseVoiceNavCommand("shop local").type, "open");
     assert.equal(parseVoiceNavCommand("Where is Tesco near me?").type, "how_far");
     assert.equal(extractMarketplaceSearchQuery("find local stores"), null);
+    assert.equal(extractMarketplaceSearchQuery("local stores near me"), null);
     assert.equal(extractMarketplaceSearchQuery("buy local"), null);
+    assert.equal(extractMarketplaceSearchQuery("buy locally"), null);
+    assert.equal(extractMarketplaceSearchQuery("shop local"), null);
+    assert.equal(extractMarketplaceSearchQuery("snap search"), null);
   });
 
   it("prefers Ask Leafy over product search when both could apply", () => {
