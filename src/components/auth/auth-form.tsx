@@ -17,11 +17,12 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/auth-context";
 import { consumeDeactivatedNotice } from "@/lib/account-storage";
+import { isAdminUser } from "@/lib/admin";
 import {
   buildLoginHref,
   buildLoginHrefEmailExists,
   buildRegisterHref,
-  DEFAULT_AUTH_REDIRECT,
+  defaultAuthRedirectForRole,
   readAuthReturnParam,
 } from "@/lib/auth-redirect";
 import { getAuthErrorMessage } from "@/lib/firebase/errors";
@@ -66,8 +67,15 @@ function isEmailAlreadyInUse(err: unknown): boolean {
 function AuthFormInner({ mode }: { mode: AuthMode }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, loading, signIn, register, signInGoogle, firebaseReady } =
-    useAuth();
+  const {
+    user,
+    profile,
+    loading,
+    signIn,
+    register,
+    signInGoogle,
+    firebaseReady,
+  } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loginPanel, setLoginPanel] = useState<LoginPanel>("sign-in");
@@ -80,7 +88,14 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
   const navigatedRef = useRef(false);
   const authAttemptedRef = useRef(false);
 
-  const returnTarget = readAuthReturnParam(searchParams);
+  const roleFallback = defaultAuthRedirectForRole(
+    profile?.role,
+    isAdminUser(user?.email ?? profile?.email)
+  );
+  const hasExplicitReturn = Boolean(
+    searchParams.get("next") ?? searchParams.get("return")
+  );
+  const returnTarget = readAuthReturnParam(searchParams, roleFallback);
   const returnRaw = searchParams.get("next") ?? searchParams.get("return");
   const switchHref =
     mode === "login"
@@ -130,18 +145,20 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate once when user is ready
   }, [loading, user, returnTarget, stuck, submitting]);
 
-  // 4s: signed-in but still here → force /dashboard (not during active submit/
-  // welcome await — that path navigates itself after the Resend route returns).
+  // 4s: signed-in but still here → force role-aware home (not during active
+  // submit / welcome await — that path navigates after Resend returns).
   useEffect(() => {
     if (!user) return;
     if (submitting) return;
     if (authAttemptedRef.current && !navigatedRef.current) return;
     const id = window.setTimeout(() => {
-      goToDestination(DEFAULT_AUTH_REDIRECT);
+      goToDestination(
+        hasExplicitReturn ? returnTarget : roleFallback
+      );
     }, 4000);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, submitting]);
+  }, [user, submitting, returnTarget, roleFallback, hasExplicitReturn]);
 
   // 12s: auth attempt started, still signed out → stop forever-wait
   // (welcome await can add a few seconds on top of Auth).

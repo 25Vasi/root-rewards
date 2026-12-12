@@ -3,7 +3,7 @@
 import { Leaf, Menu, MessageCircle, ShoppingCart } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/layout/account-menu";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -84,11 +85,7 @@ function CartButton({ className }: { className?: string }) {
       render={<Link href="/cart" />}
       variant="ghost"
       size="sm"
-      className={cn(
-        "relative shrink-0 p-0",
-        TAP,
-        className
-      )}
+      className={cn("relative shrink-0 p-0", TAP, className)}
       aria-label={totalItems > 0 ? `Cart, ${totalItems} items` : "Cart"}
     >
       <ShoppingCart className="size-4" />
@@ -113,10 +110,14 @@ export function SiteHeader() {
   const { totalItems } = useCart();
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuTitleId = useId();
+  const menuDescId = useId();
   const loginHref = buildLoginHref(pathname);
-  // After auth, land on membership so Stripe reconcile can restore Impact
-  // instead of opening a second Checkout for an existing sub.
-  const registerHref = buildRegisterHref("/membership");
+  // Post-auth default is marketplace (see auth-redirect); only pass an explicit
+  // return path when the user is already on a destination worth restoring.
+  const registerHref = buildRegisterHref(pathname);
+
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -124,8 +125,16 @@ export function SiteHeader() {
 
   useEffect(() => {
     document.body.dataset.navDrawerOpen = menuOpen ? "1" : "";
+    if (!menuOpen) {
+      return () => {
+        delete document.body.dataset.navDrawerOpen;
+      };
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     return () => {
       delete document.body.dataset.navDrawerOpen;
+      document.body.style.overflow = previousOverflow;
     };
   }, [menuOpen]);
 
@@ -254,24 +263,35 @@ export function SiteHeader() {
           <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
             <SheetTrigger
               className={cn(
-                "inline-flex shrink-0 items-center justify-center rounded-xl border border-border bg-white",
+                "inline-flex shrink-0 items-center justify-center rounded-xl border border-border bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 TAP
               )}
-              aria-label="Open menu"
+              aria-label={menuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={menuOpen}
+              aria-controls="site-mobile-menu"
             >
-              <Menu className="size-5" />
+              <Menu className="size-5" aria-hidden />
             </SheetTrigger>
             <SheetContent
+              id="site-mobile-menu"
               side="right"
+              aria-labelledby={menuTitleId}
+              aria-describedby={menuDescId}
               className="flex h-dvh max-h-dvh w-[min(100%,22.5rem)] max-w-full flex-col gap-0 overflow-hidden p-0"
             >
               <SheetHeader className="shrink-0 space-y-1 border-b border-border/70 bg-cream px-4 py-3.5 pr-14 text-left sm:px-5">
-                <SheetTitle className="font-heading text-lg text-primary">
+                <SheetTitle
+                  id={menuTitleId}
+                  className="font-heading text-lg text-primary"
+                >
                   Forest Buddies®
                 </SheetTitle>
-                <p className="text-xs leading-relaxed text-muted-foreground">
+                <SheetDescription
+                  id={menuDescId}
+                  className="text-xs leading-relaxed text-muted-foreground"
+                >
                   Shop, fund causes, and grow the wild together.
-                </p>
+                </SheetDescription>
               </SheetHeader>
 
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pt-3 sm:px-5 [-webkit-overflow-scrolling:touch] pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))]">
@@ -280,10 +300,7 @@ export function SiteHeader() {
                     <Button
                       nativeButton={false}
                       render={
-                        <Link
-                          href={loginHref}
-                          onClick={() => setMenuOpen(false)}
-                        />
+                        <Link href={loginHref} onClick={closeMenu} />
                       }
                       variant="outline"
                       className="min-h-11 w-full overflow-visible whitespace-nowrap"
@@ -293,10 +310,7 @@ export function SiteHeader() {
                     <Button
                       nativeButton={false}
                       render={
-                        <Link
-                          href={registerHref}
-                          onClick={() => setMenuOpen(false)}
-                        />
+                        <Link href={registerHref} onClick={closeMenu} />
                       }
                       className="min-h-11 w-full overflow-visible whitespace-nowrap"
                     >
@@ -308,11 +322,16 @@ export function SiteHeader() {
                 <div className="mb-5">
                   <VoiceNavControl
                     variant="menu"
-                    onAfterNavigate={() => setMenuOpen(false)}
+                    onAfterNavigate={closeMenu}
                   />
                 </div>
 
-                <MainNav variant="full" />
+                <MainNav
+                  variant="full"
+                  signedIn={Boolean(user)}
+                  cartCount={totalItems}
+                  onNavigate={closeMenu}
+                />
 
                 <div className="mt-6 flex flex-col gap-2.5 border-t border-border pt-4">
                   <label
@@ -327,34 +346,31 @@ export function SiteHeader() {
                     variant="outline"
                     className="min-h-11 w-full justify-start gap-2"
                     onClick={() => {
-                      setMenuOpen(false);
+                      closeMenu();
                       openSupportChat();
                     }}
                   >
-                    <MessageCircle className="size-4" />
+                    <MessageCircle className="size-4" aria-hidden />
                     Chat with Sprout
-                  </Button>
-                  <Button
-                    nativeButton={false}
-                    render={<Link href="/cart" />}
-                    variant="outline"
-                    className="min-h-11 w-full justify-start gap-2"
-                  >
-                    <ShoppingCart className="size-4" />
-                    Cart
-                    {totalItems > 0 ? ` (${totalItems})` : ""}
                   </Button>
                   {user ? (
                     <div className="grid grid-cols-1 gap-2 pt-1">
                       <Button
                         nativeButton={false}
-                        render={<Link href="/dashboard/settings" />}
+                        render={
+                          <Link
+                            href="/dashboard/settings"
+                            onClick={closeMenu}
+                          />
+                        }
                         variant="outline"
                         className="min-h-11 w-full"
                       >
                         Account settings
                       </Button>
-                      <DashboardSignOut className="min-h-11 w-full justify-center" />
+                      <DashboardSignOut
+                        className="min-h-11 w-full justify-center"
+                      />
                     </div>
                   ) : null}
                 </div>
