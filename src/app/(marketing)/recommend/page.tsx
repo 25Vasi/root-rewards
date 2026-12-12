@@ -70,7 +70,6 @@ import {
   type NearbyStore,
 } from "@/lib/local-commerce";
 import {
-  SUGGESTED_PROMPTS,
   recommendProductsAsync,
   type ProductRecommendation,
   type RecommendResult,
@@ -127,6 +126,11 @@ export default function RecommendPage() {
   const [visionReady, setVisionReady] = useState<"unknown" | "grok" | "mock">(
     "unknown"
   );
+  const [selectedExampleId, setSelectedExampleId] = useState<string | null>(
+    null
+  );
+  const [queryHighlight, setQueryHighlight] = useState(false);
+  const queryHighlightTimerRef = useRef<number | null>(null);
 
   const [showLocal, setShowLocal] = useState(false);
   const [locationId, setLocationId] = useState(USER_LOCATION_OPTIONS[0].id);
@@ -159,6 +163,9 @@ export default function RecommendPage() {
     return () => {
       listenHandleRef.current?.stop();
       stopSpeaking();
+      if (queryHighlightTimerRef.current != null) {
+        window.clearTimeout(queryHighlightTimerRef.current);
+      }
     };
   }, []);
 
@@ -726,17 +733,28 @@ export default function RecommendPage() {
   }
 
   function fillExampleQuestion(
-    example: Pick<AskLeafyExample, "query" | "budget">
+    example: Pick<AskLeafyExample, "query" | "budget"> &
+      Partial<Pick<AskLeafyExample, "id">>
   ) {
     setMode("text");
     setQuery(example.query);
     setBudget(String(example.budget));
+    if (example.id) setSelectedExampleId(example.id);
+    setQueryHighlight(false);
+    if (queryHighlightTimerRef.current != null) {
+      window.clearTimeout(queryHighlightTimerRef.current);
+    }
     window.requestAnimationFrame(() => {
       const el = queryRef.current;
       if (!el) return;
       el.focus();
       const end = example.query.length;
       el.setSelectionRange(end, end);
+      setQueryHighlight(true);
+      queryHighlightTimerRef.current = window.setTimeout(() => {
+        setQueryHighlight(false);
+        queryHighlightTimerRef.current = null;
+      }, 1200);
     });
   }
 
@@ -751,26 +769,26 @@ export default function RecommendPage() {
         aria-hidden
       />
 
-      <div className="relative mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-14">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="relative mx-auto max-w-3xl px-4 py-9 sm:px-6 sm:py-16">
+        <div className="mb-4 flex flex-wrap items-center gap-2.5">
           <MarketplaceBrandBadge />
           <Badge className="gap-1 bg-emerald-800/10 font-normal text-emerald-900">
             <Wand2 className="size-3.5" />
             Ask Leafy
           </Badge>
         </div>
-        <h1 className="font-heading text-3xl font-semibold tracking-tight text-primary sm:text-4xl lg:text-5xl">
+        <h1 className="font-heading text-4xl font-semibold leading-[1.08] tracking-tight text-primary sm:text-5xl md:text-6xl lg:text-7xl">
           Ask Leafy
         </h1>
-        <p className="mt-2.5 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-3 sm:text-lg">
+        <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-lg md:text-xl">
           Your friendly forest guide for eco swaps, local finds, and photo
           matches.
         </p>
-        <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
+        <p className="mt-2 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
           Guidance only — not medical or legal advice.
         </p>
 
-        <div className="mt-4">
+        <div className="mt-5">
           <Button
             nativeButton={false}
             render={<Link href="/dashboard/my-forest" />}
@@ -783,23 +801,29 @@ export default function RecommendPage() {
           </Button>
         </div>
 
-        {/* Equal entry paths — balanced question vs photo */}
-        <div className="mt-6 grid gap-3 sm:grid-cols-2 sm:gap-4">
+        {/* Equal entry paths — clear cards side by side */}
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 sm:gap-5">
           <button
             type="button"
             onClick={() => setMode("text")}
-            className={`flex min-h-[6rem] flex-col items-start justify-between gap-3 rounded-3xl border px-4 py-4 text-left transition-all active:scale-[0.99] sm:min-h-[7rem] sm:px-5 ${
+            className={`flex min-h-[7.5rem] flex-col items-start justify-between gap-4 rounded-[1.75rem] border px-5 py-5 text-left shadow-sm transition-all active:scale-[0.99] sm:min-h-[9rem] sm:px-6 sm:py-6 ${
               mode === "text"
-                ? "border-emerald-800 bg-emerald-800 text-cream shadow-md"
-                : "border-emerald-200/90 bg-white/90 text-emerald-950 shadow-xs hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-sm"
+                ? "border-emerald-800 bg-emerald-800 text-cream shadow-lg ring-2 ring-emerald-500/40 ring-offset-2 ring-offset-cream"
+                : "border-emerald-200/90 bg-white/95 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-md"
             }`}
           >
-            <span className="inline-flex items-center gap-2 text-sm font-semibold sm:text-base">
-              <MessageSquareText className="size-5 shrink-0" />
+            <span className="inline-flex items-center gap-2.5 text-base font-semibold sm:text-lg">
+              <span
+                className={`flex size-10 items-center justify-center rounded-2xl ${
+                  mode === "text" ? "bg-cream/15" : "bg-emerald-800/10"
+                }`}
+              >
+                <MessageSquareText className="size-5 shrink-0" />
+              </span>
               Type a question
             </span>
             <span
-              className={`text-xs leading-relaxed sm:text-sm ${
+              className={`text-sm leading-relaxed ${
                 mode === "text" ? "text-cream/85" : "text-muted-foreground"
               }`}
             >
@@ -809,14 +833,20 @@ export default function RecommendPage() {
           <button
             type="button"
             onClick={() => setMode("vision")}
-            className={`flex min-h-[6rem] flex-col items-start justify-between gap-3 rounded-3xl border px-4 py-4 text-left transition-all active:scale-[0.99] sm:min-h-[7rem] sm:px-5 ${
+            className={`flex min-h-[7.5rem] flex-col items-start justify-between gap-4 rounded-[1.75rem] border px-5 py-5 text-left shadow-sm transition-all active:scale-[0.99] sm:min-h-[9rem] sm:px-6 sm:py-6 ${
               mode === "vision"
-                ? "border-emerald-800 bg-emerald-800 text-cream shadow-md"
-                : "border-emerald-200/90 bg-white/90 text-emerald-950 shadow-xs hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-sm"
+                ? "border-emerald-800 bg-emerald-800 text-cream shadow-lg ring-2 ring-emerald-500/40 ring-offset-2 ring-offset-cream"
+                : "border-emerald-200/90 bg-white/95 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-md"
             }`}
           >
-            <span className="inline-flex items-center gap-2 text-sm font-semibold sm:text-base">
-              <Camera className="size-5 shrink-0" />
+            <span className="inline-flex items-center gap-2.5 text-base font-semibold sm:text-lg">
+              <span
+                className={`flex size-10 items-center justify-center rounded-2xl ${
+                  mode === "vision" ? "bg-cream/15" : "bg-emerald-800/10"
+                }`}
+              >
+                <Camera className="size-5 shrink-0" />
+              </span>
               Upload a photo
               {visionReady === "grok" && (
                 <span
@@ -831,7 +861,7 @@ export default function RecommendPage() {
               )}
             </span>
             <span
-              className={`text-xs leading-relaxed sm:text-sm ${
+              className={`text-sm leading-relaxed ${
                 mode === "vision" ? "text-cream/85" : "text-muted-foreground"
               }`}
             >
@@ -840,8 +870,226 @@ export default function RecommendPage() {
           </button>
         </div>
 
+        {mode === "text" ? (
+          <form
+            className="mt-7 space-y-6 rounded-[1.75rem] border border-emerald-200/80 bg-white/95 p-4 shadow-sm sm:p-7"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runRecommend();
+            }}
+          >
+            <AskLeafyExamples
+              selectedId={selectedExampleId}
+              onSelect={(example) => {
+                fillExampleQuestion(example);
+              }}
+            />
+
+            <div>
+              <label
+                htmlFor="rec-query"
+                className="mb-2 block text-sm font-semibold text-emerald-950"
+              >
+                Your question
+              </label>
+              <textarea
+                ref={queryRef}
+                id="rec-query"
+                rows={4}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSelectedExampleId(null);
+                }}
+                placeholder='e.g. "reusable alternatives to plastic wrap under £40"'
+                className={`min-h-[8rem] w-full resize-y rounded-2xl border bg-cream/40 px-4 py-4 text-base leading-relaxed shadow-inner transition-[box-shadow,border-color] focus:outline-none focus:ring-2 focus:ring-ring sm:min-h-[9.5rem] ${
+                  queryHighlight
+                    ? "animate-fb-query-glow border-emerald-600"
+                    : "border-input"
+                }`}
+              />
+              <p className="mt-2 text-xs text-muted-foreground sm:text-sm">
+                Tip: mention budget, occasion, or “local” — or tap{" "}
+                <strong className="font-medium">Speak</strong> to dictate your
+                question.
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <div className="max-w-[11rem]">
+                <label
+                  htmlFor="rec-budget"
+                  className="mb-2 block text-sm font-semibold text-emerald-950"
+                >
+                  Budget (£)
+                </label>
+                <input
+                  id="rec-budget"
+                  type="number"
+                  min={0}
+                  step={1}
+                  inputMode="numeric"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                  placeholder="50"
+                  className="h-14 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-16"
+                />
+              </div>
+              <Button
+                type="submit"
+                size="lg"
+                className="h-16 min-h-16 w-full gap-3 rounded-2xl bg-emerald-800 text-xl font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-[4.25rem] sm:text-2xl"
+                disabled={thinking || !query.trim()}
+              >
+                <Sparkles className="size-6" />
+                {thinking ? "Leafy is thinking…" : "Ask Leafy"}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="mt-7 space-y-6 rounded-[1.75rem] border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-4 shadow-sm sm:p-7">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-800/10 px-2.5 py-1 text-xs font-semibold text-emerald-950">
+                <Camera className="size-3.5" />
+                Photo match
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {visionReady === "grok"
+                  ? "Powered by Grok Vision"
+                  : visionReady === "mock"
+                    ? "Demo mode (add XAI_API_KEY for live Grok)"
+                    : "Checking vision…"}
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              <p className="font-heading text-base font-semibold text-emerald-950 sm:text-lg">
+                Try a demo photo
+              </p>
+              <div className="flex flex-wrap gap-2.5">
+                {VISION_DEMO_HINTS.map((h) => (
+                  <button
+                    key={h.fileName}
+                    type="button"
+                    onClick={() => {
+                      photoFileRef.current = null;
+                      setFileName(h.fileName);
+                      setVisionNote(h.label.toLowerCase());
+                      void runVision(h.fileName, h.label.toLowerCase());
+                    }}
+                    className="min-h-11 rounded-full border border-emerald-200 bg-white px-3.5 py-2 text-sm font-medium text-emerald-950 shadow-xs hover:bg-emerald-100"
+                  >
+                    Try “{h.label}”
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-2 text-sm font-semibold text-emerald-950">
+                Upload a product photo
+              </p>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
+              />
+              {previewUrl ? (
+                <div className="relative overflow-hidden rounded-3xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewUrl}
+                    alt="Upload preview"
+                    className="max-h-64 w-full object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={clearPhoto}
+                    className="absolute top-2 right-2 flex size-10 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
+                    aria-label="Remove photo"
+                  >
+                    <X className="size-4" />
+                  </button>
+                  {fileName && (
+                    <p className="border-t border-border/60 bg-cream/80 px-3 py-2 text-xs text-muted-foreground">
+                      {fileName} · ready to match
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  className="flex min-h-[12rem] w-full flex-col items-center justify-center gap-2.5 rounded-3xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-14 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[13.5rem]"
+                >
+                  <ImagePlus className="size-10 text-emerald-800" />
+                  <span className="text-base font-medium text-primary sm:text-lg">
+                    Drop or choose a photo
+                  </span>
+                  <span className="max-w-xs text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                    JPG or PNG · Leafy suggests similar eco finds from the
+                    marketplace
+                  </span>
+                </button>
+              )}
+              {!previewUrl && fileName && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Demo cue: <span className="font-medium">{fileName}</span>
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="vision-note"
+                className="mb-1.5 block text-sm font-medium"
+              >
+                Optional hint for Leafy
+              </label>
+              <input
+                id="vision-note"
+                value={visionNote}
+                onChange={(e) => setVisionNote(e.target.value)}
+                placeholder="e.g. water bottle, rain jacket, tote…"
+                className="h-12 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-14"
+              />
+            </div>
+
+            {visionError && (
+              <p className="text-sm text-amber-800">{visionError}</p>
+            )}
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
+              {!previewUrl && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-14 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-16"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <Camera className="size-5" />
+                  Choose photo
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="lg"
+                className="h-16 min-h-16 w-full flex-1 gap-3 rounded-2xl bg-emerald-800 text-xl font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:text-2xl"
+                disabled={thinking || (!fileName && !previewUrl)}
+                onClick={() => void runVision()}
+              >
+                <Camera className="size-6" />
+                {thinking ? "Leafy is looking…" : "Match photo"}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div
-          className="mt-5 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/90 via-cream to-white p-3.5 sm:rounded-3xl sm:p-5"
+          className="mt-8 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/90 via-cream to-white p-4 sm:rounded-3xl sm:p-6"
           role="region"
           aria-label="Voice controls for Ask Leafy"
         >
@@ -986,7 +1234,7 @@ export default function RecommendPage() {
             {!isSpeechRecognitionSupported() && (
               <p className="text-muted-foreground">
                 Speech recognition isn’t available here — type your question
-                below. Hearing answers aloud may still work in some browsers.
+                above. Hearing answers aloud may still work in some browsers.
               </p>
             )}
           </div>
@@ -994,279 +1242,6 @@ export default function RecommendPage() {
             <VoiceNavControl variant="panel" />
           </div>
         </div>
-
-        {!hasAsked && !thinking && (
-          <div className="mt-5 rounded-2xl border border-dashed border-emerald-300/80 bg-emerald-50/40 px-3.5 py-4 sm:px-5 sm:py-5">
-            <p className="font-heading text-base font-semibold text-emerald-950 sm:text-lg">
-              First time here?
-            </p>
-            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-              Choose{" "}
-              <strong className="font-medium text-foreground">
-                Type a question
-              </strong>{" "}
-              or{" "}
-              <strong className="font-medium text-foreground">
-                Upload a photo
-              </strong>{" "}
-              above. Try an example — it fills the box so you can edit before
-              asking.
-            </p>
-            {mode === "text" && (
-              <AskLeafyExamples
-                className="mt-4"
-                onSelect={(example) => {
-                  fillExampleQuestion(example);
-                }}
-              />
-            )}
-            {mode === "vision" && (
-              <div className="mt-4 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                  Try a demo photo
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {VISION_DEMO_HINTS.map((h) => (
-                    <button
-                      key={h.fileName}
-                      type="button"
-                      onClick={() => {
-                        photoFileRef.current = null;
-                        setFileName(h.fileName);
-                        setVisionNote(h.label.toLowerCase());
-                        void runVision(h.fileName, h.label.toLowerCase());
-                      }}
-                      className="min-h-11 rounded-full border border-emerald-200 bg-white px-3.5 py-2 text-sm font-medium text-emerald-950 hover:bg-emerald-100"
-                    >
-                      Try “{h.label}”
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {mode === "text" ? (
-          <form
-            className="mt-5 space-y-5 rounded-2xl border border-emerald-200/80 bg-white/95 p-4 shadow-sm sm:rounded-3xl sm:p-6"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void runRecommend();
-            }}
-          >
-            <div>
-              <label
-                htmlFor="rec-query"
-                className="mb-1.5 block text-sm font-medium"
-              >
-                Your question
-              </label>
-              <textarea
-                ref={queryRef}
-                id="rec-query"
-                rows={4}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder='e.g. "reusable alternatives to plastic wrap under £40"'
-                className="min-h-[7.5rem] w-full resize-y rounded-2xl border border-input bg-cream/40 px-4 py-3.5 text-base leading-relaxed shadow-inner focus:outline-none focus:ring-2 focus:ring-ring sm:min-h-[8.5rem]"
-              />
-              <p className="mt-1.5 text-xs text-muted-foreground sm:text-sm">
-                Tip: mention budget, occasion, or “local” — or tap{" "}
-                <strong className="font-medium">Speak</strong> to dictate your
-                question.
-              </p>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-[8.5rem_1fr] sm:items-end">
-              <div>
-                <label
-                  htmlFor="rec-budget"
-                  className="mb-1.5 block text-sm font-medium"
-                >
-                  Budget (£)
-                </label>
-                <input
-                  id="rec-budget"
-                  type="number"
-                  min={0}
-                  step={1}
-                  inputMode="numeric"
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                  placeholder="50"
-                  className="h-14 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-              </div>
-              <Button
-                type="submit"
-                size="lg"
-                className="h-14 min-h-14 w-full gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-md hover:bg-emerald-900 hover:shadow-lg sm:text-xl"
-                disabled={thinking || !query.trim()}
-              >
-                <Sparkles className="size-5" />
-                {thinking ? "Leafy is thinking…" : "Ask Leafy"}
-              </Button>
-            </div>
-
-            {hasAsked && (
-              <div className="space-y-2 border-t border-border/60 pt-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                  Try another example
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {SUGGESTED_PROMPTS.map((p) => (
-                    <button
-                      key={p.label}
-                      type="button"
-                      onClick={() => {
-                        fillExampleQuestion(p);
-                      }}
-                      className="min-h-10 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-medium text-emerald-950 hover:bg-emerald-100 sm:min-h-0 sm:py-1.5 sm:text-sm"
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </form>
-        ) : (
-          <div className="mt-5 space-y-5 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-4 shadow-sm sm:rounded-3xl sm:p-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-800/10 px-2.5 py-1 text-xs font-semibold text-emerald-950">
-                <Camera className="size-3.5" />
-                Photo match
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {visionReady === "grok"
-                  ? "Powered by Grok Vision"
-                  : visionReady === "mock"
-                    ? "Demo mode (add XAI_API_KEY for live Grok)"
-                    : "Checking vision…"}
-              </span>
-            </div>
-
-            <div>
-              <p className="mb-1.5 text-sm font-medium">Upload a product photo</p>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/*"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
-              />
-              {previewUrl ? (
-                <div className="relative overflow-hidden rounded-3xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={previewUrl}
-                    alt="Upload preview"
-                    className="max-h-64 w-full object-contain"
-                  />
-                  <button
-                    type="button"
-                    onClick={clearPhoto}
-                    className="absolute top-2 right-2 flex size-10 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
-                    aria-label="Remove photo"
-                  >
-                    <X className="size-4" />
-                  </button>
-                  {fileName && (
-                    <p className="border-t border-border/60 bg-cream/80 px-3 py-2 text-xs text-muted-foreground">
-                      {fileName} · ready to match
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="flex min-h-[12rem] w-full flex-col items-center justify-center gap-2.5 rounded-3xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-14 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[13.5rem]"
-                >
-                  <ImagePlus className="size-10 text-emerald-800" />
-                  <span className="text-base font-medium text-primary sm:text-lg">
-                    Drop or choose a photo
-                  </span>
-                  <span className="max-w-xs text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                    JPG or PNG · Leafy suggests similar eco finds from the
-                    marketplace
-                  </span>
-                </button>
-              )}
-              {!previewUrl && fileName && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Demo cue: <span className="font-medium">{fileName}</span>
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label
-                htmlFor="vision-note"
-                className="mb-1.5 block text-sm font-medium"
-              >
-                Optional hint for Leafy
-              </label>
-              <input
-                id="vision-note"
-                value={visionNote}
-                onChange={(e) => setVisionNote(e.target.value)}
-                placeholder="e.g. water bottle, rain jacket, tote…"
-                className="h-12 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-14"
-              />
-            </div>
-
-            {hasAsked && (
-              <div className="flex flex-wrap gap-2">
-                {VISION_DEMO_HINTS.map((h) => (
-                  <button
-                    key={h.fileName}
-                    type="button"
-                    onClick={() => {
-                      photoFileRef.current = null;
-                      setFileName(h.fileName);
-                      setVisionNote(h.label.toLowerCase());
-                      void runVision(h.fileName, h.label.toLowerCase());
-                    }}
-                    className="min-h-10 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-medium text-emerald-950 hover:bg-emerald-100 sm:min-h-0 sm:py-1.5 sm:text-sm"
-                  >
-                    Try “{h.label}”
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {visionError && (
-              <p className="text-sm text-amber-800">{visionError}</p>
-            )}
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
-              {!previewUrl && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-14 gap-1.5 rounded-2xl border-emerald-300/90 text-base"
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <Camera className="size-5" />
-                  Choose photo
-                </Button>
-              )}
-              <Button
-                type="button"
-                size="lg"
-                className="h-14 min-h-14 flex-1 gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-md hover:bg-emerald-900 hover:shadow-lg"
-                disabled={thinking || (!fileName && !previewUrl)}
-                onClick={() => void runVision()}
-              >
-                <Camera className="size-5" />
-                {thinking ? "Leafy is looking…" : "Match photo"}
-              </Button>
-            </div>
-          </div>
-        )}
 
         {thinking && (
           <div className="mt-8 animate-fb-fade-up rounded-2xl border border-dashed border-emerald-300 bg-emerald-50/50 px-5 py-6 text-center">
