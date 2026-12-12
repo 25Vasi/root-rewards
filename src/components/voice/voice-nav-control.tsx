@@ -31,6 +31,8 @@ export function VoiceNavControl({
   const panelId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<SpeechRecognitionHandle | null>(null);
+  const rearmTimerRef = useRef<number | null>(null);
+  const rearmGenerationRef = useRef(0);
   const [listening, setListening] = useState(false);
   const [supported, setSupported] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
@@ -43,18 +45,28 @@ export function VoiceNavControl({
   const [error, setError] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
 
+  function clearRearmTimer() {
+    if (rearmTimerRef.current != null) {
+      window.clearTimeout(rearmTimerRef.current);
+      rearmTimerRef.current = null;
+    }
+    rearmGenerationRef.current += 1;
+  }
+
   useEffect(() => {
     setSupported(isSpeechRecognitionSupported());
   }, []);
 
   useEffect(() => {
     return () => {
+      clearRearmTimer();
       handleRef.current?.stop();
       handleRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    clearRearmTimer();
     setShowHelp(false);
     setOfferOpen(null);
     setPanelOpen(false);
@@ -70,6 +82,7 @@ export function VoiceNavControl({
     if (!panelOpen && !listening) return;
     function onPointerDown(event: MouseEvent) {
       if (!rootRef.current?.contains(event.target as Node)) {
+        clearRearmTimer();
         setPanelOpen(false);
       }
     }
@@ -78,13 +91,14 @@ export function VoiceNavControl({
   }, [panelOpen, listening]);
 
   function stopListening() {
+    clearRearmTimer();
     handleRef.current?.stop();
     handleRef.current = null;
     setListening(false);
     setInterim(null);
   }
 
-  function applyTranscript(transcript: string) {
+  function applyTranscript(transcript: string): { keepListening: boolean } {
     const action = handleSiteVoiceTranscript(transcript, {
       pathname,
       navigate: (href) => {
@@ -97,17 +111,23 @@ export function VoiceNavControl({
     setPanelOpen(true);
     setOfferOpen(action.offerOpen ?? null);
     if (action.showHelp) setShowHelp(true);
+    else setShowHelp(false);
+    return { keepListening: Boolean(action.keepListening) };
   }
 
   function acceptOfferOpen() {
     if (!offerOpen) return;
+    clearRearmTimer();
     router.push(offerOpen.href);
     setStatus(`Opening ${offerOpen.label.replace(/^Open\s+/i, "")} for you…`);
     setOfferOpen(null);
     onAfterNavigate?.();
   }
 
-  function startVoiceNav() {
+  function beginListening(opts?: {
+    /** Preserve greeting / prior status while waiting for the next command. */
+    preserveStatus?: boolean;
+  }) {
     if (!isSpeechRecognitionSupported()) {
       setSupported(false);
       setError(
@@ -119,23 +139,36 @@ export function VoiceNavControl({
       return;
     }
 
-    stopListening();
+    clearRearmTimer();
+    handleRef.current?.stop();
+    handleRef.current = null;
     setError(null);
-    setStatus("Listening… say hi, or try “Open Buy Local” or “Help”");
+    if (!opts?.preserveStatus) {
+      setStatus("Listening… say hi, or try “Open Buy Local” or “Help”");
+      setShowHelp(false);
+      setOfferOpen(null);
+    }
     setInterim(null);
     setListening(true);
-    setShowHelp(false);
-    setOfferOpen(null);
     setPanelOpen(true);
 
+    let shouldRearm = false;
     const handle = startListening({
       continuous: false,
       onInterim: (text) => setInterim(text),
-      onSpeechStart: () => setStatus("Hearing you… go ahead"),
+      onSpeechStart: () => {
+        // Keep the welcome message visible while we re-listen after a greeting.
+        if (!opts?.preserveStatus) {
+          setStatus("Hearing you… go ahead");
+        }
+      },
       onResult: (transcript) => {
-        applyTranscript(transcript);
+        const result = applyTranscript(transcript);
+        shouldRearm = result.keepListening;
       },
       onError: (message) => {
+        clearRearmTimer();
+        shouldRearm = false;
         setError(message);
         setStatus(null);
         setInterim(null);
@@ -146,9 +179,23 @@ export function VoiceNavControl({
         setListening(false);
         setInterim(null);
         handleRef.current = null;
+        if (!shouldRearm) return;
+
+        // Wait for the short welcome TTS, then re-arm without wiping the greeting.
+        const generation = rearmGenerationRef.current;
+        rearmTimerRef.current = window.setTimeout(() => {
+          rearmTimerRef.current = null;
+          if (generation !== rearmGenerationRef.current) return;
+          if (handleRef.current) return;
+          beginListening({ preserveStatus: true });
+        }, 1700);
       },
     });
     handleRef.current = handle;
+  }
+
+  function startVoiceNav() {
+    beginListening();
   }
 
   function toggleListen() {

@@ -86,11 +86,10 @@ export const VOICE_NAV_HELP_LINES = [
   "Help / What can I say?",
 ] as const;
 
-export const VOICE_NAV_GREETING_STATUS =
-  "Hi! How can I help you today? Here are a few things you can say:";
+/** Short welcome only — examples stay for help / unclear, not greetings. */
+export const VOICE_NAV_GREETING_STATUS = "Hi! How can I help you today?";
 
-export const VOICE_NAV_GREETING_SPOKEN =
-  "Hi! How can I help you today? You can say Open Buy Local, Help me find a gift, Ask Leafy, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
+export const VOICE_NAV_GREETING_SPOKEN = "Hi! How can I help you today?";
 
 export const VOICE_NAV_HELP_SPOKEN =
   "Happy to help. You can open pages like Buy Local, Leafy Kitchen, Ask Leafy, Marketplace, Sell, or My Forest. Ask what a feature does, search for products, ask for gift ideas, or try Find local stores. Say Help anytime.";
@@ -853,11 +852,14 @@ function parseVoiceNavCommandCore(
 ): VoiceNavCommand {
   // Voice-command help — keep distinct from “what can I do here?”
   if (
-    /^(help|what can i say|commands|voice help|options|what can you do)$/.test(
+    /^(help|what can i say|commands|voice help|options|what can you do|examples|show(?:\s+me)?(?:\s+the)?\s+commands|show(?:\s+me)?(?:\s+the)?\s+examples|list(?:\s+the)?\s+commands|list(?:\s+the)?\s+examples)$/.test(
       t
     ) ||
     t.includes("what can i say") ||
     t.includes("voice help") ||
+    t.includes("show commands") ||
+    t.includes("show examples") ||
+    t.includes("list commands") ||
     (t.includes("what can you do") && !/\bhere\b/.test(t))
   ) {
     return { type: "help" };
@@ -1015,6 +1017,11 @@ export type VoiceNavActionResult = {
   href?: string;
   openUrl?: string;
   showHelp?: boolean;
+  /**
+   * Keep the voice panel open and re-arm listening after the reply
+   * (e.g. greetings — welcome only, wait for the next command).
+   */
+  keepListening?: boolean;
   /** Soft offer to open a feature after explaining it (no auto-nav). */
   offerOpen?: { href: string; label: string };
   focusPayload?: VoiceNavFocusPayload;
@@ -1055,7 +1062,8 @@ export function resolveVoiceNavAction(
       return {
         status: VOICE_NAV_GREETING_STATUS,
         speak: VOICE_NAV_GREETING_SPOKEN,
-        showHelp: true,
+        showHelp: false,
+        keepListening: true,
       };
     case "help":
       return {
