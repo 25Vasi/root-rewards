@@ -52,6 +52,13 @@ export function isSpeechSynthesisSupported(): boolean {
 
 let speakGeneration = 0;
 let chromeResumeTimer: number | null = null;
+/**
+ * Keep utterance objects reachable until onend/onerror — some engines GC the
+ * SpeechSynthesisUtterance and never fire callbacks if nothing retains it.
+ */
+const retainedUtterances: SpeechSynthesisUtterance[] = [];
+/** If onstart never fires within this window, cancel and re-speak once. */
+const SPEAK_START_RETRY_MS = 1000;
 
 function clearChromeResumeTimer() {
   if (chromeResumeTimer != null) {
@@ -60,10 +67,24 @@ function clearChromeResumeTimer() {
   }
 }
 
+function retainUtterance(utter: SpeechSynthesisUtterance) {
+  retainedUtterances.push(utter);
+}
+
+function releaseUtterance(utter: SpeechSynthesisUtterance) {
+  const idx = retainedUtterances.indexOf(utter);
+  if (idx >= 0) retainedUtterances.splice(idx, 1);
+}
+
+function releaseAllUtterances() {
+  retainedUtterances.length = 0;
+}
+
 export function stopSpeaking() {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   speakGeneration += 1;
   clearChromeResumeTimer();
+  releaseAllUtterances();
   try {
     window.speechSynthesis.cancel();
   } catch {
@@ -239,6 +260,12 @@ function watchChromePauseBug(myGen: number) {
  * Central browser TTS helper (SpeechSynthesisUtterance).
  * Used by site voice help, Ask Leafy, and Buy Local spoken confirmations.
  * Gracefully no-ops (still invokes onEnd) when synthesis is unavailable.
+ *
+ * Mobile-safe behaviour:
+ * - never cancel() in the same turn as speak()
+ * - retain utterance refs until callbacks fire
+ * - resume if the engine starts paused
+ * - if onstart does not fire within ~1s, cancel + re-speak once
  */
 export function speakText(
   text: string,
@@ -271,10 +298,20 @@ export function speakText(
   const chunks = splitIntoSpeakableChunks(clean.slice(0, 1600));
   let started = false;
   let finished = false;
+  let startRetryUsed = false;
+  let startWatchTimer: number | null = null;
+
+  const clearStartWatch = () => {
+    if (startWatchTimer != null) {
+      window.clearTimeout(startWatchTimer);
+      startWatchTimer = null;
+    }
+  };
 
   const finish = () => {
     if (finished) return;
     finished = true;
+    clearStartWatch();
     clearChromeResumeTimer();
     opts?.onEnd?.();
   };
@@ -288,7 +325,7 @@ export function speakText(
       const rate = opts?.rate ?? 0.9;
       const pitch = opts?.pitch ?? 1.02;
 
-      const speakChunk = (index: number) => {
+      const queueUtterance = (index: number, isRetry = false) => {
         if (myGen !== speakGeneration) return;
         if (index >= chunks.length) {
           finish();
@@ -312,21 +349,29 @@ export function speakText(
         utter.rate = rate;
         utter.pitch = pitch;
         if (voice) utter.voice = voice;
+        retainUtterance(utter);
 
         if (index === 0) {
           utter.onstart = () => {
             if (myGen !== speakGeneration) return;
             started = true;
+            clearStartWatch();
             watchChromePauseBug(myGen);
             opts?.onStart?.();
           };
         }
         utter.onend = () => {
+          releaseUtterance(utter);
           if (myGen !== speakGeneration) return;
-          speakChunk(index + 1);
+          clearStartWatch();
+          queueUtterance(index + 1);
         };
         utter.onerror = () => {
+          releaseUtterance(utter);
           if (myGen !== speakGeneration) return;
+          clearStartWatch();
+          // Interrupted / canceled mid-retry path — do not finish yet.
+          if (!started && !isRetry) return;
           if (!started) {
             opts?.onError?.(
               "Couldn’t start speaking. Tap Speak to try again."
@@ -352,9 +397,33 @@ export function speakText(
         } catch {
           // ignore
         }
+
+        // First chunk only: if speech never starts (common after unlock
+        // cancel races / short greetings), cancel and re-speak once.
+        if (index === 0 && !isRetry) {
+          clearStartWatch();
+          startWatchTimer = window.setTimeout(() => {
+            startWatchTimer = null;
+            if (myGen !== speakGeneration || started || finished) return;
+            if (startRetryUsed) {
+              finish();
+              return;
+            }
+            startRetryUsed = true;
+            try {
+              window.speechSynthesis.cancel();
+            } catch {
+              // ignore
+            }
+            window.setTimeout(() => {
+              if (myGen !== speakGeneration || started || finished) return;
+              queueUtterance(0, true);
+            }, 80);
+          }, SPEAK_START_RETRY_MS);
+        }
       };
 
-      speakChunk(0);
+      queueUtterance(0);
     });
   };
 

@@ -250,4 +250,134 @@ describe("speechSynthesis helper", () => {
     assert.equal(ended, true);
     assert.ok(spoken.some((s) => /Opening Buy Local/i.test(s.text)));
   });
+
+  const greetingVariants = [
+    "Hi",
+    "Hello",
+    "Hey",
+    "hiya",
+    "Howdy",
+    "Good morning",
+  ];
+
+  for (const phrase of greetingVariants) {
+    it(`speaks welcome for greeting “${phrase}” via handleSiteVoiceTranscript`, async () => {
+      synth.speaking = false;
+      synth.pending = false;
+      spoken.length = 0;
+      let started = false;
+      let ended = false;
+      const action = handleSiteVoiceTranscript(phrase, {
+        pathname: "/",
+        navigate: () => {},
+        onSpeakStart: () => {
+          started = true;
+        },
+        onSpeakEnd: () => {
+          ended = true;
+        },
+      });
+      assert.equal(action.showHelp, false, phrase);
+      assert.equal(action.keepListening, true, phrase);
+      assert.equal(action.speak, VOICE_NAV_GREETING_SPOKEN, phrase);
+      await flush();
+      assert.equal(started, true, `${phrase} should fire onStart`);
+      assert.equal(ended, true, `${phrase} should fire onEnd`);
+      assert.ok(
+        spoken.some((s) => s.text === "Hi! How can I help you today?"),
+        `${phrase} should speak welcome`
+      );
+    });
+  }
+
+  const navConfirmPhrases = [
+    ["Open Buy Local", /Opening Buy Local/i],
+    ["Ask Leafy", /Opening Ask Leafy/i],
+    ["Take me to services", /Opening Services/i],
+    ["Take me to renting", /Opening Rentals/i],
+    ["Find me a store nearby", /nearby stores on Buy Local/i],
+    ["Search for bamboo toothbrush", /Searching the marketplace for bamboo toothbrush/i],
+  ];
+
+  for (const [phrase, speakRe] of navConfirmPhrases) {
+    it(`speaks confirmation for “${phrase}”`, async () => {
+      synth.speaking = false;
+      synth.pending = false;
+      spoken.length = 0;
+      let ended = false;
+      const action = handleSiteVoiceTranscript(phrase, {
+        pathname: "/",
+        navigate: () => {},
+        onSpeakEnd: () => {
+          ended = true;
+        },
+      });
+      assert.ok(action.speak, phrase);
+      assert.match(action.speak, speakRe, phrase);
+      await flush();
+      assert.equal(ended, true, phrase);
+      assert.ok(
+        spoken.some((s) => speakRe.test(s.text)),
+        `${phrase} audible speak`
+      );
+    });
+  }
+
+  it("retries speak once when onstart never fires within ~1s", async () => {
+    synth.speaking = false;
+    synth.pending = false;
+    spoken.length = 0;
+
+    let startCalls = 0;
+    const originalSpeak = synth.speak.bind(synth);
+    let attempt = 0;
+    synth.speak = (utter) => {
+      attempt += 1;
+      spoken.push({
+        text: utter.text,
+        volume: utter.volume,
+        syncCancelBeforeSpeak: cancelInThisTurn,
+        attempt,
+      });
+      // First audible attempt: queue but never fire onstart/onend.
+      if (attempt === 1 && utter.volume !== 0 && utter.text.trim()) {
+        synth.speaking = true;
+        return;
+      }
+      // Retry / other: normal path
+      synth.speaking = true;
+      queueMicrotask(() => {
+        utter.onstart?.();
+        queueMicrotask(() => {
+          synth.speaking = false;
+          utter.onend?.();
+        });
+      });
+    };
+
+    let started = false;
+    let ended = false;
+    speakFeedback("Hi! How can I help you today?", {
+      onStart: () => {
+        startCalls += 1;
+        started = true;
+      },
+      onEnd: () => {
+        ended = true;
+      },
+    });
+
+    // Wait past the ~1s start-retry window + cancel delay
+    await new Promise((r) => setTimeout(r, 1200));
+    await flush();
+
+    synth.speak = originalSpeak;
+
+    assert.equal(started, true, "retry should eventually fire onstart");
+    assert.equal(startCalls, 1);
+    assert.equal(ended, true);
+    const audible = spoken.filter((s) => (s.volume ?? 1) > 0 && s.text.trim());
+    assert.ok(audible.length >= 2, "initial speak + retry speak");
+    assert.ok(audible.every((s) => s.text === "Hi! How can I help you today?"));
+  });
 });

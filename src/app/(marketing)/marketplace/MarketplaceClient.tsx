@@ -96,6 +96,19 @@ function withLeaValleyHires(catalog: Product[]): Promise<Product[]> {
 }
 
 type MarketSection = "all" | "products" | "services" | "rentals";
+
+/** Deep-link / voice-nav: ?section=services|rentals|products|all (also ?type=). */
+function parseMarketSectionParam(raw: string | null): MarketSection | null {
+  if (!raw) return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "services" || v === "service") return "services";
+  if (v === "rentals" || v === "rental" || v === "hire" || v === "rent") {
+    return "rentals";
+  }
+  if (v === "products" || v === "product" || v === "goods") return "products";
+  if (v === "all") return "all";
+  return null;
+}
 type ProviderFilter = "all" | "company" | "self_employed";
 
 /** Minimal Web Speech API shape — avoids `any` on window / event handlers. */
@@ -187,11 +200,16 @@ function MarketplaceClientInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const qFromUrl = searchParams.get("q")?.trim() ?? "";
+  const sectionFromUrl = parseMarketSectionParam(
+    searchParams.get("section") ?? searchParams.get("type")
+  );
   const { addToCart, cart } = useCart();
   const { t, lang } = useI18n(); // lang forces re-render on change
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
-  const [section, setSection] = useState<MarketSection>("all");
+  const [section, setSection] = useState<MarketSection>(
+    sectionFromUrl ?? "all"
+  );
   const [searchTerm, setSearchTerm] = useState(qFromUrl);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [minPrice, setMinPrice] = useState("");
@@ -212,6 +230,11 @@ function MarketplaceClientInner() {
     setSearchTerm(qFromUrl);
     setDebouncedSearchTerm(qFromUrl);
   }, [qFromUrl]);
+
+  // Voice help / deep links: /marketplace?section=services|rentals (also ?type=).
+  useEffect(() => {
+    if (sectionFromUrl) setSection(sectionFromUrl);
+  }, [sectionFromUrl]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -339,13 +362,19 @@ function MarketplaceClientInner() {
   const pools = useMemo(() => poolsFromCatalog(catalog), [catalog]);
   const { PRODUCT_POOL, SERVICE_POOL, RENTAL_POOL, FULL_CATALOG_COUNT } = pools;
 
-  const clearMarketplaceQueryParam = () => {
-    if (!searchParams.get("q")) return;
+  const replaceMarketplaceParams = (mutate: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(searchParams.toString());
-    next.delete("q");
+    mutate(next);
     const qs = next.toString();
     router.replace(qs ? `/marketplace?${qs}` : "/marketplace", {
       scroll: false,
+    });
+  };
+
+  const clearMarketplaceQueryParam = () => {
+    if (!searchParams.get("q")) return;
+    replaceMarketplaceParams((next) => {
+      next.delete("q");
     });
   };
 
@@ -363,7 +392,21 @@ function MarketplaceClientInner() {
 
   const goToSection = (next: MarketSection) => {
     setSection(next);
-    resetListingFilters();
+    setSelectedCategory("All");
+    setSearchTerm("");
+    setDebouncedSearchTerm("");
+    setMinPrice("");
+    setMaxPrice("");
+    setMinEcoScore(70);
+    setBestDealsOnly(false);
+    setProviderFilter("all");
+    // Keep sellers searchable: only clear q + set section deep link.
+    replaceMarketplaceParams((params) => {
+      params.delete("q");
+      params.delete("type");
+      if (next === "all") params.delete("section");
+      else params.set("section", next);
+    });
   };
 
   const pool = poolForSection(section, pools);

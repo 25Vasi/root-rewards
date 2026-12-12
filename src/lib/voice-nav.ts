@@ -82,7 +82,8 @@ export const VOICE_NAV_HELP_LINES = [
   "What should I buy? / Recommend something / Help me shop",
   "Search for bamboo toothbrush / Find reusable bottles",
   "Show me eco products",
-  "Find local stores / Nearest store",
+  "Show services / Take me to renting",
+  "Find local stores / Find me a store nearby",
   "Snap search / Photo search",
   "Where is Sainsbury’s near me? / Directions",
   "Help / What can I say?",
@@ -152,6 +153,20 @@ const BUY_LOCAL_PHRASE = String.raw`(?:buy|by|bye)\s*local(?:ly)?`;
 const NAV_VERB = String.raw`(?:open|go\s+to|take\s+me\s+to|show(?:\s+me)?|visit|bring\s+up|navigate\s+to|use)`;
 const NAV_ARTICLE = String.raw`(?:(?:the|my|our)\s+)?`;
 
+/** Marketplace listing-type section deep links (Services / Rentals tabs). */
+export type MarketplaceSectionId = "services" | "rentals" | "products" | "all";
+
+/** Spoken phrases that mean Marketplace → Services (not Buy Local, not product search). */
+const SERVICES_SECTION_PHRASE = String.raw`services?(?:\s+only)?`;
+
+/** Spoken phrases that mean Marketplace → Rentals / Hire. */
+const RENTALS_SECTION_PHRASE = String.raw`(?:rentals?|renting(?:\s+products?)?|rent|hire|hiring)`;
+
+export function marketplaceSectionHref(section: MarketplaceSectionId): string {
+  if (section === "all") return "/marketplace";
+  return `/marketplace?section=${encodeURIComponent(section)}`;
+}
+
 const KNOWN_CHAINS =
   /\b(sainsbury'?s?|tesco|waitrose|asda|aldi|lidl|whole\s*foods|boots|marks?\s*(?:and|&)\s*spencer|m\s*&\s*s|target|walmart|trader\s*joe'?s?|costco|co-?op)\b/i;
 
@@ -160,19 +175,6 @@ const OPEN_TARGETS: Array<{
   label: string;
   patterns: RegExp[];
 }> = [
-  {
-    href: "/local",
-    label: "Buy Local",
-    patterns: [
-      new RegExp(
-        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:${BUY_LOCAL_PHRASE}|local)\b`
-      ),
-      new RegExp(String.raw`^(?:${BUY_LOCAL_PHRASE})$`),
-      /^(?:shop|shopping)\s+local(?:ly)?$/,
-      /\b(?:shop|shopping)\s+local(?:ly)?\b/,
-      /^open\s+local$/,
-    ],
-  },
   {
     href: "/kitchen",
     label: "Leafy Kitchen",
@@ -215,6 +217,42 @@ const OPEN_TARGETS: Array<{
         String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:market\s*place|marketplace)\b`
       ),
       /^(?:market\s*place|marketplace)$/,
+    ],
+  },
+  // Services / Rentals before Buy Local so “local” never steals section opens.
+  {
+    href: marketplaceSectionHref("services"),
+    label: "Services",
+    patterns: [
+      new RegExp(String.raw`^${SERVICES_SECTION_PHRASE}$`),
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}${SERVICES_SECTION_PHRASE}\b`
+      ),
+    ],
+  },
+  {
+    href: marketplaceSectionHref("rentals"),
+    label: "Rentals",
+    patterns: [
+      new RegExp(String.raw`^${RENTALS_SECTION_PHRASE}$`),
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}${RENTALS_SECTION_PHRASE}\b`
+      ),
+    ],
+  },
+  {
+    href: "/local",
+    label: "Buy Local",
+    patterns: [
+      // Bare “local” only at end — avoid hijacking “local services/renting”.
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:${BUY_LOCAL_PHRASE})$`
+      ),
+      new RegExp(String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}local$`),
+      new RegExp(String.raw`^(?:${BUY_LOCAL_PHRASE})$`),
+      /^(?:shop|shopping)\s+local(?:ly)?$/,
+      /\b(?:shop|shopping)\s+local(?:ly)?\b/,
+      /^open\s+local$/,
     ],
   },
   {
@@ -663,6 +701,62 @@ export function marketplaceSearchHref(query: string): string {
   return `/marketplace?q=${encodeURIComponent(q)}`;
 }
 
+/** True when the utterance should open Marketplace filtered to Services. */
+export function isMarketplaceServicesIntent(transcript: string): boolean {
+  const t = stripVoiceCommandFiller(transcript);
+  if (!t) return false;
+  return (
+    new RegExp(String.raw`^${SERVICES_SECTION_PHRASE}$`).test(t) ||
+    new RegExp(
+      String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}${SERVICES_SECTION_PHRASE}\b`
+    ).test(t)
+  );
+}
+
+/** True when the utterance should open Marketplace filtered to Rentals. */
+export function isMarketplaceRentalsIntent(transcript: string): boolean {
+  const t = stripVoiceCommandFiller(transcript);
+  if (!t) return false;
+  return (
+    new RegExp(String.raw`^${RENTALS_SECTION_PHRASE}$`).test(t) ||
+    new RegExp(
+      String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}${RENTALS_SECTION_PHRASE}\b`
+    ).test(t)
+  );
+}
+
+/**
+ * Genuine nearby / local-store phrasing for Buy Local — not “local” as a
+ * substring inside unrelated words, and not services/renting navigation.
+ */
+export function isLocalStoreFindIntent(transcript: string): boolean {
+  const t = stripVoiceCommandFiller(transcript);
+  if (!t) return false;
+  if (isMarketplaceServicesIntent(t) || isMarketplaceRentalsIntent(t)) {
+    return false;
+  }
+  return (
+    /how far.*(nearest|closest).*(store|shop|maker|place)/.test(t) ||
+    /(nearest|closest)\s+(store|shop|maker).*(how far|distance)/.test(t) ||
+    /^(how far is the nearest store)$/.test(t) ||
+    /^(nearest|closest)\s+(store|shop|maker)s?$/.test(t) ||
+    /^(find|show|get)(?:\s+me)?(?:\s+(?:a|the))?\s+(?:nearest|closest)\s+(?:store|shop)/.test(
+      t
+    ) ||
+    /\b(find|show|search|get)(?:\s+me)?(?:\s+(?:a|the))?\s+(local\s+)?(stores?|makers?|shops?)\b/.test(
+      t
+    ) ||
+    /\bnearby\s+(stores?|shops?)\b/.test(t) ||
+    /\b(stores?|shops?)\s+nearby\b/.test(t) ||
+    /\b(?:a\s+)?(?:store|shop)\s+(?:nearby|near\s+me)\b/.test(t) ||
+    /\blocal\s+(stores?|shops?)(?:\s+near\s+me)?$/.test(t) ||
+    /^(?:stores?|shops?)\s+near\s+me$/.test(t) ||
+    t === "find local stores" ||
+    t === "local stores" ||
+    t === "local shops"
+  );
+}
+
 /**
  * Extract a product search term from natural voice requests.
  * Returns null when the utterance is not a search intent or has no usable term.
@@ -673,10 +767,14 @@ export function extractMarketplaceSearchQuery(
   const t = stripVoiceCommandFiller(transcript);
   if (!t) return null;
 
-  // Never steal local-store / Buy Local phrasing that belongs elsewhere
+  // Never steal local-store / Buy Local / section phrasing that belongs elsewhere
   if (
+    isLocalStoreFindIntent(t) ||
+    isMarketplaceServicesIntent(t) ||
+    isMarketplaceRentalsIntent(t) ||
+    isBuyLocalIntent(t) ||
     new RegExp(
-      String.raw`\b(?:local\s+(?:stores?|shops?)|nearest|closest|near me|directions?|${BUY_LOCAL_PHRASE}|shop(?:ping)?\s+local(?:ly)?)\b`
+      String.raw`\b(?:local\s+(?:stores?|shops?)|nearest|closest|near me|directions?|${BUY_LOCAL_PHRASE}|shop(?:ping)?\s+local(?:ly)?|(?:stores?|shops?)\s+nearby|(?:a\s+)?(?:store|shop)\s+(?:nearby|near\s+me))\b`
     ).test(t) ||
     KNOWN_CHAINS.test(t)
   ) {
@@ -903,6 +1001,7 @@ function parseVoiceNavCommandCore(
     }
   }
 
+  // Distance-to-nearest phrasing (still Buy Local)
   if (
     /how far.*(nearest|closest).*(store|shop|maker|place)/.test(t) ||
     /(nearest|closest)\s+(store|shop|maker).*(how far|distance)/.test(t) ||
@@ -911,17 +1010,9 @@ function parseVoiceNavCommandCore(
     return { type: "nearest_distance" };
   }
 
-  if (
-    /^(nearest|closest)\s+(store|shop|maker)s?$/.test(t) ||
-    /^(find|show|get)\s+(the\s+)?(nearest|closest)\s+(store|shop)/.test(t) ||
-    /\b(find|show|search)\s+(local\s+)?(stores?|makers?|shops?)\b/.test(t) ||
-    /\bnearby\s+(stores?|shops?)\b/.test(t) ||
-    /\blocal\s+(stores?|shops?)(?:\s+near\s+me)?$/.test(t) ||
-    /^(?:stores?|shops?)\s+near\s+me$/.test(t) ||
-    t === "find local stores" ||
-    t === "local stores" ||
-    t === "local shops"
-  ) {
+  // Nearby / local-store finds → Buy Local (before marketplace search).
+  // Must not catch services/renting (those are OPEN_TARGETS above).
+  if (isLocalStoreFindIntent(t)) {
     return { type: "find_local_stores" };
   }
 
@@ -935,7 +1026,12 @@ function parseVoiceNavCommandCore(
   );
   if (whereNearMe?.[1] && (/\bnear me\b/.test(t) || KNOWN_CHAINS.test(t))) {
     const focus = stripFiller(whereNearMe[1]);
-    if (focus) {
+    // Do not treat “services” / “renting” leftovers as store names.
+    if (
+      focus &&
+      !isMarketplaceServicesIntent(focus) &&
+      !isMarketplaceRentalsIntent(focus)
+    ) {
       const place = matchPlaceByName(focus, places);
       if (place) return { type: "how_far", place };
       return { type: "find_local_stores", focusQuery: focus };
@@ -965,13 +1061,30 @@ function parseVoiceNavCommandCore(
     /(?:directions?|navigate|take me)\s+to\s+(.+)/
   );
   if (directionsToMatch?.[1]) {
-    // Avoid stealing “take me to cart/marketplace/…” page opens — already
-    // handled above when the target matched OPEN_TARGETS. Remaining
-    // “directions/take me to [store]” goes to Buy Local.
-    const place = matchPlaceByName(directionsToMatch[1], places);
-    if (place) return { type: "directions_to", place };
-    const focus = stripFiller(directionsToMatch[1]);
-    if (focus) return { type: "find_local_stores", focusQuery: focus };
+    // Avoid stealing “take me to cart/marketplace/services/renting…” —
+    // those already matched OPEN_TARGETS. Remaining “directions/take me to
+    // [store]” goes to Buy Local. Never treat section words as store focus.
+    const dest = stripVoiceCommandFiller(directionsToMatch[1]);
+    if (
+      isMarketplaceServicesIntent(dest) ||
+      isMarketplaceRentalsIntent(dest) ||
+      isMarketplaceServicesIntent(`take me to ${dest}`) ||
+      isMarketplaceRentalsIntent(`take me to ${dest}`)
+    ) {
+      // Should have matched OPEN_TARGETS; fall through rather than Buy Local.
+    } else {
+      const place = matchPlaceByName(directionsToMatch[1], places);
+      if (place) return { type: "directions_to", place };
+      const focus = stripFiller(directionsToMatch[1]);
+      if (
+        focus &&
+        !new RegExp(String.raw`^(?:${SERVICES_SECTION_PHRASE}|${RENTALS_SECTION_PHRASE})$`).test(
+          focus
+        )
+      ) {
+        return { type: "find_local_stores", focusQuery: focus };
+      }
+    }
   }
 
   if (
