@@ -22,7 +22,6 @@ const authFormSource = readFileSync(
 
 const {
   DEFAULT_AUTH_REDIRECT,
-  DEFAULT_STAFF_AUTH_REDIRECT,
   isSafeInternalPath,
   getSafeAuthRedirect,
   readAuthReturnParam,
@@ -32,16 +31,16 @@ const {
 } = await import("../src/lib/auth-redirect.ts");
 
 describe("auth-redirect defaults", () => {
-  it("defaults shoppers to marketplace, never membership", () => {
+  it("defaults everyone to marketplace, never membership or dashboard", () => {
     assert.equal(DEFAULT_AUTH_REDIRECT, "/marketplace");
-    assert.equal(DEFAULT_STAFF_AUTH_REDIRECT, "/dashboard");
     assert.notEqual(DEFAULT_AUTH_REDIRECT, "/membership");
+    assert.notEqual(DEFAULT_AUTH_REDIRECT, "/dashboard");
   });
 
-  it("routes sellers and admins to dashboard", () => {
-    assert.equal(defaultAuthRedirectForRole("seller"), "/dashboard");
-    assert.equal(defaultAuthRedirectForRole("admin"), "/dashboard");
-    assert.equal(defaultAuthRedirectForRole("customer", true), "/dashboard");
+  it("keeps marketplace for sellers and admins (no staff special-case)", () => {
+    assert.equal(defaultAuthRedirectForRole("seller"), "/marketplace");
+    assert.equal(defaultAuthRedirectForRole("admin"), "/marketplace");
+    assert.equal(defaultAuthRedirectForRole("customer", true), "/marketplace");
     assert.equal(defaultAuthRedirectForRole("customer"), "/marketplace");
     assert.equal(defaultAuthRedirectForRole("affiliate"), "/marketplace");
   });
@@ -54,6 +53,7 @@ describe("isSafeInternalPath", () => {
     assert.equal(isSafeInternalPath("/seller"), true);
     assert.equal(isSafeInternalPath("/marketplace?q=tea"), true);
     assert.equal(isSafeInternalPath("/membership"), true);
+    assert.equal(isSafeInternalPath("/dashboard"), true);
     assert.equal(isSafeInternalPath("/"), true);
   });
 
@@ -69,18 +69,20 @@ describe("isSafeInternalPath", () => {
 });
 
 describe("getSafeAuthRedirect", () => {
-  it("preserves explicit safe return paths including checkout", () => {
+  it("preserves explicit safe return paths including checkout and dashboard", () => {
     assert.equal(getSafeAuthRedirect("/checkout"), "/checkout");
     assert.equal(getSafeAuthRedirect("/cart"), "/cart");
     assert.equal(getSafeAuthRedirect("/dashboard/settings"), "/dashboard/settings");
+    assert.equal(getSafeAuthRedirect("/dashboard"), "/dashboard");
     assert.equal(getSafeAuthRedirect("/membership"), "/membership");
   });
 
-  it("falls back when missing or unsafe — never to membership", () => {
+  it("falls back when missing or unsafe — never to membership or dashboard", () => {
     assert.equal(getSafeAuthRedirect(null), "/marketplace");
     assert.equal(getSafeAuthRedirect("//evil.test"), "/marketplace");
     assert.equal(getSafeAuthRedirect("/login"), "/marketplace");
     assert.equal(getSafeAuthRedirect(null, "/membership"), "/marketplace");
+    assert.equal(getSafeAuthRedirect(null, "/dashboard"), "/marketplace");
   });
 
   it("readAuthReturnParam prefers next then return", () => {
@@ -123,8 +125,10 @@ describe("header / auth wiring (source)", () => {
     assert.match(headerSource, /overflow\s*=\s*["']hidden["']/);
   });
 
-  it("auth form uses role-aware default redirect helper", () => {
-    assert.match(authFormSource, /defaultAuthRedirectForRole/);
-    assert.doesNotMatch(authFormSource, /DEFAULT_AUTH_REDIRECT/);
+  it("auth form uses marketplace default, not role-aware staff dashboard", () => {
+    assert.match(authFormSource, /DEFAULT_AUTH_REDIRECT/);
+    assert.doesNotMatch(authFormSource, /defaultAuthRedirectForRole/);
+    assert.doesNotMatch(authFormSource, /isAdminUser/);
+    assert.doesNotMatch(authFormSource, /DEFAULT_STAFF_AUTH_REDIRECT/);
   });
 });
