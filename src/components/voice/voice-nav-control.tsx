@@ -6,8 +6,10 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
+  VOICE_NAV_GREETING_SPOKEN,
   VOICE_NAV_HELP_LINES,
   handleSiteVoiceTranscript,
+  isLikelyVoiceGreetingEcho,
   isSpeechRecognitionSupported,
   startListening,
   type SpeechRecognitionHandle,
@@ -33,6 +35,8 @@ export function VoiceNavControl({
   const handleRef = useRef<SpeechRecognitionHandle | null>(null);
   const rearmTimerRef = useRef<number | null>(null);
   const rearmGenerationRef = useRef(0);
+  /** True after a greeting until the next real command / stop / navigate. */
+  const awaitingFollowUpRef = useRef(false);
   const [listening, setListening] = useState(false);
   const [supported, setSupported] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
@@ -53,6 +57,42 @@ export function VoiceNavControl({
     rearmGenerationRef.current += 1;
   }
 
+  function isSpeechSynthesisBusy() {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return false;
+    }
+    try {
+      return (
+        window.speechSynthesis.speaking || window.speechSynthesis.pending
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Re-arm only after TTS finishes so the mic does not hear our welcome. */
+  function scheduleFollowUpListen() {
+    const generation = rearmGenerationRef.current;
+    const tryRearm = () => {
+      rearmTimerRef.current = null;
+      if (generation !== rearmGenerationRef.current) return;
+      if (handleRef.current) return;
+      if (isSpeechSynthesisBusy()) {
+        rearmTimerRef.current = window.setTimeout(tryRearm, 250);
+        return;
+      }
+      // Short cushion for Bluetooth / room echo after TTS ends.
+      rearmTimerRef.current = window.setTimeout(() => {
+        rearmTimerRef.current = null;
+        if (generation !== rearmGenerationRef.current) return;
+        if (handleRef.current) return;
+        beginListening({ preserveStatus: true });
+      }, 450);
+    };
+    // Give TTS a moment to start before we poll speaking/pending.
+    rearmTimerRef.current = window.setTimeout(tryRearm, 400);
+  }
+
   useEffect(() => {
     setSupported(isSpeechRecognitionSupported());
   }, []);
@@ -67,6 +107,7 @@ export function VoiceNavControl({
 
   useEffect(() => {
     clearRearmTimer();
+    awaitingFollowUpRef.current = false;
     setShowHelp(false);
     setOfferOpen(null);
     setPanelOpen(false);
@@ -92,6 +133,7 @@ export function VoiceNavControl({
 
   function stopListening() {
     clearRearmTimer();
+    awaitingFollowUpRef.current = false;
     handleRef.current?.stop();
     handleRef.current = null;
     setListening(false);
@@ -99,6 +141,17 @@ export function VoiceNavControl({
   }
 
   function applyTranscript(transcript: string): { keepListening: boolean } {
+    // Mic often hears our own welcome TTS right after a greeting re-arm.
+    if (
+      awaitingFollowUpRef.current &&
+      isLikelyVoiceGreetingEcho(transcript, VOICE_NAV_GREETING_SPOKEN)
+    ) {
+      setShowHelp(false);
+      setError(null);
+      setPanelOpen(true);
+      return { keepListening: true };
+    }
+
     const action = handleSiteVoiceTranscript(transcript, {
       pathname,
       navigate: (href) => {
@@ -112,7 +165,9 @@ export function VoiceNavControl({
     setOfferOpen(action.offerOpen ?? null);
     if (action.showHelp) setShowHelp(true);
     else setShowHelp(false);
-    return { keepListening: Boolean(action.keepListening) };
+    const keep = Boolean(action.keepListening);
+    awaitingFollowUpRef.current = keep;
+    return { keepListening: keep };
   }
 
   function acceptOfferOpen() {
@@ -144,6 +199,7 @@ export function VoiceNavControl({
     handleRef.current = null;
     setError(null);
     if (!opts?.preserveStatus) {
+      awaitingFollowUpRef.current = false;
       setStatus("Listening… say hi, or try “Open Buy Local” or “Help”");
       setShowHelp(false);
       setOfferOpen(null);
@@ -166,12 +222,23 @@ export function VoiceNavControl({
         const result = applyTranscript(transcript);
         shouldRearm = result.keepListening;
       },
-      onError: (message) => {
+      onError: (message, meta) => {
         clearRearmTimer();
+        setInterim(null);
+
+        // After a greeting, silence / empty catch should wait quietly — not open examples.
+        if (awaitingFollowUpRef.current && meta?.soft) {
+          shouldRearm = true;
+          setError(null);
+          setShowHelp(false);
+          setPanelOpen(true);
+          return;
+        }
+
         shouldRearm = false;
+        awaitingFollowUpRef.current = false;
         setError(message);
         setStatus(null);
-        setInterim(null);
         setShowHelp(true);
         setPanelOpen(true);
       },
@@ -180,15 +247,7 @@ export function VoiceNavControl({
         setInterim(null);
         handleRef.current = null;
         if (!shouldRearm) return;
-
-        // Wait for the short welcome TTS, then re-arm without wiping the greeting.
-        const generation = rearmGenerationRef.current;
-        rearmTimerRef.current = window.setTimeout(() => {
-          rearmTimerRef.current = null;
-          if (generation !== rearmGenerationRef.current) return;
-          if (handleRef.current) return;
-          beginListening({ preserveStatus: true });
-        }, 1700);
+        scheduleFollowUpListen();
       },
     });
     handleRef.current = handle;

@@ -33,6 +33,7 @@ const {
   VOICE_NAV_ECO_HELP_STATUS,
   VOICE_NAV_RECOMMEND_HELP_STATUS,
   VOICE_NAV_HELP_LINES,
+  isLikelyVoiceGreetingEcho,
   setVoiceNavPlaces,
 } = await import("../src/lib/voice-nav.ts");
 
@@ -753,6 +754,30 @@ describe("voice-nav unclear requests show examples", () => {
     assert.equal(action.showHelp, false);
     assert.equal(action.keepListening, true);
     assert.equal(action.status, VOICE_NAV_GREETING_STATUS);
+  });
+
+  it("treats mic hearing the welcome TTS as greeting echo (not unclear help)", () => {
+    for (const phrase of [
+      "Hi! How can I help you today?",
+      "Hi How can I help you today",
+      "How can I help you today?",
+    ]) {
+      assert.equal(
+        isLikelyVoiceGreetingEcho(phrase, VOICE_NAV_GREETING_SPOKEN),
+        true,
+        phrase
+      );
+      // Without the echo guard these parse as unknown and would open examples.
+      assert.equal(parseVoiceNavCommand(phrase).type, "unknown", phrase);
+      assert.equal(
+        resolveVoiceNavAction(parseVoiceNavCommand(phrase)).showHelp,
+        true,
+        phrase
+      );
+    }
+    assert.equal(isLikelyVoiceGreetingEcho("Open Buy Local"), false);
+    assert.equal(isLikelyVoiceGreetingEcho("help"), false);
+    assert.equal(isLikelyVoiceGreetingEcho("hi"), false);
   });
 
   it("includes gift help examples when showing the help list", () => {

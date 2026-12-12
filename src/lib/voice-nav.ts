@@ -18,6 +18,7 @@ import {
   isSpeechSynthesisSupported,
   speakFeedback,
   startListening,
+  type SpeechListenErrorMeta,
   type SpeechRecognitionHandle,
 } from "@/lib/leafy-voice";
 import {
@@ -403,6 +404,26 @@ export function isGreetingUtterance(transcript: string): boolean {
   const t = normalizeTranscript(transcript);
   if (!t) return false;
   return GREETING_UTTERANCE.test(t);
+}
+
+/**
+ * After a greeting we re-arm the mic while TTS may still be audible. The mic
+ * can hear our own welcome ("Hi! How can I help you today?") and that parses
+ * as unknown → examples. Treat near-matches of the spoken welcome as echo.
+ */
+export function isLikelyVoiceGreetingEcho(
+  transcript: string,
+  spoken: string = VOICE_NAV_GREETING_SPOKEN
+): boolean {
+  const t = normalizeTranscript(transcript);
+  const s = normalizeTranscript(spoken);
+  if (!t || !s) return false;
+  if (t === s) return true;
+  if (t.includes(s) || s.includes(t)) {
+    // Require enough words so short real commands are never treated as echo.
+    return t.split(" ").filter(Boolean).length >= 3;
+  }
+  return false;
 }
 function stripFiller(name: string): string {
   return name
@@ -1303,4 +1324,5 @@ export {
   isSpeechRecognitionSupported,
   startListening,
   type SpeechRecognitionHandle,
+  type SpeechListenErrorMeta,
 };

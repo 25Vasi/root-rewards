@@ -215,20 +215,27 @@ export function speakFeedback(
   });
 }
 
+export type SpeechListenErrorMeta = {
+  code: string;
+  /** Soft ends (silence / empty) — UI may keep waiting without showing help. */
+  soft?: boolean;
+};
+
 export function startListening(opts: {
   lang?: string;
   /** Keep mic open a bit longer for conversational commands */
   continuous?: boolean;
   onResult: (transcript: string, meta: { confidence: number }) => void;
   onInterim?: (transcript: string) => void;
-  onError?: (message: string) => void;
+  onError?: (message: string, meta?: SpeechListenErrorMeta) => void;
   onEnd?: () => void;
   onSpeechStart?: () => void;
 }): SpeechRecognitionHandle | null {
   const Ctor = getRecognitionCtor();
   if (!Ctor) {
     opts.onError?.(
-      "Voice input isn’t supported here. Try Chrome or Edge, or type your question."
+      "Voice input isn’t supported here. Try Chrome or Edge, or type your question.",
+      { code: "not-supported" }
     );
     return null;
   }
@@ -252,7 +259,10 @@ export function startListening(opts: {
     if (emitResult && text && !emittedContinuous) {
       opts.onResult(text, { confidence: bestConfidence });
     } else if (emitResult && !text && !opts.continuous) {
-      opts.onError?.("Didn’t catch that — tap Listen and try again.");
+      opts.onError?.("Didn’t catch that — tap Listen and try again.", {
+        code: "empty",
+        soft: true,
+      });
     }
     opts.onEnd?.();
   };
@@ -301,14 +311,23 @@ export function startListening(opts: {
     const code = event.error ?? "error";
     if (code === "not-allowed" || code === "service-not-allowed") {
       opts.onError?.(
-        "Microphone blocked. Allow mic access in your browser settings, then try Listen again."
+        "Microphone blocked. Allow mic access in your browser settings, then try Listen again.",
+        { code }
       );
     } else if (code === "no-speech") {
-      opts.onError?.("No speech heard. Tap Listen and speak a little louder.");
+      opts.onError?.("No speech heard. Tap Listen and speak a little louder.", {
+        code,
+        soft: true,
+      });
     } else if (code === "audio-capture") {
-      opts.onError?.("No microphone found. Plug one in or check system settings.");
+      opts.onError?.(
+        "No microphone found. Plug one in or check system settings.",
+        { code }
+      );
     } else if (code !== "aborted") {
-      opts.onError?.("Listening stopped unexpectedly. Please try again.");
+      opts.onError?.("Listening stopped unexpectedly. Please try again.", {
+        code,
+      });
     }
     finish(false);
   };
@@ -318,7 +337,9 @@ export function startListening(opts: {
   try {
     recognition.start();
   } catch {
-    opts.onError?.("Couldn’t start the microphone. Refresh and try again.");
+    opts.onError?.("Couldn’t start the microphone. Refresh and try again.", {
+      code: "start-failed",
+    });
     finish(false);
     return null;
   }
