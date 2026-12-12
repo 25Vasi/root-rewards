@@ -1,6 +1,15 @@
 /**
  * Site-wide voice navigation — short, reliable commands.
  * Separate from Ask Leafy shopping voice and Kitchen recipe dictation.
+ *
+ * Parser order (after filler strip):
+ * 1. Help (voice command list)
+ * 2. Feature explanations (“what is / how does / explain …”)
+ * 3. Specific opens + local/store intents
+ * 4. Ask Leafy / Buy Local flexible aliases
+ * 5. Marketplace product search
+ * 6. Greetings (whole-utterance only)
+ * 7. Unknown → friendly examples
  */
 
 import {
@@ -10,6 +19,13 @@ import {
   startListening,
   type SpeechRecognitionHandle,
 } from "@/lib/leafy-voice";
+import {
+  VOICE_FEATURES,
+  VOICE_SITE_OVERVIEW,
+  findVoiceFeatureByPath,
+  findVoiceFeatureBySubject,
+  type VoiceFeatureInfo,
+} from "@/lib/voice-feature-registry";
 
 export type VoiceNavPlace = {
   id: string;
@@ -22,6 +38,13 @@ export type VoiceNavPlace = {
 
 export type VoiceNavCommand =
   | { type: "open"; href: string; label: string }
+  | {
+      type: "explain";
+      href: string;
+      label: string;
+      description: string;
+    }
+  | { type: "explain_here" }
   | { type: "search_marketplace"; query: string }
   | { type: "find_local_stores"; focusQuery?: string }
   | { type: "nearest_distance" }
@@ -33,23 +56,20 @@ export type VoiceNavCommand =
   | { type: "unknown"; transcript: string };
 
 export const VOICE_NAV_HELP_LINES = [
-  "Open Buy Local / Buy Local / Shop local",
-  "Find local stores / Local shops / Nearest store",
-  "Open Leafy Kitchen",
-  "Open Leafy Parts",
-  "Ask Leafy / Open Ask Leafy / Use Ask Leafy",
+  "Take me to Leafy Parts / Open Leafy Kitchen",
+  "Go to Buy Local / Open the marketplace",
+  "Show me Ask Leafy / Open membership",
+  "Go to my dashboard / Open the cart / Take me to Sell",
+  "Show my impact / Open My Forest",
+  "What is Buy Local? / What does Leafy Kitchen do?",
+  "How does Ask Leafy work? / Explain the marketplace",
+  "How do I sell something? / How do I fund a cause?",
+  "What can I do here?",
+  "Search for bamboo toothbrush / Find reusable bottles",
+  "Show me eco products",
+  "Find local stores / Nearest store",
   "Snap search / Photo search",
-  "Open Marketplace",
-  "Search for bamboo toothbrush",
-  "Find bamboo products",
-  "Show me bamboo products",
-  "Open My Forest",
-  "Open cart",
-  "Open donate / Support a cause",
-  "How far is the nearest store?",
-  "Where is Sainsbury’s near me?",
-  "Directions",
-  "Directions to [store]",
+  "Where is Sainsbury’s near me? / Directions",
   "Help / What can I say?",
 ] as const;
 
@@ -57,10 +77,18 @@ export const VOICE_NAV_GREETING_STATUS =
   "Hi! How can I help you today? Here are a few things you can say:";
 
 export const VOICE_NAV_GREETING_SPOKEN =
-  "Hi! How can I help you today? You can say Open Buy Local, Ask Leafy, Snap search, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
+  "Hi! How can I help you today? You can say Open Buy Local, What is Buy Local, Ask Leafy, Search for bamboo toothbrush, Find local stores, or Help for more ideas.";
 
 export const VOICE_NAV_HELP_SPOKEN =
-  "Happy to help. You can say Open Buy Local, Shop local, Open Leafy Kitchen, Open Leafy Parts, Ask Leafy, Snap search, Open Marketplace, Search for bamboo toothbrush, Open My Forest, Open cart, or Open donate. Try Find local stores, Nearest store, or Where is Tesco near me. Say Help anytime.";
+  "Happy to help. You can open pages like Buy Local, Leafy Kitchen, Ask Leafy, Marketplace, Sell, or My Forest. Ask what a feature does, search for products, or try Find local stores. Say Help anytime.";
+
+/** Re-export registry for callers / tests. */
+export {
+  VOICE_FEATURES,
+  VOICE_SITE_OVERVIEW,
+  findVoiceFeatureByPath,
+  findVoiceFeatureBySubject,
+};
 
 /** Friendly welcome when the whole utterance is a greeting (not a command). */
 export const VOICE_NAV_GREETING_WORDS =
@@ -82,6 +110,13 @@ const LEAFY_NAME = String.raw`leaf(?:ey|y|ie|i)?|leavy|levy`;
 /** Buy / by / bye local(ly) — ASR often hears “by local”. */
 const BUY_LOCAL_PHRASE = String.raw`(?:buy|by|bye)\s*local(?:ly)?`;
 
+/**
+ * Navigation verbs + optional “me” / articles.
+ * “Show me Ask Leafy” and “Open the marketplace” both match.
+ */
+const NAV_VERB = String.raw`(?:open|go\s+to|take\s+me\s+to|show(?:\s+me)?|visit|bring\s+up|navigate\s+to|use)`;
+const NAV_ARTICLE = String.raw`(?:(?:the|my|our)\s+)?`;
+
 const KNOWN_CHAINS =
   /\b(sainsbury'?s?|tesco|waitrose|asda|aldi|lidl|whole\s*foods|boots|marks?\s*(?:and|&)\s*spencer|m\s*&\s*s|target|walmart|trader\s*joe'?s?|costco|co-?op)\b/i;
 
@@ -95,7 +130,7 @@ const OPEN_TARGETS: Array<{
     label: "Buy Local",
     patterns: [
       new RegExp(
-        String.raw`\b(open|go to|show|take me to|navigate to|use)\s+(?:the\s+)?(?:${BUY_LOCAL_PHRASE}|local)\b`
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:${BUY_LOCAL_PHRASE}|local)\b`
       ),
       new RegExp(String.raw`^(?:${BUY_LOCAL_PHRASE})$`),
       /^(?:shop|shopping)\s+local(?:ly)?$/,
@@ -107,29 +142,32 @@ const OPEN_TARGETS: Array<{
     href: "/kitchen",
     label: "Leafy Kitchen",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(leafy\s*)?kitchen\b/,
-      /^(leafy\s*)?kitchen$/,
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:leafy\s*)?kitchen\b`
+      ),
+      /^(?:leafy\s*)?kitchen$/,
     ],
   },
   {
     href: "/parts",
     label: "Leafy Parts",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(leafy\s*)?parts\b/,
-      /^(leafy\s*)?parts$/,
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:leafy\s*)?parts\b`
+      ),
+      /^(?:leafy\s*)?parts$/,
     ],
   },
   {
     // Kept after Kitchen/Parts so “Leafy Kitchen/Parts” never open Ask Leafy.
-    // Flexible talk-to / leafie / snap-search variants also match via isAskLeafyIntent.
     href: "/recommend",
     label: "Ask Leafy",
     patterns: [
       new RegExp(
-        String.raw`\b(open|go to|show|take me to|navigate to|use)\s+(?:ask\s+)?(?:${LEAFY_NAME})\b`
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:ask\s+)?(?:${LEAFY_NAME})\b`
       ),
       new RegExp(String.raw`^(?:ask\s+)?(?:${LEAFY_NAME})$`),
-      /\b(open|go to|use)\s+recommend(er)?\b/,
+      new RegExp(String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}recommend(?:er)?\b`),
       /\b(?:snap(?:\s*(?:and|&|n|n')\s*)?search|photo(?:\s*(?:and|&)\s*)?search|snap\s*(?:&|and)\s*match)\b/,
       /^(?:snap|photo)(?:\s+search)?$/,
     ],
@@ -138,34 +176,83 @@ const OPEN_TARGETS: Array<{
     href: "/marketplace",
     label: "Marketplace",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(the\s+)?marketplace\b/,
-      /^(marketplace)$/,
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:market\s*place|marketplace)\b`
+      ),
+      /^(?:market\s*place|marketplace)$/,
     ],
   },
   {
-    href: "/dashboard/my-forest",
-    label: "My Forest",
+    href: "/dashboard",
+    label: "Dashboard",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(my\s+)?forest\b/,
-      /^(my\s+)?forest$/,
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:dashboard|account\s+overview|overview)\b`
+      ),
+      /^(?:my\s+)?dashboard$/,
+      /^account\s+overview$/,
     ],
   },
   {
     href: "/cart",
     label: "Cart",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(my\s+)?cart\b/,
-      /^(cart|basket)$/,
-      /^open\s+cart$/,
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:cart|basket|shopping\s+cart)\b`
+      ),
+      /^(?:cart|basket|shopping\s+cart)$/,
+    ],
+  },
+  {
+    href: "/seller",
+    label: "Sell",
+    patterns: [
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:sell|seller(?:\s+hub)?|selling)\b`
+      ),
+      /^(?:sell|seller(?:\s+hub)?|selling|become\s+a\s+seller)$/,
+    ],
+  },
+  {
+    href: "/membership",
+    label: "Membership",
+    patterns: [
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:membership|impact\s+member(?:ship)?)\b`
+      ),
+      /^(?:membership|impact\s+member(?:ship)?)$/,
+    ],
+  },
+  {
+    href: "/dashboard/impact",
+    label: "Your impact",
+    patterns: [
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:(?:my|your|the)\s+)?impact\b`
+      ),
+      /^(?:(?:my|your)\s+)?impact$/,
+      /^show\s+(?:me\s+)?(?:my\s+)?impact$/,
+    ],
+  },
+  {
+    href: "/dashboard/my-forest",
+    label: "My Forest",
+    patterns: [
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:my\s+)?forest\b`
+      ),
+      /^(?:my\s+)?forest$/,
     ],
   },
   {
     href: "/donate",
     label: "Support a cause",
     patterns: [
-      /\b(open|go to|show|take me to|navigate to)\s+(donate|donation|support(\s+a)?\s+cause)\b/,
-      /^(donate|support(\s+a)?\s+cause)$/,
-      /\bfund\s+(impact|a\s+cause)\b/,
+      new RegExp(
+        String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}(?:donate|donation|support(?:\s+a)?\s+cause)\b`
+      ),
+      /^(?:donate|support(?:\s+a)?\s+cause)$/,
+      /\bfund\s+(?:impact|a\s+cause)\b/,
     ],
   },
 ];
@@ -294,6 +381,65 @@ function stripFiller(name: string): string {
     .trim();
 }
 
+function explainCommandFromFeature(feature: VoiceFeatureInfo): VoiceNavCommand {
+  return {
+    type: "explain",
+    href: feature.href,
+    label: feature.name,
+    description: feature.description,
+  };
+}
+
+/**
+ * Explanation intents — must run before navigation / product search so
+ * “what is Buy Local” explains rather than opens or searches.
+ */
+export function matchExplainIntent(transcript: string): VoiceNavCommand | null {
+  const t = stripVoiceCommandFiller(transcript);
+  if (!t) return null;
+
+  // Context / overview — not the voice-command help list
+  if (
+    /^what can i do(?:\s+here)?$/.test(t) ||
+    /^what(?:'s| is) (?:this|this page|the site|forest buddies)$/.test(t) ||
+    /^tell me (?:about )?(?:this(?: page)?|the site)$/.test(t)
+  ) {
+    return { type: "explain_here" };
+  }
+
+  // How-do-I how-tos (sell / fund a cause / …)
+  const howDoI = t.match(/^how do i\s+(.+?)(?:\s+please)?$/);
+  if (howDoI?.[1]) {
+    const feature = findVoiceFeatureBySubject(howDoI[1]);
+    if (feature) return explainCommandFromFeature(feature);
+  }
+
+  // what does X do / what is X for / how does X work / explain X / tell me about X
+  const explainMatchers: RegExp[] = [
+    /^what does\s+(.+?)(?:\s+do)?$/,
+    /^what(?:'s| is)\s+(.+?)(?:\s+for)?$/,
+    /^what are\s+(.+?)(?:\s+for)?$/,
+    /^how does\s+(.+?)(?:\s+work)?$/,
+    /^explain(?:\s+to me)?(?:\s+the)?\s+(.+)$/,
+    /^tell me about(?:\s+the)?\s+(.+)$/,
+    /^describe(?:\s+the)?\s+(.+)$/,
+  ];
+
+  for (const re of explainMatchers) {
+    const m = t.match(re);
+    if (!m?.[1]) continue;
+    const subject = m[1]
+      .replace(/\b(?:do|work|for|mean|about|please)\b$/g, "")
+      .replace(/^(?:the|a|an|my|our)\s+/, "")
+      .trim();
+    if (!subject) continue;
+    const feature = findVoiceFeatureBySubject(subject);
+    if (feature) return explainCommandFromFeature(feature);
+  }
+
+  return null;
+}
+
 /** Build the marketplace search results URL for a spoken query. */
 export function marketplaceSearchHref(query: string): string {
   const q = query.trim();
@@ -329,6 +475,20 @@ export function extractMarketplaceSearchQuery(
     ).test(t)
   ) {
     return null;
+  }
+
+  // Known feature open phrases must not become product search
+  // (“show me Ask Leafy” / “show me membership” etc.)
+  for (const feature of VOICE_FEATURES) {
+    for (const alias of feature.aliases) {
+      if (
+        new RegExp(
+          String.raw`^(?:search(?:\s+for)?|look(?:\s+for)?|find|show(?:\s+me)?|get(?:\s+me)?)\s+(?:the\s+|my\s+)?${alias.replace(/\s+/g, "\\s+")}$`
+        ).test(t)
+      ) {
+        return null;
+      }
+    }
   }
 
   const intentPatterns: RegExp[] = [
@@ -391,16 +551,19 @@ export function isAskLeafyIntent(transcript: string): boolean {
   if (/\b(?:leafy\s*)?(?:kitchen|parts)\b/.test(t)) return false;
 
   const leafy = LEAFY_NAME;
+  const openOrTalk = String.raw`(?:${NAV_VERB}|talk\s+to|speak\s+(?:to|with)|chat\s+with)`;
   return (
     new RegExp(
-      String.raw`\b(?:open|go to|show|take me to|navigate to|use|talk to|speak (?:to|with)|chat with)\s+(?:ask\s+)?(?:${leafy})\b`
+      String.raw`\b${openOrTalk}\s+${NAV_ARTICLE}(?:ask\s+)?(?:${leafy})\b`
     ).test(t) ||
     new RegExp(
       String.raw`\bask\s+(?:${leafy})(?:\s+a\s+question)?\b`
     ).test(t) ||
     new RegExp(String.raw`^(?:ask\s+)?(?:${leafy})$`).test(t) ||
-    /\b(?:open|go to|use)\s+recommend(er)?\b/.test(t) ||
-    /^recommend(er)?$/.test(t) ||
+    new RegExp(String.raw`\b${NAV_VERB}\s+${NAV_ARTICLE}recommend(?:er)?\b`).test(
+      t
+    ) ||
+    /^recommend(?:er)?$/.test(t) ||
     /\b(?:snap(?:\s*(?:and|&|n|n')\s*)?search|photo(?:\s*(?:and|&)\s*)?search|snap\s*(?:&|and)\s*match)\b/.test(
       t
     ) ||
@@ -415,7 +578,7 @@ export function isBuyLocalIntent(transcript: string): boolean {
   return (
     new RegExp(String.raw`\b(?:${BUY_LOCAL_PHRASE})\b`).test(t) ||
     /\b(?:shop|shopping)\s+local(?:ly)?\b/.test(t) ||
-    /^(?:open|go to|show|take me to|navigate to|use)\s+local$/.test(t)
+    new RegExp(String.raw`^${NAV_VERB}\s+${NAV_ARTICLE}local$`).test(t)
   );
 }
 
@@ -474,24 +637,29 @@ export function isSiteNavigationCommand(
  * Parse navigation intents only (no greeting). Used so greetings never win
  * over a real command that happens to include a greeting word.
  *
- * Order: help → open pages (except Ask Leafy) → local/store intents →
- * Ask Leafy → marketplace search → unknown.
+ * Order: help → explanations → open pages → local/store intents →
+ * Ask Leafy / Buy Local → marketplace search → unknown.
  */
 function parseVoiceNavCommandCore(
   t: string,
   transcript: string,
   places: VoiceNavPlace[]
 ): VoiceNavCommand {
+  // Voice-command help — keep distinct from “what can I do here?”
   if (
     /^(help|what can i say|commands|voice help|options|what can you do)$/.test(
       t
     ) ||
     t.includes("what can i say") ||
     t.includes("voice help") ||
-    t.includes("what can you do")
+    (t.includes("what can you do") && !/\bhere\b/.test(t))
   ) {
     return { type: "help" };
   }
+
+  // Explanations before navigation / search
+  const explained = matchExplainIntent(t);
+  if (explained) return explained;
 
   for (const target of OPEN_TARGETS) {
     if (target.patterns.some((re) => re.test(t))) {
@@ -628,18 +796,45 @@ export function parseVoiceNavCommand(
 
   return { type: "unknown", transcript };
 }
+
 export type VoiceNavActionResult = {
   status: string;
   speak?: string;
   href?: string;
   openUrl?: string;
   showHelp?: boolean;
+  /** Soft offer to open a feature after explaining it (no auto-nav). */
+  offerOpen?: { href: string; label: string };
   focusPayload?: VoiceNavFocusPayload;
 };
 
+export type VoiceNavResolveOptions = {
+  pathname?: string | null;
+};
+
+function explainAction(
+  description: string,
+  offer: { href: string; label: string } | null
+): VoiceNavActionResult {
+  const offerLine = offer
+    ? ` Want me to open ${offer.label}?`
+    : "";
+  const speakOffer = offer
+    ? ` Want me to open ${offer.label} for you?`
+    : "";
+  return {
+    status: `${description}${offerLine}`,
+    speak: `${description}${speakOffer}`,
+    offerOpen: offer
+      ? { href: offer.href, label: `Open ${offer.label}` }
+      : undefined,
+  };
+}
+
 export function resolveVoiceNavAction(
   command: VoiceNavCommand,
-  places: VoiceNavPlace[] = getVoiceNavPlaces()
+  places: VoiceNavPlace[] = getVoiceNavPlaces(),
+  opts?: VoiceNavResolveOptions
 ): VoiceNavActionResult {
   const nearest = places[0] ?? null;
 
@@ -656,6 +851,21 @@ export function resolveVoiceNavAction(
         speak: VOICE_NAV_HELP_SPOKEN,
         showHelp: true,
       };
+    case "explain":
+      return explainAction(command.description, {
+        href: command.href,
+        label: command.label,
+      });
+    case "explain_here": {
+      const here = findVoiceFeatureByPath(opts?.pathname);
+      if (here) {
+        return explainAction(
+          `You’re on ${here.name}. ${here.description}`,
+          { href: here.href, label: here.name }
+        );
+      }
+      return explainAction(VOICE_SITE_OVERVIEW, null);
+    }
     case "open":
       return {
         status: `Opening ${command.label} for you…`,
@@ -794,6 +1004,7 @@ export function confirmVoiceNav(
 
 /**
  * Run a resolved site-nav action (navigate, open directions, focus store).
+ * Explain offers do not navigate until the user taps the offer button.
  */
 export function runVoiceNavAction(
   action: VoiceNavActionResult,
@@ -855,7 +1066,9 @@ export function handleSiteVoiceTranscript(
   }
 ): VoiceNavActionResult {
   const command = parseVoiceNavCommand(transcript, getVoiceNavPlaces());
-  const action = resolveVoiceNavAction(command, getVoiceNavPlaces());
+  const action = resolveVoiceNavAction(command, getVoiceNavPlaces(), {
+    pathname: opts.pathname,
+  });
   runVoiceNavAction(action, opts);
   return action;
 }

@@ -36,6 +36,10 @@ export function VoiceNavControl({
   const [status, setStatus] = useState<string | null>(null);
   const [interim, setInterim] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [offerOpen, setOfferOpen] = useState<{
+    href: string;
+    label: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
 
@@ -52,14 +56,15 @@ export function VoiceNavControl({
 
   useEffect(() => {
     setShowHelp(false);
+    setOfferOpen(null);
     setPanelOpen(false);
   }, [pathname]);
 
   useEffect(() => {
-    if (!status || listening || showHelp) return;
+    if (!status || listening || showHelp || offerOpen) return;
     const timer = window.setTimeout(() => setStatus(null), 10000);
     return () => window.clearTimeout(timer);
-  }, [status, listening, showHelp]);
+  }, [status, listening, showHelp, offerOpen]);
 
   useEffect(() => {
     if (!panelOpen && !listening) return;
@@ -90,7 +95,16 @@ export function VoiceNavControl({
     setStatus(action.status);
     setError(null);
     setPanelOpen(true);
+    setOfferOpen(action.offerOpen ?? null);
     if (action.showHelp) setShowHelp(true);
+  }
+
+  function acceptOfferOpen() {
+    if (!offerOpen) return;
+    router.push(offerOpen.href);
+    setStatus(`Opening ${offerOpen.label.replace(/^Open\s+/i, "")} for you…`);
+    setOfferOpen(null);
+    onAfterNavigate?.();
   }
 
   function startVoiceNav() {
@@ -111,6 +125,7 @@ export function VoiceNavControl({
     setInterim(null);
     setListening(true);
     setShowHelp(false);
+    setOfferOpen(null);
     setPanelOpen(true);
 
     const handle = startListening({
@@ -147,7 +162,7 @@ export function VoiceNavControl({
 
   const statusBlock = (
     <div
-      className="space-y-1 text-xs leading-relaxed sm:text-sm"
+      className="space-y-2 text-xs leading-relaxed sm:text-sm"
       role="status"
       aria-live="polite"
       aria-atomic="true"
@@ -159,6 +174,17 @@ export function VoiceNavControl({
       ) : null}
       {status ? (
         <p className="font-medium text-emerald-900">{status}</p>
+      ) : null}
+      {offerOpen ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="min-h-9 border-emerald-300 bg-white text-emerald-950"
+          onClick={acceptOfferOpen}
+        >
+          {offerOpen.label}
+        </Button>
       ) : null}
       {error ? <p className="text-amber-900">{error}</p> : null}
       {!supported ? (

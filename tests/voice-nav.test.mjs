@@ -19,6 +19,9 @@ const {
   extractMarketplaceSearchQuery,
   cleanMarketplaceSearchTerm,
   marketplaceSearchHref,
+  matchExplainIntent,
+  VOICE_FEATURES,
+  VOICE_SITE_OVERVIEW,
   VOICE_NAV_GREETING_STATUS,
   VOICE_NAV_GREETING_SPOKEN,
   VOICE_NAV_HELP_LINES,
@@ -363,5 +366,204 @@ describe("voice-nav flexible recognition", () => {
 
     const help = parseVoiceNavCommand("What can I say?!");
     assert.equal(help.type, "help");
+  });
+});
+
+describe("voice-nav natural navigation phrases", () => {
+  const cases = [
+    ["Take me to Leafy Parts", "/parts", "Leafy Parts"],
+    ["Open Leafy Kitchen", "/kitchen", "Leafy Kitchen"],
+    ["Go to Buy Local", "/local", "Buy Local"],
+    ["Show me Ask Leafy", "/recommend", "Ask Leafy"],
+    ["Open the marketplace", "/marketplace", "Marketplace"],
+    ["Go to my dashboard", "/dashboard", "Dashboard"],
+    ["Open the cart", "/cart", "Cart"],
+    ["Take me to Sell", "/seller", "Sell"],
+    ["Open membership", "/membership", "Membership"],
+    ["Show my impact", "/dashboard/impact", "Your impact"],
+    ["Open My Forest", "/dashboard/my-forest", "My Forest"],
+  ];
+
+  for (const [phrase, href, label] of cases) {
+    it(`navigates “${phrase}” → ${href}`, () => {
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "open");
+      assert.equal(cmd.href, href);
+      assert.equal(cmd.label, label);
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.href, href);
+      assert.match(action.status, new RegExp(`Opening ${label}`, "i"));
+      assert.equal(action.offerOpen, undefined);
+    });
+  }
+
+  const variants = [
+    ["visit Leafy Kitchen", "/kitchen"],
+    ["bring up Ask Leafy", "/recommend"],
+    ["please take me to the cart", "/cart"],
+    ["show me the marketplace", "/marketplace"],
+    ["open my membership please", "/membership"],
+    ["go to sell", "/seller"],
+    ["take me to my forest", "/dashboard/my-forest"],
+    ["visit my dashboard", "/dashboard"],
+    ["bring up buy local", "/local"],
+    ["show me leafy parts", "/parts"],
+  ];
+
+  for (const [phrase, href] of variants) {
+    it(`handles close variant “${phrase}”`, () => {
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "open");
+      assert.equal(cmd.href, href);
+    });
+  }
+
+  it("keeps Show me Ask Leafy as navigation, not product search", () => {
+    assert.equal(extractMarketplaceSearchQuery("Show me Ask Leafy"), null);
+    const cmd = parseVoiceNavCommand("Show me Ask Leafy");
+    assert.equal(cmd.type, "open");
+    assert.equal(cmd.href, "/recommend");
+  });
+});
+
+describe("voice-nav feature explanations", () => {
+  const cases = [
+    ["What does Leafy Kitchen do?", "/kitchen", "Leafy Kitchen", /recipe/i],
+    ["What is Buy Local?", "/local", "Buy Local", /nearby stores/i],
+    ["How does Ask Leafy work?", "/recommend", "Ask Leafy", /snap|eco|question/i],
+    ["What is Leafy Parts for?", "/parts", "Leafy Parts", /parts/i],
+    ["Explain the marketplace", "/marketplace", "Marketplace", /sustainable|marketplace/i],
+    ["How do I sell something?", "/seller", "Sell", /list|seller|marketplace/i],
+    ["How do I fund a cause?", "/donate", "Support a cause", /cause|fund|donat/i],
+  ];
+
+  for (const [phrase, href, label, descRe] of cases) {
+    it(`explains “${phrase}” without navigating`, () => {
+      const matched = matchExplainIntent(phrase);
+      assert.ok(matched);
+      assert.equal(matched.type, "explain");
+
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "explain");
+      assert.equal(cmd.href, href);
+      assert.equal(cmd.label, label);
+      assert.match(cmd.description, descRe);
+
+      const action = resolveVoiceNavAction(cmd);
+      assert.equal(action.href, undefined, "explanations must not auto-navigate");
+      assert.ok(action.offerOpen);
+      assert.equal(action.offerOpen.href, href);
+      assert.match(action.offerOpen.label, /Open/i);
+      assert.match(action.status, descRe);
+      assert.match(action.status, /Want me to open/i);
+      assert.match(action.speak ?? "", /Want me to open/i);
+    });
+  }
+
+  it("explains Tell me about My Forest", () => {
+    const cmd = parseVoiceNavCommand("Tell me about My Forest");
+    assert.equal(cmd.type, "explain");
+    assert.equal(cmd.href, "/dashboard/my-forest");
+  });
+
+  it("answers What can I do here? with context when pathname is known", () => {
+    const cmd = parseVoiceNavCommand("What can I do here?");
+    assert.equal(cmd.type, "explain_here");
+
+    const onKitchen = resolveVoiceNavAction(cmd, samplePlaces, {
+      pathname: "/kitchen",
+    });
+    assert.equal(onKitchen.href, undefined);
+    assert.match(onKitchen.status, /Leafy Kitchen/i);
+    assert.ok(onKitchen.offerOpen);
+    assert.equal(onKitchen.offerOpen.href, "/kitchen");
+
+    const overview = resolveVoiceNavAction(cmd, samplePlaces, {
+      pathname: "/",
+    });
+    assert.equal(overview.href, undefined);
+    assert.equal(overview.status, VOICE_SITE_OVERVIEW);
+    assert.equal(overview.offerOpen, undefined);
+  });
+
+  it("prefers explanation over navigation and product search", () => {
+    const buyLocal = parseVoiceNavCommand("What is Buy Local?");
+    assert.equal(buyLocal.type, "explain");
+    assert.notEqual(buyLocal.type, "open");
+
+    const fund = parseVoiceNavCommand("How do I fund a cause?");
+    assert.equal(fund.type, "explain");
+    assert.equal(fund.href, "/donate");
+
+    // Without how-do-I, fund a cause still navigates
+    const openFund = parseVoiceNavCommand("Fund a cause");
+    assert.equal(openFund.type, "open");
+    assert.equal(openFund.href, "/donate");
+  });
+
+  it("keeps what can you do as help, not explain_here", () => {
+    assert.equal(parseVoiceNavCommand("what can you do").type, "help");
+    assert.equal(parseVoiceNavCommand("what can I do here").type, "explain_here");
+  });
+});
+
+describe("voice-nav feature registry sync", () => {
+  it("exposes a registry used for both nav routes and explanations", () => {
+    assert.ok(VOICE_FEATURES.length >= 10);
+    const byId = Object.fromEntries(VOICE_FEATURES.map((f) => [f.id, f]));
+    assert.equal(byId["buy-local"].href, "/local");
+    assert.equal(byId.kitchen.href, "/kitchen");
+    assert.equal(byId.parts.href, "/parts");
+    assert.equal(byId["ask-leafy"].href, "/recommend");
+    assert.equal(byId.marketplace.href, "/marketplace");
+    assert.equal(byId.dashboard.href, "/dashboard");
+    assert.equal(byId.cart.href, "/cart");
+    assert.equal(byId.sell.href, "/seller");
+    assert.equal(byId.membership.href, "/membership");
+    assert.equal(byId.impact.href, "/dashboard/impact");
+    assert.equal(byId["my-forest"].href, "/dashboard/my-forest");
+    assert.equal(byId.donate.href, "/donate");
+  });
+});
+
+describe("voice-nav product search still works after expansions", () => {
+  const searches = [
+    ["Find bamboo toothbrush", "bamboo toothbrush"],
+    ["Search for reusable bottles", "reusable bottles"],
+    ["Show me eco products", "eco"],
+  ];
+
+  for (const [phrase, query] of searches) {
+    it(`searches for “${phrase}”`, () => {
+      const cmd = parseVoiceNavCommand(phrase);
+      assert.equal(cmd.type, "search_marketplace");
+      assert.equal(cmd.query, query);
+      assert.equal(
+        resolveVoiceNavAction(cmd).href,
+        marketplaceSearchHref(query)
+      );
+    });
+  }
+});
+
+describe("voice-nav help examples cover nav, explain, and search", () => {
+  it("lists navigation, explanation, and search examples", () => {
+    const blob = VOICE_NAV_HELP_LINES.join("\n");
+    assert.match(blob, /Leafy Parts|Leafy Kitchen/i);
+    assert.match(blob, /Buy Local|marketplace|Ask Leafy/i);
+    assert.match(blob, /What is Buy Local|What does Leafy Kitchen/i);
+    assert.match(blob, /How do I sell|How do I fund/i);
+    assert.match(blob, /Search for|eco products|reusable/i);
+    assert.match(blob, /What can I do here/i);
+  });
+});
+
+describe("voice-nav unclear requests show examples", () => {
+  it("shows the friendly examples list for unclear speech", () => {
+    const action = resolveVoiceNavAction(
+      parseVoiceNavCommand("blargle fizz buzz")
+    );
+    assert.equal(action.showHelp, true);
+    assert.match(action.status, /didn’t quite catch/i);
   });
 });
