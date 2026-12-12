@@ -144,3 +144,62 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /void runVision\(\)/);
   });
 });
+
+const resultsSource = readFileSync(
+  join(root, "src/components/recommend/ask-leafy-result-cards.tsx"),
+  "utf8"
+);
+
+describe("Ask Leafy results cards", () => {
+  it("renders a matches heading and responsive product card grid", () => {
+    assert.match(pageSource, /AskLeafyResultCards/);
+    assert.match(resultsSource, /Here are some matches/);
+    assert.match(resultsSource, /grid grid-cols-1 gap-4 sm:grid-cols-2/);
+  });
+
+  it("shows image, name, price, eco score, reason, and action buttons", () => {
+    assert.match(resultsSource, /function ResultCardImage/);
+    assert.match(resultsSource, /pick\.product\.imageUrl/);
+    assert.match(resultsSource, /pick\.product\.name/);
+    assert.match(resultsSource, /pick\.product\.price\.toFixed/);
+    assert.match(resultsSource, /Eco \{pick\.product\.sustainabilityScore\}/);
+    assert.match(resultsSource, /\{pick\.reason\}/);
+    assert.match(resultsSource, /View details/);
+    assert.match(resultsSource, /Add to cart/);
+    assert.match(resultsSource, /productDetailsHref/);
+    assert.match(resultsSource, /min-h-11/);
+    assert.match(
+      resultsSource,
+      /\/marketplace\?product=\$\{encodeURIComponent\(product\.id\)\}/
+    );
+  });
+
+  it("shows a small uploaded-photo preview above results when provided", () => {
+    assert.match(resultsSource, /photoPreviewUrl/);
+    assert.match(resultsSource, /Your photo/);
+    assert.match(pageSource, /photoPreviewUrl=\{previewUrl\}/);
+  });
+
+  it("recommendation catalog falls back to seed products for picks", async () => {
+    const { recommendProducts } = await import("@/lib/recommendation-agent");
+    const { recommendationCatalog } = await import(
+      "@/lib/marketplace-catalog"
+    );
+    const catalog = recommendationCatalog();
+    assert.ok(catalog.length > 0, "seed catalog should be available");
+    const out = recommendProducts({
+      query: "reusable kitchen alternatives under £40",
+      budget: 40,
+      limit: 4,
+    });
+    assert.ok(out.picks.length > 0, "should return product picks");
+    for (const pick of out.picks) {
+      assert.ok(pick.product.imageUrl, "pick should have an image");
+      assert.ok(pick.reason, "pick should include a match reason");
+      assert.ok(
+        Number.isFinite(pick.product.sustainabilityScore),
+        "eco score required"
+      );
+    }
+  });
+});

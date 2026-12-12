@@ -12,7 +12,6 @@ import {
   Mic,
   Navigation,
   Sparkles,
-  ShoppingBag,
   Square,
   Store,
   Trees,
@@ -34,6 +33,7 @@ import {
   AskLeafyDisclaimer,
   AskLeafyNextSteps,
 } from "@/components/recommend/ask-leafy-next-steps";
+import { AskLeafyResultCards } from "@/components/recommend/ask-leafy-result-cards";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PartnerOutboundButton } from "@/components/affiliate/PartnerOutboundButton";
@@ -109,7 +109,6 @@ export default function RecommendPage() {
   const [thinking, setThinking] = useState(false);
   const [result, setResult] = useState<RecommendResult | null>(null);
   const [vision, setVision] = useState<VisionResult | null>(null);
-  const hasAsked = Boolean(result || vision);
   const [addedId, setAddedId] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const listenHandleRef = useRef<SpeechRecognitionHandle | null>(null);
@@ -1445,27 +1444,12 @@ export default function RecommendPage() {
               onFind={() => void findNearestStoreFromVision()}
             />
 
-            {/* Suggestions */}
-            <section className="space-y-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                  Suggestions
-                </p>
-                <h2 className="font-heading mt-1 text-xl font-semibold text-primary sm:text-2xl">
-                  Marketplace twins
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Ranked by visual kinship — shop online or check nearby.
-                </p>
-              </div>
-
-              <PickList
-                picks={vision.picks}
-                addedId={addedId}
-                onAdd={handleAdd}
-                reasonLabel="Why Leafy matched it"
-              />
-            </section>
+            <AskLeafyResultCards
+              picks={vision.picks}
+              addedId={addedId}
+              onAdd={handleAdd}
+              photoPreviewUrl={previewUrl}
+            />
 
             <AskLeafyNextSteps highlightHref="/local" />
             <AskLeafyDisclaimer />
@@ -1534,27 +1518,11 @@ export default function RecommendPage() {
               </div>
             </section>
 
-            {/* Suggestions */}
-            <section className="space-y-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                  Suggestions
-                </p>
-                <h2 className="font-heading mt-1 text-xl font-semibold text-primary sm:text-2xl">
-                  Leafy’s picks
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Ranked for your question, budget, and eco scores.
-                </p>
-              </div>
-
-              <PickList
-                picks={result.picks}
-                addedId={addedId}
-                onAdd={handleAdd}
-                reasonLabel="Why Leafy picked it"
-              />
-            </section>
+            <AskLeafyResultCards
+              picks={result.picks}
+              addedId={addedId}
+              onAdd={handleAdd}
+            />
 
             <LocalStoresPanel
               showLocal={showLocal}
@@ -1582,114 +1550,6 @@ export default function RecommendPage() {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function PickList({
-  picks,
-  addedId,
-  onAdd,
-  reasonLabel,
-}: {
-  picks: ProductRecommendation[];
-  addedId: string | null;
-  onAdd: (product: Product) => void;
-  reasonLabel: string;
-}) {
-  return (
-    <div className="space-y-4">
-      {picks.map((pick, i) => (
-        <article
-          key={pick.product.id}
-          className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm"
-          style={{ animationDelay: `${i * 60}ms` }}
-        >
-          <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-stretch sm:p-5">
-            <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-primary/5 sm:size-20">
-              <Leaf className="size-8 text-primary" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800/70">
-                      Pick #{i + 1}
-                    </p>
-                    <Badge className="bg-emerald-100 text-emerald-900 tabular-nums">
-                      {Math.round(pick.score)}% match
-                    </Badge>
-                  </div>
-                  <h2 className="font-heading text-xl font-semibold text-primary">
-                    {pick.product.name}
-                  </h2>
-                </div>
-                <p className="font-heading text-2xl font-semibold tabular-nums text-primary">
-                  £{pick.product.price.toFixed(2)}
-                </p>
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {pick.product.description}
-              </p>
-              {(pick.product.materials || pick.product.fitGuide) && (
-                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground/90">
-                  {pick.product.materials
-                    ? `Materials: ${pick.product.materials}`
-                    : null}
-                  {pick.product.materials && pick.product.fitGuide ? " · " : null}
-                  {pick.product.fitGuide
-                    ? `Fit: ${pick.product.fitGuide}`
-                    : null}
-                </p>
-              )}
-              <p className="mt-2 text-sm font-medium text-emerald-900">
-                {reasonLabel}: {pick.reason}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <Badge variant="outline">{pick.product.category}</Badge>
-                <Badge className="bg-emerald-100 text-emerald-800">
-                  Eco {pick.product.sustainabilityScore}
-                </Badge>
-                {pick.matchTags.slice(0, 3).map((tag) => (
-                  <Badge key={tag} variant="secondary" className="capitalize">
-                    {tag}
-                  </Badge>
-                ))}
-              </div>
-              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                <Button
-                  className="h-11 gap-1.5 sm:h-9"
-                  onClick={() => onAdd(pick.product)}
-                >
-                  <ShoppingBag className="size-3.5" />
-                  {addedId === pick.product.id ? "Added!" : "Add to cart"}
-                </Button>
-                <PartnerOutboundButton
-                  platformId="amazon"
-                  productId={pick.product.id}
-                  productName={pick.product.name}
-                  amazonAsin={pick.product.amazonAsin}
-                  listPrice={pick.product.price}
-                  label="Shop Amazon"
-                  primary
-                  className="min-h-11 px-3 text-sm sm:min-h-9"
-                />
-                <Button
-                  variant="outline"
-                  className="h-11 sm:h-9"
-                  nativeButton={false}
-                  render={<Link href="/marketplace" />}
-                >
-                  Browse marketplace
-                </Button>
-              </div>
-              <div className="mt-3 border-t border-border/50 pt-3">
-                <ProductPartnerLinks product={pick.product} />
-              </div>
-            </div>
-          </div>
-        </article>
-      ))}
     </div>
   );
 }

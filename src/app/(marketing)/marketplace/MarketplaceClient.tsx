@@ -63,6 +63,7 @@ import {
   matchesMarketplaceSearch,
   passesMarketplaceEcoFilter,
 } from "@/lib/marketplace-search";
+import { findCatalogProductById } from "@/lib/marketplace-catalog";
 import {
   LISTING_PLACEHOLDER_IMAGE,
   preferListingImageUrl,
@@ -200,6 +201,7 @@ function MarketplaceClientInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const qFromUrl = searchParams.get("q")?.trim() ?? "";
+  const productFromUrl = searchParams.get("product")?.trim() ?? "";
   const sectionFromUrl = parseMarketSectionParam(
     searchParams.get("section") ?? searchParams.get("type")
   );
@@ -361,6 +363,27 @@ function MarketplaceClientInner() {
 
   const pools = useMemo(() => poolsFromCatalog(catalog), [catalog]);
   const { PRODUCT_POOL, SERVICE_POOL, RENTAL_POOL, FULL_CATALOG_COUNT } = pools;
+
+  // Ask Leafy / deep links: /marketplace?product=id opens the product detail.
+  useEffect(() => {
+    if (!productFromUrl || catalogLoading) return;
+    const fromLive = pools.ALL_POOL.find((p) => p.id === productFromUrl);
+    const product = fromLive ?? findCatalogProductById(productFromUrl);
+    if (!product) return;
+    if (
+      isSellerMarketplaceListing(product) &&
+      (product.shopSlug?.trim() || product.sellerUid?.trim())
+    ) {
+      const href = buildProductLiveListingUrl(
+        "",
+        product.shopSlug?.trim() || product.sellerUid?.trim() || "",
+        product.id
+      );
+      router.replace(href);
+      return;
+    }
+    setDetailProduct(product);
+  }, [productFromUrl, catalogLoading, pools.ALL_POOL, router]);
 
   const replaceMarketplaceParams = (mutate: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(searchParams.toString());

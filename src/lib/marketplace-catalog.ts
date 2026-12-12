@@ -389,3 +389,24 @@ export const MARKETPLACE_CATEGORIES = Array.from(
 export const MARKETPLACE_SERVICES: Product[] = [];
 
 export const MARKETPLACE_GOODS: Product[] = [];
+
+/**
+ * Catalog for Ask Leafy / Snap & Match when the live marketplace array is empty.
+ * Prefers live rows when present; otherwise falls back to the demo seed so
+ * recommendations still have real product images and details.
+ */
+export function recommendationCatalog(): Product[] {
+  return MARKETPLACE_PRODUCTS.length > 0
+    ? MARKETPLACE_PRODUCTS
+    : MARKETPLACE_SEED_PRODUCTS;
+}
+
+/** Resolve a product id from live or seed (for deep links like /marketplace?product=). */
+export function findCatalogProductById(id: string): Product | undefined {
+  const key = String(id ?? "").trim();
+  if (!key) return undefined;
+  return (
+    MARKETPLACE_PRODUCTS.find((p) => p.id === key) ??
+    MARKETPLACE_SEED_PRODUCTS.find((p) => p.id === key)
+  );
+}

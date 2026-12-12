@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" fill="none">
+  <defs>
+    <linearGradient id="bg-eco-jars" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ecfdf5"/>
+      <stop offset="1" stop-color="#a7f3d0"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg-eco-jars)"/>
+  <rect x="180" y="240" width="110" height="200" rx="20" fill="#f0fdf4" stroke="#065f46" stroke-width="10"/><rect x="265" y="220" width="110" height="220" rx="20" fill="#ecfdf5" stroke="#065f46" stroke-width="10"/><rect x="350" y="250" width="110" height="190" rx="20" fill="#d1fae5" stroke="#065f46" stroke-width="10"/><rect x="195" y="210" width="80" height="30" rx="8" fill="#95d5b2"/><rect x="280" y="190" width="80" height="30" rx="8" fill="#95d5b2"/><rect x="365" y="220" width="80" height="30" rx="8" fill="#95d5b2"/>
+  <circle cx="500" cy="150" r="36" fill="#95d5b2" opacity="0.65"/>
+</svg>
