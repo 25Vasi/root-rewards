@@ -17,12 +17,11 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/auth-context";
 import { consumeDeactivatedNotice } from "@/lib/account-storage";
-import { isAdminUser } from "@/lib/admin";
 import {
   buildLoginHref,
   buildLoginHrefEmailExists,
   buildRegisterHref,
-  defaultAuthRedirectForRole,
+  DEFAULT_AUTH_REDIRECT,
   readAuthReturnParam,
 } from "@/lib/auth-redirect";
 import { getAuthErrorMessage } from "@/lib/firebase/errors";
@@ -67,15 +66,8 @@ function isEmailAlreadyInUse(err: unknown): boolean {
 function AuthFormInner({ mode }: { mode: AuthMode }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const {
-    user,
-    profile,
-    loading,
-    signIn,
-    register,
-    signInGoogle,
-    firebaseReady,
-  } = useAuth();
+  const { user, loading, signIn, register, signInGoogle, firebaseReady } =
+    useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loginPanel, setLoginPanel] = useState<LoginPanel>("sign-in");
@@ -88,14 +80,9 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
   const navigatedRef = useRef(false);
   const authAttemptedRef = useRef(false);
 
-  const roleFallback = defaultAuthRedirectForRole(
-    profile?.role,
-    isAdminUser(user?.email ?? profile?.email)
-  );
-  const hasExplicitReturn = Boolean(
-    searchParams.get("next") ?? searchParams.get("return")
-  );
-  const returnTarget = readAuthReturnParam(searchParams, roleFallback);
+  // Everyone (including sellers/admins) lands on marketplace unless an
+  // explicit same-origin `?next=` / `?return=` was provided.
+  const returnTarget = readAuthReturnParam(searchParams, DEFAULT_AUTH_REDIRECT);
   const returnRaw = searchParams.get("next") ?? searchParams.get("return");
   const switchHref =
     mode === "login"
@@ -145,20 +132,18 @@ function AuthFormInner({ mode }: { mode: AuthMode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate once when user is ready
   }, [loading, user, returnTarget, stuck, submitting]);
 
-  // 4s: signed-in but still here → force role-aware home (not during active
-  // submit / welcome await — that path navigates after Resend returns).
+  // 4s: signed-in but still here → force marketplace (or explicit return).
+  // Not during active submit / welcome await — that path navigates after Resend.
   useEffect(() => {
     if (!user) return;
     if (submitting) return;
     if (authAttemptedRef.current && !navigatedRef.current) return;
     const id = window.setTimeout(() => {
-      goToDestination(
-        hasExplicitReturn ? returnTarget : roleFallback
-      );
+      goToDestination(returnTarget);
     }, 4000);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, submitting, returnTarget, roleFallback, hasExplicitReturn]);
+  }, [user, submitting, returnTarget]);
 
   // 12s: auth attempt started, still signed out → stop forever-wait
   // (welcome await can add a few seconds on top of Auth).

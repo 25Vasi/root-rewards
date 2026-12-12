@@ -1,16 +1,19 @@
 /** Default destination after sign-in when no safe return URL is present. */
 export const DEFAULT_AUTH_REDIRECT = "/marketplace";
 
-/** Account hub for sellers / admins when no safe return URL is present. */
-export const DEFAULT_STAFF_AUTH_REDIRECT = "/dashboard";
-
 const AUTH_LOOP_PATHS = new Set(["/login", "/register"]);
 
 /**
- * Never treat membership as an implicit post-auth home.
- * Explicit `?next=/membership` (e.g. from the membership page CTA) is still allowed.
+ * Never treat membership or dashboard as an implicit post-auth home.
+ * Explicit `?next=/membership` or `?next=/dashboard` (e.g. from a page CTA
+ * or a protected-route return) is still allowed via the raw return param.
  */
-const IMPLICIT_AUTH_FALLBACKS = new Set(["/membership", "/membership/"]);
+const IMPLICIT_AUTH_FALLBACKS = new Set([
+  "/membership",
+  "/membership/",
+  "/dashboard",
+  "/dashboard/",
+]);
 
 function pathOnly(value: string): string {
   return value.split(/[?#]/, 1)[0] ?? value;
@@ -44,21 +47,24 @@ export function isSafeInternalPath(raw: string | null | undefined): boolean {
 
 export type AuthRedirectRole = "customer" | "affiliate" | "admin" | "seller";
 
-/** Pick marketplace for shoppers; dashboard for sellers/admins. */
+/**
+ * Post-auth home for every role: marketplace.
+ * Sellers/admins reach Dashboard from the menu; keep this helper so callers
+ * that still pass a role stay on the shared default.
+ */
 export function defaultAuthRedirectForRole(
   role?: AuthRedirectRole | null,
   isAdminEmail?: boolean
 ): string {
-  if (isAdminEmail || role === "admin" || role === "seller") {
-    return DEFAULT_STAFF_AUTH_REDIRECT;
-  }
+  void role;
+  void isAdminEmail;
   return DEFAULT_AUTH_REDIRECT;
 }
 
 /**
  * Resolve a post-login redirect from `next` / `return` (or any candidate).
  * Accepts any same-origin relative path (checkout, cart, seller, etc.).
- * Does not invent `/membership` as a fallback.
+ * Does not invent `/membership` or `/dashboard` as a fallback.
  */
 export function getSafeAuthRedirect(
   raw: string | null | undefined,
