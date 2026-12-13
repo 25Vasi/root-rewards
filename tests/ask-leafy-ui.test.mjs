@@ -1,7 +1,7 @@
 /**
- * Ask Leafy (/recommend) UI regressions: visible redesign v2 —
- * large heading, chips above question, selected state + highlight,
- * prominent Ask Leafy CTA, Speak vs Listen clarity.
+ * Ask Leafy (/recommend) UI regressions: layout cleanup —
+ * side-by-side ask/photo, section order, compact voice help,
+ * smooth scroll to results, Speak vs Listen clarity.
  *
  * Run: npx mocha tests/ask-leafy-ui.test.mjs --timeout 10000
  */
@@ -102,25 +102,24 @@ describe("Ask Leafy page chrome", () => {
     );
   });
 
-  it("renders Type a question and Upload a photo as clear side-by-side cards", () => {
+  it("renders question and photo upload side by side on desktop", () => {
     assert.match(pageSource, /Type a question/);
     assert.match(pageSource, /Upload a photo/);
-    assert.match(pageSource, /sm:grid-cols-2 sm:gap-5/);
-    assert.match(pageSource, /min-h-\[7\.5rem\]/);
+    assert.match(pageSource, /lg:grid-cols-2 lg:gap-5/);
+    assert.match(pageSource, /id="ask-leafy-ask"/);
+    assert.match(pageSource, /Ask a question or match a photo/);
   });
 
   it("makes the Ask Leafy submit action large, full-width, and prominent", () => {
     assert.match(
       pageSource,
-      /className="h-16 min-h-16 w-full gap-3 rounded-2xl bg-emerald-800 text-xl font-semibold/
+      /className="h-14 min-h-14 w-full flex-1 gap-2\.5 rounded-2xl bg-emerald-800 text-lg font-semibold[\s\S]*?sm:h-16 sm:min-h-16 sm:text-xl"/
     );
-    assert.match(
-      pageSource,
-      /\{thinking \? "Leafy is thinking…" : "Ask Leafy"\}/
-    );
+    assert.match(pageSource, /Ask Leafy/);
+    assert.match(pageSource, /Leafy is thinking…/);
   });
 
-  it("clarifies Speak vs Listen with distinct icons and help text", () => {
+  it("clarifies Speak vs Listen with distinct icons and compact voice help", () => {
     assert.match(pageSource, /\bEar\b/);
     assert.match(pageSource, /\bKeyboard\b/);
     assert.match(
@@ -133,6 +132,9 @@ describe("Ask Leafy page chrome", () => {
     );
     assert.match(pageSource, /toggleSpeakForInput/);
     assert.match(pageSource, /toggleListen/);
+    assert.match(pageSource, /<details/);
+    assert.match(pageSource, /Voice help/);
+    assert.match(pageSource, /voiceDetailsRef/);
   });
 
   it("keeps photo upload, budget, and voice preferences wired", () => {
@@ -142,6 +144,39 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /After speaking, listen for “Add to cart”/);
     assert.match(pageSource, /void runRecommend\(\)/);
     assert.match(pageSource, /void runVision\(\)/);
+  });
+
+  it("groups results, nearest store, and next steps with anchors", () => {
+    assert.match(pageSource, /id="ask-leafy-results"/);
+    assert.match(pageSource, /id="ask-leafy-nearest-store"/);
+    assert.match(pageSource, /id="ask-leafy-next-steps"/);
+    assert.match(pageSource, /function scrollToResults/);
+    assert.match(pageSource, /scrollToResults\(\)/);
+    assert.match(pageSource, /scrollIntoView\(\{\s*behavior: "smooth"/);
+
+    const resultsMarker = 'id="ask-leafy-results"';
+    const visionBlock = pageSource.slice(
+      pageSource.indexOf("{!thinking && mode === \"vision\" && vision && ("),
+      pageSource.indexOf("{!thinking && mode === \"text\" && result && (")
+    );
+    const cardsIdx = visionBlock.indexOf("<AskLeafyResultCards");
+    const nearestIdx = visionBlock.indexOf("VisionNearestStorePanel");
+    const nextIdx = visionBlock.indexOf("<AskLeafyNextSteps");
+    assert.ok(cardsIdx > 0, "vision results cards required");
+    assert.ok(nearestIdx > 0, "vision nearest store panel required");
+    assert.ok(nextIdx > 0, "vision next steps required");
+    assert.ok(
+      cardsIdx < nearestIdx,
+      "matches cards must appear above nearest store"
+    );
+    assert.ok(
+      nearestIdx < nextIdx,
+      "nearest store must appear above next steps"
+    );
+    assert.ok(
+      visionBlock.includes(resultsMarker),
+      "vision results should use ask-leafy-results anchor"
+    );
   });
 });
 
