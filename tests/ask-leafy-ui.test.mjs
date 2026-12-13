@@ -1,7 +1,6 @@
 /**
- * Ask Leafy (/recommend) UI regressions: layout cleanup —
- * side-by-side ask/photo, section order, compact voice help,
- * smooth scroll to results, Speak vs Listen clarity.
+ * Ask Leafy (/recommend) UI regressions: compact ask/photo, closed voice help,
+ * section nav, connected matches→nearby, prominent eco/match badges.
  *
  * Run: npx mocha tests/ask-leafy-ui.test.mjs --timeout 10000
  */
@@ -22,6 +21,10 @@ const pageSource = readFileSync(
 );
 const examplesSource = readFileSync(
   join(root, "src/components/recommend/ask-leafy-examples.tsx"),
+  "utf8"
+);
+const sectionNavSource = readFileSync(
+  join(root, "src/components/recommend/ask-leafy-section-nav.tsx"),
   "utf8"
 );
 const globalsSource = readFileSync(
@@ -102,24 +105,25 @@ describe("Ask Leafy page chrome", () => {
     );
   });
 
-  it("renders question and photo upload side by side on desktop", () => {
+  it("renders a compact question + photo grid that stacks on mobile", () => {
     assert.match(pageSource, /Type a question/);
     assert.match(pageSource, /Upload a photo/);
-    assert.match(pageSource, /lg:grid-cols-2 lg:gap-5/);
+    assert.match(pageSource, /lg:grid-cols-2 lg:gap-4/);
     assert.match(pageSource, /id="ask-leafy-ask"/);
     assert.match(pageSource, /Ask a question or match a photo/);
+    assert.match(pageSource, /rounded-2xl border border-emerald-200\/80/);
   });
 
-  it("makes the Ask Leafy submit action large, full-width, and prominent", () => {
+  it("makes the Ask Leafy submit action full-width and easy to tap", () => {
     assert.match(
       pageSource,
-      /className="h-14 min-h-14 w-full flex-1 gap-2\.5 rounded-2xl bg-emerald-800 text-lg font-semibold[\s\S]*?sm:h-16 sm:min-h-16 sm:text-xl"/
+      /className="h-12 min-h-12 w-full flex-1 gap-2 rounded-2xl bg-emerald-800 text-base font-semibold[\s\S]*?sm:h-12 sm:min-h-12 sm:text-lg"/
     );
     assert.match(pageSource, /Ask Leafy/);
     assert.match(pageSource, /Leafy is thinking…/);
   });
 
-  it("clarifies Speak vs Listen with distinct icons and compact voice help", () => {
+  it("keeps Voice help closed by default as a slim collapsible row", () => {
     assert.match(pageSource, /\bEar\b/);
     assert.match(pageSource, /\bKeyboard\b/);
     assert.match(
@@ -135,6 +139,13 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /<details/);
     assert.match(pageSource, /Voice help/);
     assert.match(pageSource, /voiceDetailsRef/);
+    assert.match(pageSource, /closed by default/);
+    assert.match(pageSource, /min-h-10[\s\S]*Voice help/);
+    // Must not force-open on first paint
+    assert.doesNotMatch(
+      pageSource,
+      /<details[^>]*\sopen[\s>=]/
+    );
   });
 
   it("keeps photo upload, budget, and voice preferences wired", () => {
@@ -152,7 +163,9 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /id="ask-leafy-next-steps"/);
     assert.match(pageSource, /function scrollToResults/);
     assert.match(pageSource, /scrollToResults\(\)/);
-    assert.match(pageSource, /scrollIntoView\(\{\s*behavior: "smooth"/);
+    assert.match(pageSource, /smoothScrollBehavior/);
+    assert.match(pageSource, /Shop these nearby/);
+    assert.match(pageSource, /continue from your matches/);
 
     const resultsMarker = 'id="ask-leafy-results"';
     const visionBlock = pageSource.slice(
@@ -177,6 +190,24 @@ describe("Ask Leafy page chrome", () => {
       visionBlock.includes(resultsMarker),
       "vision results should use ask-leafy-results anchor"
     );
+    assert.match(
+      visionBlock,
+      /overflow-hidden rounded-2xl border border-emerald-200\/80/
+    );
+  });
+
+  it("renders sticky section navigation with IntersectionObserver", () => {
+    assert.match(pageSource, /AskLeafySectionNav/);
+    assert.match(pageSource, /showResults=\{showResultsSection\}/);
+    assert.match(pageSource, /showNearby=\{showNearbySection\}/);
+    assert.match(sectionNavSource, /IntersectionObserver/);
+    assert.match(sectionNavSource, /Question/);
+    assert.match(sectionNavSource, /Results/);
+    assert.match(sectionNavSource, /Nearby/);
+    assert.match(sectionNavSource, /Back to top/);
+    assert.match(sectionNavSource, /prefers-reduced-motion/);
+    assert.match(sectionNavSource, /safe-area-inset-bottom/);
+    assert.match(sectionNavSource, /aria-label="Ask Leafy sections"/);
   });
 });
 
@@ -192,12 +223,17 @@ describe("Ask Leafy results cards", () => {
     assert.match(resultsSource, /grid grid-cols-1 gap-4 sm:grid-cols-2/);
   });
 
-  it("shows image, name, price, eco score, reason, and action buttons", () => {
+  it("shows image, name, price, prominent eco/match badges, and actions", () => {
     assert.match(resultsSource, /function ResultCardImage/);
     assert.match(resultsSource, /pick\.product\.imageUrl/);
     assert.match(resultsSource, /pick\.product\.name/);
     assert.match(resultsSource, /pick\.product\.price\.toFixed/);
-    assert.match(resultsSource, /Eco \{pick\.product\.sustainabilityScore\}/);
+    assert.match(resultsSource, /function formatEcoBadge/);
+    assert.match(resultsSource, /function formatMatchBadge/);
+    assert.match(resultsSource, /formatEcoBadge\(pick\.product\.sustainabilityScore\)/);
+    assert.match(resultsSource, /formatMatchBadge\(pick\.score\)/);
+    assert.match(resultsSource, /Eco —/);
+    assert.match(resultsSource, /—% match/);
     assert.match(resultsSource, /\{pick\.reason\}/);
     assert.match(resultsSource, /View details/);
     assert.match(resultsSource, /Add to cart/);
@@ -209,9 +245,10 @@ describe("Ask Leafy results cards", () => {
     );
   });
 
-  it("shows a small uploaded-photo preview above results when provided", () => {
+  it("shows a roomy uploaded-photo preview above results when provided", () => {
     assert.match(resultsSource, /photoPreviewUrl/);
     assert.match(resultsSource, /Your photo/);
+    assert.match(resultsSource, /size-16/);
     assert.match(pageSource, /photoPreviewUrl=\{previewUrl\}/);
   });
 

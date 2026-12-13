@@ -33,6 +33,7 @@ import {
   AskLeafyNextSteps,
 } from "@/components/recommend/ask-leafy-next-steps";
 import { AskLeafyResultCards } from "@/components/recommend/ask-leafy-result-cards";
+import { AskLeafySectionNav } from "@/components/recommend/ask-leafy-section-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PartnerOutboundButton } from "@/components/affiliate/PartnerOutboundButton";
@@ -101,6 +102,13 @@ import {
   type VisionResult,
 } from "@/lib/vision-agent";
 import type { Product } from "@/types";
+
+function smoothScrollBehavior(): ScrollBehavior {
+  if (typeof window === "undefined") return "smooth";
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+}
 
 type AskMode = "text" | "vision";
 
@@ -864,11 +872,24 @@ export default function RecommendPage() {
   function scrollToResults() {
     window.requestAnimationFrame(() => {
       resultsSectionRef.current?.scrollIntoView({
-        behavior: "smooth",
+        behavior: smoothScrollBehavior(),
         block: "start",
       });
     });
   }
+
+  const showResultsSection =
+    !thinking &&
+    ((mode === "vision" && Boolean(vision)) ||
+      (mode === "text" && Boolean(result)));
+  const showNearbySection =
+    showResultsSection &&
+    ((mode === "vision" &&
+      Boolean(vision) &&
+      (vision!.productIds.length > 0 || showLocal)) ||
+      (mode === "text" &&
+        Boolean(result) &&
+        (showLocal || activePicks.length > 0)));
 
   return (
     <div className="relative overflow-hidden">
@@ -881,9 +902,14 @@ export default function RecommendPage() {
         aria-hidden
       />
 
-      <div className="relative mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-14">
+      <AskLeafySectionNav
+        showResults={showResultsSection}
+        showNearby={showNearbySection}
+      />
+
+      <div className="relative mx-auto max-w-5xl px-4 py-7 pb-[max(5.5rem,calc(env(safe-area-inset-bottom)+4.5rem))] sm:px-6 sm:py-12 sm:pb-14">
         <header className="max-w-3xl">
-          <div className="mb-3 flex flex-wrap items-center gap-2.5">
+          <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
             <MarketplaceBrandBadge />
             <Badge className="gap-1 bg-emerald-800/10 font-normal text-emerald-900">
               <Wand2 className="size-3.5" />
@@ -893,20 +919,20 @@ export default function RecommendPage() {
           <h1 className="font-heading text-4xl font-semibold leading-[1.08] tracking-tight text-primary sm:text-5xl md:text-6xl lg:text-7xl">
             Ask Leafy
           </h1>
-          <p className="mt-3 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-4 sm:text-lg md:text-xl">
+          <p className="mt-2.5 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-3 sm:text-lg md:text-xl">
             Your friendly forest guide for eco swaps, local finds, and photo
             matches.
           </p>
-          <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
+          <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
             Guidance only — not medical or legal advice.
           </p>
-          <div className="mt-4">
+          <div className="mt-3">
             <Button
               nativeButton={false}
               render={<Link href="/dashboard/my-forest" />}
               variant="outline"
               size="sm"
-              className="h-10 gap-1.5 border-emerald-200/90 bg-white/90 text-emerald-950 sm:h-9"
+              className="h-10 min-h-10 gap-1.5 border-emerald-200/90 bg-white/90 text-emerald-950 sm:h-9 sm:min-h-9"
             >
               <Trees className="size-3.5 text-emerald-800" aria-hidden />
               My Forest
@@ -918,14 +944,14 @@ export default function RecommendPage() {
         <section
           id="ask-leafy-ask"
           aria-label="Ask with a question or photo"
-          className="mt-8 scroll-mt-24 border-t border-emerald-200/70 pt-7"
+          className="mt-6 scroll-mt-24 border-t border-emerald-200/70 pt-5 sm:mt-7 sm:pt-6"
         >
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-2 sm:mb-3.5">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
                 Start here
               </p>
-              <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+              <h2 className="font-heading mt-0.5 text-lg font-semibold text-emerald-950 sm:text-xl">
                 Ask a question or match a photo
               </h2>
             </div>
@@ -934,17 +960,17 @@ export default function RecommendPage() {
             </p>
           </div>
 
-          <div className="grid items-stretch gap-4 lg:grid-cols-2 lg:gap-5">
+          <div className="grid items-stretch gap-3 lg:grid-cols-2 lg:gap-4">
             <form
-              className="flex h-full flex-col space-y-4 rounded-[1.5rem] border border-emerald-200/80 bg-white/95 p-4 shadow-sm sm:space-y-5 sm:p-5"
+              className="flex h-full flex-col space-y-3 rounded-2xl border border-emerald-200/80 bg-white/95 p-3.5 shadow-sm sm:space-y-3.5 sm:p-4"
               onSubmit={(e) => {
                 e.preventDefault();
                 void runRecommend();
               }}
             >
               <div className="flex items-center gap-2">
-                <span className="flex size-9 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900">
-                  <MessageSquareText className="size-5" aria-hidden />
+                <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900 sm:size-9">
+                  <MessageSquareText className="size-4 sm:size-5" aria-hidden />
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-emerald-950">
@@ -967,21 +993,21 @@ export default function RecommendPage() {
               <div className="flex-1">
                 <label
                   htmlFor="rec-query"
-                  className="mb-1.5 block text-sm font-semibold text-emerald-950"
+                  className="mb-1 block text-sm font-semibold text-emerald-950"
                 >
                   Your question
                 </label>
                 <textarea
                   ref={queryRef}
                   id="rec-query"
-                  rows={4}
+                  rows={3}
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value);
                     setSelectedExampleId(null);
                   }}
                   placeholder='e.g. "reusable alternatives to plastic wrap under £40"'
-                  className={`min-h-[7.5rem] w-full resize-y rounded-2xl border bg-cream/40 px-3.5 py-3 text-base leading-relaxed shadow-inner transition-[box-shadow,border-color] focus:outline-none focus:ring-2 focus:ring-ring sm:min-h-[8.5rem] ${
+                  className={`min-h-[6rem] w-full resize-y rounded-2xl border bg-cream/40 px-3 py-2.5 text-base leading-relaxed shadow-inner transition-[box-shadow,border-color] focus:outline-none focus:ring-2 focus:ring-ring sm:min-h-[6.75rem] ${
                     queryHighlight
                       ? "animate-fb-query-glow border-emerald-600"
                       : "border-input"
@@ -989,11 +1015,11 @@ export default function RecommendPage() {
                 />
               </div>
 
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="w-full max-w-[9.5rem]">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+                <div className="w-full max-w-[8.5rem]">
                   <label
                     htmlFor="rec-budget"
-                    className="mb-1.5 block text-sm font-semibold text-emerald-950"
+                    className="mb-1 block text-sm font-semibold text-emerald-950"
                   >
                     Budget (£)
                   </label>
@@ -1006,13 +1032,13 @@ export default function RecommendPage() {
                     value={budget}
                     onChange={(e) => setBudget(e.target.value)}
                     placeholder="50"
-                    className="h-12 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-14"
+                    className="h-11 min-h-11 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-12 sm:min-h-12"
                   />
                 </div>
                 <Button
                   type="submit"
                   size="lg"
-                  className="h-14 min-h-14 w-full flex-1 gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-16 sm:min-h-16 sm:text-xl"
+                  className="h-12 min-h-12 w-full flex-1 gap-2 rounded-2xl bg-emerald-800 text-base font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-12 sm:min-h-12 sm:text-lg"
                   disabled={thinking || !query.trim()}
                 >
                   <Sparkles className="size-5" />
@@ -1023,11 +1049,11 @@ export default function RecommendPage() {
               </div>
             </form>
 
-            <div className="flex h-full flex-col space-y-4 rounded-[1.5rem] border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-4 shadow-sm sm:space-y-5 sm:p-5">
+            <div className="flex h-full flex-col space-y-3 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-3.5 shadow-sm sm:space-y-3.5 sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex size-9 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900">
-                    <Camera className="size-5" aria-hidden />
+                  <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900 sm:size-9">
+                    <Camera className="size-4 sm:size-5" aria-hidden />
                   </span>
                   <div>
                     <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-950">
@@ -1049,7 +1075,7 @@ export default function RecommendPage() {
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-emerald-900/70">
                   Try a demo photo
                 </p>
@@ -1064,7 +1090,7 @@ export default function RecommendPage() {
                         setVisionNote(h.label.toLowerCase());
                         void runVision(h.fileName, h.label.toLowerCase());
                       }}
-                      className="min-h-10 rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-sm font-medium text-emerald-950 shadow-xs hover:bg-emerald-100"
+                      className="min-h-11 rounded-full border border-emerald-200 bg-white px-3.5 py-2 text-sm font-medium text-emerald-950 shadow-xs hover:bg-emerald-100"
                     >
                       Try “{h.label}”
                     </button>
@@ -1073,7 +1099,7 @@ export default function RecommendPage() {
               </div>
 
               <div className="flex-1">
-                <p className="mb-1.5 text-sm font-semibold text-emerald-950">
+                <p className="mb-1 block text-sm font-semibold text-emerald-950">
                   Product photo
                 </p>
                 <input
@@ -1090,18 +1116,18 @@ export default function RecommendPage() {
                     <img
                       src={previewUrl}
                       alt="Upload preview"
-                      className="max-h-44 w-full object-contain sm:max-h-52"
+                      className="max-h-52 w-full object-contain sm:max-h-48"
                     />
                     <button
                       type="button"
                       onClick={clearPhoto}
-                      className="absolute top-2 right-2 flex size-9 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
+                      className="absolute top-2 right-2 flex size-11 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
                       aria-label="Remove photo"
                     >
                       <X className="size-4" />
                     </button>
                     {fileName && (
-                      <p className="border-t border-border/60 bg-cream/80 px-3 py-1.5 text-xs text-muted-foreground">
+                      <p className="border-t border-border/60 bg-cream/80 px-3 py-2 text-xs text-muted-foreground">
                         {fileName} · ready to match
                       </p>
                     )}
@@ -1110,9 +1136,9 @@ export default function RecommendPage() {
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
-                    className="flex min-h-[9.5rem] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-8 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[11rem]"
+                    className="flex min-h-[8.5rem] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-6 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[9rem]"
                   >
-                    <ImagePlus className="size-8 text-emerald-800" />
+                    <ImagePlus className="size-7 text-emerald-800 sm:size-8" />
                     <span className="text-sm font-medium text-primary sm:text-base">
                       Drop or choose a photo
                     </span>
@@ -1131,7 +1157,7 @@ export default function RecommendPage() {
               <div>
                 <label
                   htmlFor="vision-note"
-                  className="mb-1.5 block text-sm font-medium"
+                  className="mb-1 block text-sm font-medium"
                 >
                   Optional hint for Leafy
                 </label>
@@ -1140,7 +1166,7 @@ export default function RecommendPage() {
                   value={visionNote}
                   onChange={(e) => setVisionNote(e.target.value)}
                   placeholder="e.g. water bottle, rain jacket, tote…"
-                  className="h-11 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-12"
+                  className="h-11 min-h-11 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring"
                 />
               </div>
 
@@ -1158,7 +1184,7 @@ export default function RecommendPage() {
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-12 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-14"
+                    className="h-11 min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-12 sm:min-h-12"
                     onClick={() => fileRef.current?.click()}
                   >
                     <Camera className="size-5" />
@@ -1168,7 +1194,7 @@ export default function RecommendPage() {
                 <Button
                   type="button"
                   size="lg"
-                  className="h-14 min-h-14 w-full flex-1 gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-16 sm:min-h-16 sm:text-xl"
+                  className="h-12 min-h-12 w-full flex-1 gap-2 rounded-2xl bg-emerald-800 text-base font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-12 sm:min-h-12 sm:text-lg"
                   disabled={thinking || (!fileName && !previewUrl)}
                   onClick={() => void runVision()}
                 >
@@ -1181,14 +1207,14 @@ export default function RecommendPage() {
             </div>
           </div>
 
-          {/* Compact voice help — available but less prominent */}
+          {/* Voice help — closed by default; slim summary row only when collapsed */}
           <details
             ref={voiceDetailsRef}
-            className="group mt-4 rounded-2xl border border-emerald-200/70 bg-emerald-50/40 open:bg-gradient-to-br open:from-emerald-50/90 open:via-cream open:to-white"
+            className="group mt-3 rounded-xl border border-emerald-200/70 bg-emerald-50/40 open:rounded-2xl open:bg-gradient-to-br open:from-emerald-50/90 open:via-cream open:to-white"
           >
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-3 text-sm font-medium text-emerald-950 marker:content-none [&::-webkit-details-marker]:hidden sm:px-4">
+            <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-sm font-medium text-emerald-950 marker:content-none [&::-webkit-details-marker]:hidden sm:px-3.5">
               <span className="inline-flex items-center gap-2">
-                <Mic className="size-4 text-emerald-800" aria-hidden />
+                <Mic className="size-3.5 text-emerald-800" aria-hidden />
                 Voice help
                 <span className="hidden text-xs font-normal text-muted-foreground sm:inline">
                   Speak · Listen · site commands
@@ -1217,7 +1243,7 @@ export default function RecommendPage() {
                     type="button"
                     size="lg"
                     variant={dictating ? "default" : "outline"}
-                    className={`min-h-12 w-full gap-2 text-sm sm:min-h-11 sm:text-base ${
+                    className={`min-h-11 w-full gap-2 text-sm sm:text-base ${
                       dictating
                         ? "bg-red-600 text-white hover:bg-red-600/90"
                         : "border-emerald-300 bg-white"
@@ -1255,7 +1281,7 @@ export default function RecommendPage() {
                     type="button"
                     size="lg"
                     variant={listening ? "default" : "outline"}
-                    className={`min-h-12 w-full gap-2 text-sm sm:min-h-11 sm:text-base ${
+                    className={`min-h-11 w-full gap-2 text-sm sm:text-base ${
                       listening
                         ? "bg-red-600 text-white hover:bg-red-600/90"
                         : "border-emerald-300 bg-white"
@@ -1388,7 +1414,7 @@ export default function RecommendPage() {
           <div
             ref={resultsSectionRef}
             id="ask-leafy-results"
-            className="mt-8 space-y-8 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-7"
+            className="mt-6 space-y-5 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-5 sm:mt-7 sm:space-y-6 sm:pt-6"
           >
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
@@ -1442,7 +1468,7 @@ export default function RecommendPage() {
                   type="button"
                   size="lg"
                   variant="outline"
-                  className="h-12 min-h-12 gap-2 border-emerald-300 bg-white text-base sm:h-11"
+                  className="h-11 min-h-11 gap-2 border-emerald-300 bg-white text-base"
                   aria-label="Speak Leafy’s photo reply"
                   onClick={() => {
                     if (speaking) stopLeafyVoice();
@@ -1473,7 +1499,7 @@ export default function RecommendPage() {
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-emerald-100">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-primary transition-all"
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-primary transition-all motion-reduce:transition-none"
                       style={{
                         width: `${Math.max(8, Math.round(vision.confidence * 100))}%`,
                       }}
@@ -1505,14 +1531,17 @@ export default function RecommendPage() {
                 <Button
                   type="button"
                   size="lg"
-                  className="h-12 min-h-12 flex-1 gap-2 bg-emerald-800 text-cream hover:bg-emerald-900 sm:h-11 sm:flex-none"
+                  className="h-11 min-h-11 flex-1 gap-2 bg-emerald-800 text-cream hover:bg-emerald-900 sm:flex-none"
                   disabled={findingStores || vision.productIds.length === 0}
                   onClick={() => {
                     void findNearestStoreFromVision();
                     window.requestAnimationFrame(() => {
                       document
                         .getElementById("ask-leafy-nearest-store")
-                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        ?.scrollIntoView({
+                          behavior: smoothScrollBehavior(),
+                          block: "start",
+                        });
                     });
                   }}
                 >
@@ -1535,120 +1564,129 @@ export default function RecommendPage() {
               </div>
             </section>
 
-            <AskLeafyResultCards
-              picks={vision.picks}
-              addedId={addedId}
-              onAdd={handleAdd}
-              photoPreviewUrl={previewUrl}
-            />
-
-            {(vision.productIds.length > 0 || showLocal) && (
-              <section
-                id="ask-leafy-nearest-store"
-                aria-label="Nearest store for your photo"
-                className="scroll-mt-24 space-y-3 border-t border-emerald-200/70 pt-7"
-              >
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                    Nearby
-                  </p>
-                  <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
-                    Nearest store
-                  </h2>
-                </div>
-                <VisionNearestStorePanel
-                  showLocal={showLocal}
-                  finding={findingStores}
-                  locationId={locationId}
-                  maxMiles={maxMiles}
-                  stores={nearbyStores}
-                  placesEngine={placesEngine}
-                  googleStatus={placesGoogleStatus}
-                  googleMessage={placesGoogleMessage}
+            {/* Matches → nearby as one connected block */}
+            <div className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-gradient-to-b from-white/95 via-emerald-50/25 to-cream/80 shadow-sm">
+              <div className="space-y-4 p-3.5 sm:space-y-5 sm:p-5">
+                <AskLeafyResultCards
+                  picks={vision.picks}
+                  addedId={addedId}
+                  onAdd={handleAdd}
                   photoPreviewUrl={previewUrl}
-                  country={activeLocation.country}
-                  geoLabel={geoOverride?.label ?? null}
-                  disabled={vision.productIds.length === 0}
-                  photoLabels={vision.labels.map((l) => l.label)}
-                  ecoMode={isEcoProductVision({
-                    categoryHint: vision.categoryHint,
-                    labels: vision.labels.map((l) => l.label),
-                    productNames: vision.picks.map((p) => p.product.name),
-                  })}
-                  favouriteStoreIds={favouriteStoreIds}
-                  onToggleFavourite={(store) => {
-                    const { saved } = toggleLocalFavourite({
-                      kind: "store",
-                      id: store.id,
-                      name: store.name,
-                    });
-                    showSuccess(
-                      saved
-                        ? "Saved to Buy Local favourites"
-                        : "Removed from favourites",
-                      store.name
-                    );
-                  }}
-                  buyLocalHref={buildAskLeafyBuyLocalHref({
-                    cityId: geoOverride ? undefined : locationId,
-                    maxMiles,
-                    categoryHint: vision.categoryHint,
-                    labels: vision.labels.map((l) => l.label),
-                    productNames: vision.picks.map((p) => p.product.name),
-                    productId: vision.productIds[0] ?? null,
-                  })}
-                  onLocationChange={(id) => {
-                    setLocationId(id);
-                    setGeoOverride(null);
-                    if (showLocal) {
-                      void findNearestStoreFromVision({
-                        locationId: id,
-                        geo: null,
-                      });
-                    }
-                  }}
-                  onMilesChange={(mi) => {
-                    setMaxMiles(mi);
-                    if (showLocal) {
-                      void findNearestStoreFromVision({ maxMiles: mi });
-                    }
-                  }}
-                  onUseMyLocation={() => {
-                    if (!navigator.geolocation) {
-                      setVisionError(
-                        "Location isn’t available — pick a UK city instead."
-                      );
-                      return;
-                    }
-                    navigator.geolocation.getCurrentPosition(
-                      (pos) => {
-                        const geo = {
-                          lat: pos.coords.latitude,
-                          lng: pos.coords.longitude,
-                          label: "Your current location",
-                        };
-                        setGeoOverride(geo);
-                        void findNearestStoreFromVision({
-                          geo: { lat: geo.lat, lng: geo.lng },
-                        });
-                      },
-                      () => {
-                        setVisionError(
-                          "Couldn’t read your location. Allow access, or pick London / Manchester."
-                        );
-                      },
-                      { enableHighAccuracy: false, timeout: 10000 }
-                    );
-                  }}
-                  onFind={() => void findNearestStoreFromVision()}
                 />
-              </section>
-            )}
+              </div>
+
+              {(vision.productIds.length > 0 || showLocal) && (
+                <section
+                  id="ask-leafy-nearest-store"
+                  aria-label="Nearest store for your photo"
+                  className="scroll-mt-24 space-y-2.5 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-3.5 py-4 sm:space-y-3 sm:px-5 sm:py-5"
+                >
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                      Nearby · continue from your matches
+                    </p>
+                    <h2 className="font-heading mt-0.5 text-lg font-semibold text-emerald-950 sm:text-xl">
+                      Shop these nearby
+                    </h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      Same photo matches — find a store that stocks similar eco
+                      finds.
+                    </p>
+                  </div>
+                  <VisionNearestStorePanel
+                    showLocal={showLocal}
+                    finding={findingStores}
+                    locationId={locationId}
+                    maxMiles={maxMiles}
+                    stores={nearbyStores}
+                    placesEngine={placesEngine}
+                    googleStatus={placesGoogleStatus}
+                    googleMessage={placesGoogleMessage}
+                    photoPreviewUrl={previewUrl}
+                    country={activeLocation.country}
+                    geoLabel={geoOverride?.label ?? null}
+                    disabled={vision.productIds.length === 0}
+                    photoLabels={vision.labels.map((l) => l.label)}
+                    ecoMode={isEcoProductVision({
+                      categoryHint: vision.categoryHint,
+                      labels: vision.labels.map((l) => l.label),
+                      productNames: vision.picks.map((p) => p.product.name),
+                    })}
+                    favouriteStoreIds={favouriteStoreIds}
+                    onToggleFavourite={(store) => {
+                      const { saved } = toggleLocalFavourite({
+                        kind: "store",
+                        id: store.id,
+                        name: store.name,
+                      });
+                      showSuccess(
+                        saved
+                          ? "Saved to Buy Local favourites"
+                          : "Removed from favourites",
+                        store.name
+                      );
+                    }}
+                    buyLocalHref={buildAskLeafyBuyLocalHref({
+                      cityId: geoOverride ? undefined : locationId,
+                      maxMiles,
+                      categoryHint: vision.categoryHint,
+                      labels: vision.labels.map((l) => l.label),
+                      productNames: vision.picks.map((p) => p.product.name),
+                      productId: vision.productIds[0] ?? null,
+                    })}
+                    onLocationChange={(id) => {
+                      setLocationId(id);
+                      setGeoOverride(null);
+                      if (showLocal) {
+                        void findNearestStoreFromVision({
+                          locationId: id,
+                          geo: null,
+                        });
+                      }
+                    }}
+                    onMilesChange={(mi) => {
+                      setMaxMiles(mi);
+                      if (showLocal) {
+                        void findNearestStoreFromVision({ maxMiles: mi });
+                      }
+                    }}
+                    onUseMyLocation={() => {
+                      if (!navigator.geolocation) {
+                        setVisionError(
+                          "Location isn’t available — pick a UK city instead."
+                        );
+                        return;
+                      }
+                      navigator.geolocation.getCurrentPosition(
+                        (pos) => {
+                          const geo = {
+                            lat: pos.coords.latitude,
+                            lng: pos.coords.longitude,
+                            label: "Your current location",
+                          };
+                          setGeoOverride(geo);
+                          void findNearestStoreFromVision({
+                            geo: { lat: geo.lat, lng: geo.lng },
+                          });
+                        },
+                        () => {
+                          setVisionError(
+                            "Couldn’t read your location. Allow access, or pick London / Manchester."
+                          );
+                        },
+                        { enableHighAccuracy: false, timeout: 10000 }
+                      );
+                    }}
+                    onFind={() => void findNearestStoreFromVision()}
+                  />
+                </section>
+              )}
+            </div>
 
             <section
               id="ask-leafy-next-steps"
               aria-label="Next steps and other tools"
-              className="scroll-mt-24 space-y-4 border-t border-emerald-200/70 pt-7"
+              className="scroll-mt-24 space-y-4 border-t border-emerald-200/70 pt-6"
             >
               <AskLeafyNextSteps
                 highlightHref="/local"
@@ -1698,7 +1736,7 @@ export default function RecommendPage() {
           <div
             ref={resultsSectionRef}
             id="ask-leafy-results"
-            className="mt-8 space-y-8 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-7"
+            className="mt-6 space-y-5 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-5 sm:mt-7 sm:space-y-6 sm:pt-6"
           >
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
@@ -1741,7 +1779,7 @@ export default function RecommendPage() {
                   type="button"
                   size="lg"
                   variant="outline"
-                  className="h-12 min-h-12 gap-2 border-emerald-300 bg-white text-base sm:h-11"
+                  className="h-11 min-h-11 gap-2 border-emerald-300 bg-white text-base"
                   aria-label="Speak Leafy’s reply"
                   onClick={() => {
                     if (speaking) stopLeafyVoice();
@@ -1763,44 +1801,51 @@ export default function RecommendPage() {
               </div>
             </section>
 
-            <AskLeafyResultCards
-              picks={result.picks}
-              addedId={addedId}
-              onAdd={handleAdd}
-            />
-
-            {(showLocal || activePicks.length > 0) && (
-              <section
-                id="ask-leafy-nearest-store"
-                aria-label="Find local stores"
-                className="scroll-mt-24 space-y-3 border-t border-emerald-200/70 pt-7"
-              >
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                    Nearby
-                  </p>
-                  <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
-                    Local stores
-                  </h2>
-                </div>
-                <LocalStoresPanel
-                  showLocal={showLocal}
-                  locationId={locationId}
-                  maxMiles={maxMiles}
-                  localMatches={localMatches}
-                  country={activeLocation.country}
-                  disabled={activePicks.length === 0}
-                  onLocationChange={setLocationId}
-                  onMilesChange={setMaxMiles}
-                  onFind={findLocalStores}
+            <div className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-gradient-to-b from-white/95 via-emerald-50/25 to-cream/80 shadow-sm">
+              <div className="space-y-4 p-3.5 sm:space-y-5 sm:p-5">
+                <AskLeafyResultCards
+                  picks={result.picks}
+                  addedId={addedId}
+                  onAdd={handleAdd}
                 />
-              </section>
-            )}
+              </div>
+
+              {(showLocal || activePicks.length > 0) && (
+                <section
+                  id="ask-leafy-nearest-store"
+                  aria-label="Find local stores"
+                  className="scroll-mt-24 space-y-2.5 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-3.5 py-4 sm:space-y-3 sm:px-5 sm:py-5"
+                >
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                      Nearby · continue from your matches
+                    </p>
+                    <h2 className="font-heading mt-0.5 text-lg font-semibold text-emerald-950 sm:text-xl">
+                      Shop these nearby
+                    </h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      Check makers near you for similar eco picks.
+                    </p>
+                  </div>
+                  <LocalStoresPanel
+                    showLocal={showLocal}
+                    locationId={locationId}
+                    maxMiles={maxMiles}
+                    localMatches={localMatches}
+                    country={activeLocation.country}
+                    disabled={activePicks.length === 0}
+                    onLocationChange={setLocationId}
+                    onMilesChange={setMaxMiles}
+                    onFind={findLocalStores}
+                  />
+                </section>
+              )}
+            </div>
 
             <section
               id="ask-leafy-next-steps"
               aria-label="Next steps and other tools"
-              className="scroll-mt-24 space-y-4 border-t border-emerald-200/70 pt-7"
+              className="scroll-mt-24 space-y-4 border-t border-emerald-200/70 pt-6"
             >
               <AskLeafyNextSteps
                 highlightHref={
@@ -1950,7 +1995,7 @@ function VisionNearestStorePanel({
           <Button
             type="button"
             variant="outline"
-            className="min-h-11 flex-1 gap-1.5 sm:flex-none"
+            className="min-h-11 flex-1 gap-1.5 touch-manipulation sm:flex-none"
             disabled={disabled || finding}
             onClick={onUseMyLocation}
           >
@@ -1959,7 +2004,7 @@ function VisionNearestStorePanel({
           </Button>
           <Button
             type="button"
-            className="min-h-11 flex-1 gap-1.5 sm:flex-none"
+            className="min-h-11 flex-1 gap-1.5 touch-manipulation sm:flex-none"
             disabled={disabled || finding}
             onClick={onFind}
           >
@@ -1974,16 +2019,16 @@ function VisionNearestStorePanel({
       </div>
 
       {photoPreviewUrl ? (
-        <div className="mt-4 flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-white/90 px-3 py-2.5 sm:gap-4 sm:px-4">
+        <div className="mt-4 flex items-center gap-3.5 rounded-2xl border border-emerald-200/80 bg-white/90 px-3.5 py-3 sm:gap-4 sm:px-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={photoPreviewUrl}
             alt="Your uploaded photo"
-            className="size-16 shrink-0 rounded-xl object-cover sm:size-20"
+            className="size-[4.25rem] shrink-0 rounded-xl object-cover sm:size-20"
           />
           <div className="min-w-0">
             <p className="text-sm font-medium text-primary">Your photo</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs leading-snug text-muted-foreground">
               Nearby stores are matched from this Snap &amp; Match upload.
             </p>
           </div>
@@ -2070,7 +2115,7 @@ function VisionNearestStorePanel({
                     key={opt.id}
                     type="button"
                     onClick={() => setStoreFilter(opt.id)}
-                    className={`min-h-10 shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                    className={`min-h-11 shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium transition-colors ${
                       active
                         ? "border-emerald-700 bg-emerald-800 text-cream"
                         : "border-emerald-200/90 bg-white/90 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50"
@@ -2228,7 +2273,7 @@ function LocalStoresPanel({
         <Button
           type="button"
           variant="outline"
-          className="gap-1.5"
+          className="min-h-11 gap-1.5 touch-manipulation"
           disabled={disabled}
           onClick={onFind}
         >
