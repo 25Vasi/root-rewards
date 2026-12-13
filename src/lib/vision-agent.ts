@@ -288,7 +288,10 @@ export async function fileToVisionDataUrl(file: File): Promise<{
 
 /**
  * Client helper: send photo to /api/vision/analyze (Grok when configured).
- * Falls back to mock on network / demo errors so Ask Leafy never hard-fails.
+ *
+ * - With a photo: uses the API. Live failures surface as thrown errors (no silent mock).
+ * - Demo chips / filename-only (no photo bytes): intentional labelled mock.
+ * - Server may still return a labelled demo mock when `XAI_API_KEY` is unset.
  */
 export async function classifyPhotoAsync(input: {
   file?: File | null;
@@ -305,8 +308,9 @@ export async function classifyPhotoAsync(input: {
   }
 
   if (imageDataUrl) {
+    let res: Response;
     try {
-      const res = await fetch("/api/vision/analyze", {
+      res = await fetch("/api/vision/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -316,15 +320,28 @@ export async function classifyPhotoAsync(input: {
           limit: input.limit ?? 4,
         }),
       });
-      const data = (await res.json()) as VisionResult & { error?: string };
-      if (res.ok && data.picks) return data;
-      // Server may return mock + fallback flags even on 200
-      if (data.picks) return data;
     } catch {
-      // fall through to mock
+      throw new Error(
+        "Couldn’t reach Leafy’s vision service. Check your connection and try again."
+      );
     }
+
+    const data = (await res.json().catch(() => ({}))) as VisionResult & {
+      error?: string;
+    };
+
+    if (res.ok && Array.isArray(data.picks)) {
+      return data;
+    }
+
+    throw new Error(
+      typeof data.error === "string" && data.error.trim()
+        ? data.error.trim()
+        : "Photo matching failed. Please try again, or ask with a typed question."
+    );
   }
 
+  // Intentional demo: no photo bytes (e.g. starter chips) → labelled mock only.
   const mock = await classifyPhotoMockAsync({
     fileName: input.fileName,
     fileSize: input.fileSize,
@@ -334,9 +351,8 @@ export async function classifyPhotoAsync(input: {
   return {
     ...mock,
     fallback: true,
-    fallbackReason: imageDataUrl
-      ? "Vision API unavailable — using Leafy’s forest instincts (mock)."
-      : "Demo mode — add a photo for Grok Vision, or keep exploring with filename cues.",
+    fallbackReason:
+      "Demo match from filename cues — upload a photo for live Grok Vision.",
   };
 }
 

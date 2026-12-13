@@ -46,6 +46,17 @@ Open [http://localhost:3000](http://localhost:3000).
 
 6. Restart `npm run dev` after changing env vars.
 
+### Ask Leafy photo matching (Grok Vision)
+
+Snap & Match on `/recommend` calls `POST /api/vision/analyze`. Server code reads:
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `XAI_API_KEY` | For live vision | xAI API bearer token (same name as on Vercel). Never expose to the client. |
+| `XAI_VISION_MODEL` | Optional | Vision-capable model id. Defaults to `grok-4.7`. |
+
+Without `XAI_API_KEY`, the API returns an explicitly labelled **demo** mock (local/dev). When the key is set but the upstream model call fails, the API returns a clear error (no silent demo swap). Set `XAI_VISION_MODEL` on Vercel only if you need to override the default; `XAI_API_KEY` is already the key the server reads.
+
 ### Suggested Firestore collections
 
 - `users/{uid}` — profile: `email`, `displayName`, `role`, `affiliateCode`, `updatedAt`

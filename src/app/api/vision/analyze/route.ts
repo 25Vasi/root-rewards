@@ -3,7 +3,9 @@ import { NextResponse } from "next/server";
 import { classifyPhotoMock } from "@/lib/vision-agent";
 import {
   analyzeWithGrokVision,
+  friendlyVisionErrorMessage,
   isGrokVisionConfigured,
+  resolveXaiVisionModel,
 } from "@/lib/vision/grok";
 import type { VisionResult } from "@/lib/vision/types";
 
@@ -31,9 +33,10 @@ export async function POST(request: Request) {
     limit?: unknown;
   };
 
-  const fileName = String(raw.fileName ?? "photo.jpg")
-    .trim()
-    .slice(0, 180) || "photo.jpg";
+  const fileName =
+    String(raw.fileName ?? "photo.jpg")
+      .trim()
+      .slice(0, 180) || "photo.jpg";
   const note = String(raw.note ?? "")
     .trim()
     .slice(0, 200);
@@ -41,7 +44,8 @@ export async function POST(request: Request) {
   const imageDataUrl =
     typeof raw.imageDataUrl === "string" ? raw.imageDataUrl : "";
 
-  const mockFallback = (reason: string): VisionResult => ({
+  /** Intentional demo path only — used when no API key is configured. */
+  const demoMock = (reason: string): VisionResult => ({
     ...classifyPhotoMock({
       fileName,
       note: note || undefined,
@@ -53,7 +57,8 @@ export async function POST(request: Request) {
 
   if (!imageDataUrl) {
     return NextResponse.json(
-      mockFallback("No photo bytes — matching from your note / filename.")
+      { error: "Upload a photo to match, or try a demo chip without live vision." },
+      { status: 400 }
     );
   }
 
@@ -71,10 +76,11 @@ export async function POST(request: Request) {
     );
   }
 
+  // Explicit demo mode: no key → labelled mock (local/dev without secrets).
   if (!isGrokVisionConfigured()) {
     return NextResponse.json(
-      mockFallback(
-        "Add XAI_API_KEY for live Grok Vision — Leafy is using forest mock eyes for now."
+      demoMock(
+        "Demo vision (no XAI_API_KEY). Add XAI_API_KEY for live Grok Vision."
       )
     );
   }
@@ -96,18 +102,28 @@ export async function POST(request: Request) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Grok Vision request failed";
-    console.error("[vision/analyze]", message);
+    const model = resolveXaiVisionModel();
+    // Log details server-side only — never echo the API key.
+    console.error("[vision/analyze] Grok Vision failed", {
+      model,
+      message,
+    });
     return NextResponse.json(
-      mockFallback(
-        `Grok Vision hiccup — Leafy switched to mock roots. (${message.slice(0, 120)})`
-      )
+      {
+        error: friendlyVisionErrorMessage(message),
+        code: "vision_upstream_error",
+      },
+      { status: 502 }
     );
   }
 }
 
 export async function GET() {
+  const configured = isGrokVisionConfigured();
   return NextResponse.json({
-    configured: isGrokVisionConfigured(),
-    engine: isGrokVisionConfigured() ? "grok-vision" : "mock",
+    configured,
+    engine: configured ? "grok-vision" : "mock",
+    /** Model id used when configured (safe to expose; not a secret). */
+    model: configured ? resolveXaiVisionModel() : null,
   });
 }

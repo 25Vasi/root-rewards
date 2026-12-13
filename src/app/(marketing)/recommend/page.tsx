@@ -640,17 +640,27 @@ export default function RecommendPage() {
     }
 
     const note = (overrideNote ?? visionNote).trim() || undefined;
-    const out = await classifyPhotoAsync({
-      file: usingDemoChip ? null : photoFileRef.current,
-      fileName: name ?? "photo.jpg",
-      fileSize,
-      note,
-      limit: 4,
-    });
-    setVision(out);
-    setThinking(false);
-    if (autoSpeak) {
-      window.setTimeout(() => speakLeafyReply(null, out), 400);
+    try {
+      const out = await classifyPhotoAsync({
+        file: usingDemoChip ? null : photoFileRef.current,
+        fileName: name ?? "photo.jpg",
+        fileSize,
+        note,
+        limit: 4,
+      });
+      setVision(out);
+      setThinking(false);
+      if (autoSpeak) {
+        window.setTimeout(() => speakLeafyReply(null, out), 400);
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : "Photo matching failed. Please try again.";
+      setVision(null);
+      setVisionError(message);
+      setThinking(false);
     }
   }
 
@@ -1058,7 +1068,12 @@ export default function RecommendPage() {
             </div>
 
             {visionError && (
-              <p className="text-sm text-amber-800">{visionError}</p>
+              <p
+                role="alert"
+                className="rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+              >
+                {visionError}
+              </p>
             )}
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
