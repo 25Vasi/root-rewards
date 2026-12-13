@@ -133,6 +133,13 @@ function BuyLocalPageInner() {
   const [nearbyStores, setNearbyStores] = useState<NearbyStore[]>([]);
   const [storesLoading, setStoresLoading] = useState(true);
   const [placesEngine, setPlacesEngine] = useState<string>("mock");
+  const [placesGoogleStatus, setPlacesGoogleStatus] = useState<
+    "ok" | "not_configured" | "error" | "zero_results" | null
+  >(null);
+  const [placesGoogleMessage, setPlacesGoogleMessage] = useState<string | null>(
+    null
+  );
+  const [usingStaticFallback, setUsingStaticFallback] = useState(false);
   const [focusProductName, setFocusProductName] = useState<string | null>(null);
   const [contextMode, setContextMode] = useState<"kitchen" | "parts" | "product" | null>(
     null
@@ -561,12 +568,14 @@ function BuyLocalPageInner() {
       .slice(0, 8)
       .map((s) => retailChainToNearbyStore(s, user));
 
+    // Location is always a city preset or geolocation centre — load live Places.
+    // Static retail chains are fallback only when Places isn’t live.
     try {
       const res = await fetch("/api/places/nearby", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          locationId,
+          locationId: geoCentre ? undefined : locationId,
           lat: user.lat,
           lng: user.lng,
           maxMiles,
@@ -580,29 +589,64 @@ function BuyLocalPageInner() {
         stores?: NearbyStore[];
         engine?: string;
         googleConfigured?: boolean;
+        googleStatus?: "ok" | "not_configured" | "error" | "zero_results";
+        googleMessage?: string;
+        googleCount?: number;
       };
 
       const fromApi = data.stores ?? [];
+      const googleStatus = data.googleStatus ?? null;
       setPlacesEngine(data.engine ?? "mock");
+      setPlacesGoogleStatus(googleStatus);
+      setPlacesGoogleMessage(data.googleMessage ?? null);
 
-      // Merge Places + UK retail pins; prefer closer unique names
-      const seen = new Set<string>();
-      const merged: NearbyStore[] = [];
-      for (const store of [...fromApi, ...retailFallback]) {
-        const key = store.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (seen.has(key)) continue;
-        seen.add(key);
-        merged.push(store);
+      const livePlaces =
+        googleStatus === "ok" ||
+        data.engine === "google-places" ||
+        data.engine === "hybrid";
+      const googleFromApi = fromApi.filter((s) => s.source === "google");
+
+      if (livePlaces && googleFromApi.length > 0) {
+        // Prefer live Places (+ any Forest Buddies makers from the API)
+        const seen = new Set<string>();
+        const merged: NearbyStore[] = [];
+        for (const store of fromApi) {
+          const key = store.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(store);
+        }
+        merged.sort((a, b) => a.distanceMi - b.distanceMi);
+        setNearbyStores(merged.slice(0, 10));
+        setUsingStaticFallback(false);
+      } else {
+        // Honest static catalog fallback when Places missing / failed / empty
+        const seen = new Set<string>();
+        const merged: NearbyStore[] = [];
+        for (const store of [...fromApi, ...retailFallback]) {
+          const key = store.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(store);
+        }
+        merged.sort((a, b) => a.distanceMi - b.distanceMi);
+        setNearbyStores(merged.slice(0, 10));
+        setUsingStaticFallback(
+          retailFallback.length > 0 && googleFromApi.length === 0
+        );
       }
-      merged.sort((a, b) => a.distanceMi - b.distanceMi);
-      setNearbyStores(merged.slice(0, 10));
     } catch {
-      setPlacesEngine("mock");
+      setPlacesEngine("error");
+      setPlacesGoogleStatus("error");
+      setPlacesGoogleMessage(
+        "We couldn’t reach Google Places right now. Showing catalog pins instead — not live Maps results."
+      );
       setNearbyStores(retailFallback);
+      setUsingStaticFallback(retailFallback.length > 0);
     } finally {
       setStoresLoading(false);
     }
-  }, [user, maxMiles, locationId, placesQuery]);
+  }, [user, maxMiles, locationId, placesQuery, geoCentre]);
 
   useEffect(() => {
     void loadNearbyStores();
@@ -788,14 +832,40 @@ function BuyLocalPageInner() {
           </Button>
         </div>
 
-        {/* Single page-level stock notice */}
+        {/* Stock / Places honesty notice */}
         <div
           role="status"
           className="mt-5 flex gap-3 rounded-xl border border-amber-300/90 bg-amber-50 px-3.5 py-3 text-sm text-amber-950 shadow-sm sm:items-start sm:px-4"
         >
           <Store className="mt-0.5 size-5 shrink-0 text-amber-800" />
-          <p className="font-medium leading-relaxed">{LOCAL_STOCK_DISCLAIMER}</p>
+          <p className="font-medium leading-relaxed">
+            {usingStaticFallback
+              ? "Showing catalog / chain pins — not live Google Maps results. Stock is not verified. Set a city (or use your location) and configure GOOGLE_MAPS_API_KEY for live nearby stores."
+              : placesGoogleStatus === "ok" ||
+                  placesEngine === "google-places" ||
+                  placesEngine === "hybrid"
+                ? `${LOCAL_STOCK_DISCLAIMER} Live Maps pins may include hours, phone, and website when Google returns them.`
+                : LOCAL_STOCK_DISCLAIMER}
+          </p>
         </div>
+
+        {placesGoogleMessage &&
+        (placesGoogleStatus === "not_configured" ||
+          placesGoogleStatus === "error" ||
+          placesGoogleStatus === "zero_results") ? (
+          <div
+            role="status"
+            className={`mt-3 rounded-xl border px-3.5 py-3 text-sm leading-relaxed sm:px-4 ${
+              placesGoogleStatus === "error"
+                ? "border-rose-200 bg-rose-50/90 text-rose-950"
+                : placesGoogleStatus === "not_configured"
+                  ? "border-amber-200 bg-amber-50/90 text-amber-950"
+                  : "border-sky-200 bg-sky-50/90 text-sky-950"
+            }`}
+          >
+            {placesGoogleMessage}
+          </div>
+        ) : null}
 
         {/* Section jump */}
         <nav
@@ -1222,14 +1292,20 @@ function BuyLocalPageInner() {
               title={
                 showFavouritesOnly
                   ? "No saved stores nearby"
-                  : "No places in this range"
+                  : placesGoogleStatus === "zero_results"
+                    ? "No Google Maps stores found"
+                    : "No places in this range"
               }
               description={
                 showFavouritesOnly
                   ? favourites.some((f) => f.kind === "store")
                     ? "You’ve saved stores, but none are in this city or distance. Widen the radius, switch cities, or show all nearby."
                     : "Tap the heart on a store card to save it here for quick access next time."
-                  : "No places in this range — try a larger area or another location."
+                  : placesGoogleStatus === "zero_results"
+                    ? "No live Maps stores matched in this range. Widen the radius or try another city."
+                    : placesGoogleStatus === "not_configured"
+                      ? "Google Places isn’t configured yet — add GOOGLE_MAPS_API_KEY (Places API New) for live nearby stores, or widen the search for catalog pins."
+                      : "No places in this range — try a larger area or another location."
               }
               country={city.country}
               unit={distanceUnit}

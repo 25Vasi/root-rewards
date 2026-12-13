@@ -3,7 +3,6 @@
 import {
   Camera,
   Ear,
-  ExternalLink,
   ImagePlus,
   Keyboard,
   Leaf,
@@ -38,6 +37,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PartnerOutboundButton } from "@/components/affiliate/PartnerOutboundButton";
 import { LocalAvailabilityBadge } from "@/components/local/local-availability-badge";
+import { NearbyPlacesStoreCard } from "@/components/local/nearby-places-store-card";
 import { ProductPartnerLinks } from "@/components/product/product-partner-links";
 import { VoiceNavControl } from "@/components/voice/voice-nav-control";
 import { useCart } from "@/contexts/cart-context";
@@ -61,13 +61,16 @@ import {
 import {
   DISTANCE_OPTIONS_MI,
   STOCK_SIMULATION_DISCLAIMER,
+  STORE_FILTER_OPTIONS,
   USER_LOCATION_OPTIONS,
   distanceOptionLabel,
+  filterStoresByBucket,
   findLocalStoresForProducts,
   formatDistance,
   getLocationOption,
   type LocalStoreMatch,
   type NearbyStore,
+  type StoreFilterBucket,
 } from "@/lib/local-commerce";
 import {
   recommendProductsAsync,
@@ -1660,18 +1663,21 @@ function VisionNearestStorePanel({
   onUseMyLocation: () => void;
   onFind: () => void;
 }) {
-  const googleStores = (stores ?? []).filter((s) => s.source === "google");
+  const [storeFilter, setStoreFilter] = useState<StoreFilterBucket>("all");
   const makerStores = (stores ?? []).filter((s) => s.source === "forest-buddies");
   const livePlaces =
     googleStatus === "ok" ||
     placesEngine === "hybrid" ||
     placesEngine === "google-places";
+  const filtered = filterStoresByBucket(stores ?? [], storeFilter);
   // Prefer a Google result as “closest” when Places is live
   const nearest =
-    (livePlaces ? googleStores[0] : null) ??
-    stores?.[0] ??
+    (livePlaces
+      ? filtered.find((s) => s.source === "google")
+      : null) ??
+    filtered[0] ??
     null;
-  const others = (stores ?? []).filter((s) => s.id !== nearest?.id);
+  const others = filtered.filter((s) => s.id !== nearest?.id);
   const engineLabel =
     placesEngine === "hybrid"
       ? "Forest Buddies® + Google Maps"
@@ -1707,6 +1713,9 @@ function VisionNearestStorePanel({
     makerStores.length > 0 &&
     (googleStatus === "not_configured" || googleStatus === "error");
 
+  const emptyBecauseFilter =
+    (stores?.length ?? 0) > 0 && filtered.length === 0 && storeFilter !== "all";
+
   return (
     <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-white via-emerald-50/40 to-cream p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1716,7 +1725,7 @@ function VisionNearestStorePanel({
             Nearest store for your photo
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Distance, directions, and open-now hints — {engineLabel}.
+            Hours, phone, directions, and open-now hints — {engineLabel}.
           </p>
           {photoLabels.length > 0 && (
             <p className="mt-2 text-xs text-emerald-900/80">
@@ -1843,121 +1852,40 @@ function VisionNearestStorePanel({
             </p>
           ) : null}
 
+          {(stores.length > 0 || storeFilter !== "all") && (
+            <div
+              className="-mx-0.5 flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              role="group"
+              aria-label="Filter nearby stores"
+            >
+              {STORE_FILTER_OPTIONS.map((opt) => {
+                const active = storeFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setStoreFilter(opt.id)}
+                    className={`min-h-10 shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                      active
+                        ? "border-emerald-700 bg-emerald-800 text-cream"
+                        : "border-emerald-200/90 bg-white/90 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50"
+                    }`}
+                    aria-pressed={active}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {nearest ? (
             <>
-              <div className="rounded-2xl border border-primary/20 bg-white/90 p-4 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800/70">
-                        Closest match
-                      </p>
-                      <Badge
-                        className={
-                          nearest.source === "google"
-                            ? "bg-sky-100 text-sky-950"
-                            : "bg-emerald-100 text-emerald-900"
-                        }
-                      >
-                        {nearest.source === "google"
-                          ? "Google Maps"
-                          : showDemoMakersOnly
-                            ? "Demo maker"
-                            : "Forest Buddies®"}
-                      </Badge>
-                    </div>
-                    <h3 className="font-heading text-xl font-semibold text-primary">
-                      {nearest.name}
-                    </h3>
-                    <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-                      <span className="inline-flex items-center gap-1 font-medium text-emerald-900">
-                        <MapPin className="size-3.5" />
-                        {formatDistance(nearest.distanceMi, country)} away
-                      </span>
-                      <span>· {nearest.city}</span>
-                      {nearest.openNow === true && (
-                        <span className="font-medium text-emerald-800">
-                          · Open now
-                        </span>
-                      )}
-                      {nearest.openNow === false && <span>· Closed now</span>}
-                      {nearest.rating != null && (
-                        <span>· {nearest.rating.toFixed(1)}★</span>
-                      )}
-                    </p>
-                    {nearest.address && (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {nearest.address}
-                      </p>
-                    )}
-                  </div>
-                  <Badge className="bg-emerald-100 text-emerald-900 tabular-nums">
-                    {formatDistance(nearest.distanceMi, country)}
-                  </Badge>
-                </div>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {nearest.blurb}
-                </p>
-                <p className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-sm text-emerald-950">
-                  {nearest.availabilityHint}
-                  {nearest.hoursHint ? ` · ${nearest.hoursHint}` : ""}
-                </p>
-                {nearest.matchingProductNames.length > 0 && (
-                  <ul className="mt-3 space-y-1.5">
-                    {nearest.matchingProductNames.slice(0, 3).map((name) => (
-                      <li
-                        key={name}
-                        className="rounded-lg border border-border/60 bg-cream/70 px-3 py-2 text-sm font-medium text-primary"
-                      >
-                        Matches: {name}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    className="gap-1.5"
-                    nativeButton={false}
-                    render={
-                      <a
-                        href={nearest.directionsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      />
-                    }
-                  >
-                    <Navigation className="size-3.5" />
-                    Directions
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    nativeButton={false}
-                    render={
-                      <a
-                        href={nearest.mapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      />
-                    }
-                  >
-                    <ExternalLink className="size-3.5" />
-                    Open in Maps
-                  </Button>
-                  {nearest.shopSlug && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      nativeButton={false}
-                      render={<Link href={`/shop/${nearest.shopSlug}`} />}
-                    >
-                      Visit shop
-                    </Button>
-                  )}
-                </div>
-              </div>
+              <NearbyPlacesStoreCard
+                store={nearest}
+                country={country}
+                featured
+              />
 
               {others.length > 0 && (
                 <div className="space-y-2">
@@ -1965,82 +1893,62 @@ function VisionNearestStorePanel({
                     Other nearby stores
                   </p>
                   {others.map((store) => (
-                    <div
+                    <NearbyPlacesStoreCard
                       key={store.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-white/80 px-3.5 py-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-medium text-primary">{store.name}</p>
-                          <Badge variant="outline" className="text-[10px]">
-                            {store.source === "google"
-                              ? "Maps"
-                              : showDemoMakersOnly
-                                ? "Demo"
-                                : "FB"}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {store.address ? `${store.address} · ` : ""}
-                          {store.city} ·{" "}
-                          <span className="font-medium text-emerald-900">
-                            {formatDistance(store.distanceMi, country)}
-                          </span>
-                          {store.rating != null
-                            ? ` · ${store.rating.toFixed(1)}★`
-                            : ""}
-                          {store.openNow === true
-                            ? " · Open now"
-                            : store.openNow === false
-                              ? " · Closed"
-                              : ""}
-                          {store.matchingProductNames[0]
-                            ? ` · ${store.matchingProductNames[0]}`
-                            : ""}
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="gap-1 shrink-0"
-                        nativeButton={false}
-                        render={
-                          <a
-                            href={store.mapsUrl || store.directionsUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          />
-                        }
-                      >
-                        <ExternalLink className="size-3.5" />
-                        Maps
-                      </Button>
-                    </div>
+                      store={store}
+                      country={country}
+                      compact
+                    />
                   ))}
                 </div>
               )}
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-border bg-secondary/30 px-4 py-3 text-sm text-muted-foreground">
-              {showStatusBanner
-                ? "No store cards to show yet for this photo."
-                : "No stores in range for this photo yet. Widen the radius or try another city — or browse "}
-              {!showStatusBanner ? (
-                <>
-                  <Link
-                    href="/local"
-                    className="font-medium text-primary underline-offset-2 hover:underline"
-                  >
-                    Buy Local
-                  </Link>
-                  .
-                </>
+            <div
+              role="status"
+              className="rounded-xl border border-dashed border-emerald-200/80 bg-emerald-50/40 px-4 py-5 text-center sm:px-5"
+            >
+              <MapPin className="mx-auto size-5 text-emerald-800/70" />
+              <p className="mt-2 font-medium text-primary">
+                {emptyBecauseFilter
+                  ? `No ${STORE_FILTER_OPTIONS.find((o) => o.id === storeFilter)?.label.toLowerCase() ?? "matching"} stores nearby`
+                  : showStatusBanner
+                    ? "No store cards to show yet"
+                    : "No stores found in this range"}
+              </p>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                {emptyBecauseFilter
+                  ? "Try All, or another filter chip — results are guessed from place types and name keywords."
+                  : showStatusBanner
+                    ? "Adjust the city or radius after Places is available, then tap Update results."
+                    : "Widen the radius or try another city — or browse "}
+                {!showStatusBanner && !emptyBecauseFilter ? (
+                  <>
+                    <Link
+                      href="/local"
+                      className="font-medium text-primary underline-offset-2 hover:underline"
+                    >
+                      Buy Local
+                    </Link>
+                    .
+                  </>
+                ) : null}
+              </p>
+              {emptyBecauseFilter ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-3 min-h-10"
+                  onClick={() => setStoreFilter("all")}
+                >
+                  Show all stores
+                </Button>
               ) : null}
             </div>
           )}
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             {livePlaces
-              ? "Google results show live Maps data; product shelf status is not verified."
+              ? "Google results show live Maps data (hours/phone when available); product shelf status is not verified. Filters use place types and name keywords."
               : googleStatus === "not_configured"
                 ? "Live nearby stores need GOOGLE_MAPS_API_KEY with Places API (New) enabled on Vercel."
                 : googleStatus === "error"

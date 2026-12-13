@@ -60,6 +60,11 @@ export function friendlyPlacesStatusMessage(
   }
 }
 
+type PlacesOpeningHours = {
+  openNow?: boolean;
+  weekdayDescriptions?: string[];
+};
+
 type PlacesApiPlace = {
   id?: string;
   displayName?: { text?: string };
@@ -67,11 +72,14 @@ type PlacesApiPlace = {
   location?: { latitude?: number; longitude?: number };
   rating?: number;
   userRatingCount?: number;
-  regularOpeningHours?: { openNow?: boolean };
-  currentOpeningHours?: { openNow?: boolean };
+  regularOpeningHours?: PlacesOpeningHours;
+  currentOpeningHours?: PlacesOpeningHours;
   types?: string[];
   websiteUri?: string;
   googleMapsUri?: string;
+  /** Enterprise SKU — already billed via hours/rating/website on Text Search */
+  nationalPhoneNumber?: string;
+  internationalPhoneNumber?: string;
 };
 
 function placeTypesForCategory(categoryHint?: string | null): string[] {
@@ -120,6 +128,30 @@ function toNearbyStore(
     place.googleMapsUri ||
     googleMapsSearchUrl(address ? `${name} ${address}` : name);
 
+  const weeklyHours =
+    place.regularOpeningHours?.weekdayDescriptions?.filter(
+      (line): line is string => Boolean(line?.trim())
+    ) ??
+    place.currentOpeningHours?.weekdayDescriptions?.filter(
+      (line): line is string => Boolean(line?.trim())
+    ) ??
+    undefined;
+
+  const phone =
+    place.nationalPhoneNumber?.trim() ||
+    place.internationalPhoneNumber?.trim() ||
+    undefined;
+
+  const todayHint = (() => {
+    if (!weeklyHours?.length) return undefined;
+    const day = new Date().toLocaleDateString("en-US", { weekday: "long" });
+    return (
+      weeklyHours.find((line) =>
+        line.toLowerCase().startsWith(day.toLowerCase())
+      ) ?? weeklyHours[0]
+    );
+  })();
+
   return {
     id: `google-${placeId}`,
     name,
@@ -137,6 +169,10 @@ function toNearbyStore(
       place.regularOpeningHours?.openNow ??
       null,
     rating: place.rating,
+    hoursHint: todayHint,
+    weeklyHours: weeklyHours?.length ? weeklyHours : undefined,
+    phoneNumber: phone,
+    placeTypes: place.types?.length ? place.types : undefined,
     availabilityHint: availabilityFromPlace(place),
     matchingProductNames: [],
     placeId,
@@ -177,6 +213,15 @@ async function placesPost(
   return Array.isArray(data.places) ? data.places : [];
 }
 
+/**
+ * Field mask for Text/Nearby Search (New).
+ *
+ * Billing: hours, rating, website, and phone are Enterprise SKU fields.
+ * We already request hours/rating/website, so adding nationalPhoneNumber does
+ * not raise the SKU further. Request only what the UI needs — never `*`.
+ *
+ * @see https://developers.google.com/maps/documentation/places/web-service/data-fields
+ */
 const FIELD_MASK = [
   "places.id",
   "places.displayName",
@@ -189,6 +234,7 @@ const FIELD_MASK = [
   "places.types",
   "places.googleMapsUri",
   "places.websiteUri",
+  "places.nationalPhoneNumber",
 ].join(",");
 
 /**

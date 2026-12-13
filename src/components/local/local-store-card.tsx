@@ -1,6 +1,15 @@
 "use client";
 
-import { ExternalLink, Globe, MapPin, Navigation, Store } from "lucide-react";
+import {
+  ChevronDown,
+  ExternalLink,
+  Globe,
+  MapPin,
+  Navigation,
+  Phone,
+  Store,
+} from "lucide-react";
+import { useState } from "react";
 
 import { LocalFavouriteButton } from "@/components/local/local-favourite-button";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +25,9 @@ import {
 import {
   checkInStoreUrl,
   formatDistance,
+  formatStoreHoursHint,
   inferNearbyStoreType,
+  storePhoneHref,
   visitWebsiteUrl,
   type DistanceUnit,
   type LocationCountry,
@@ -47,10 +58,13 @@ export function LocalStoreCard({
   highlighted = false,
   onToggleFavourite,
 }: LocalStoreCardProps) {
+  const [hoursOpen, setHoursOpen] = useState(false);
   const storeType = inferNearbyStoreType(store);
   const distance = formatDistance(store.distanceMi, unit ?? country);
   const checkInUrl = checkInStoreUrl(store);
   const websiteUrl = visitWebsiteUrl(store);
+  const phoneHref = storePhoneHref(store.phoneNumber);
+  const hoursLine = formatStoreHoursHint(store.weeklyHours, store.hoursHint);
 
   return (
     <Card
@@ -121,9 +135,14 @@ export function LocalStoreCard({
         <p className="text-sm leading-relaxed text-foreground/85">
           {store.blurb}
         </p>
-        {store.hoursHint ? (
+        {store.matchReason ? (
+          <p className="rounded-lg border border-sky-100 bg-sky-50/80 px-3 py-2 text-xs leading-relaxed text-sky-950">
+            {store.matchReason}
+          </p>
+        ) : null}
+        {hoursLine ? (
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Hours (approx.): {store.hoursHint}
+            Hours: {hoursLine}
             {store.openNow === true
               ? " · listed as open now"
               : store.openNow === false
@@ -138,6 +157,31 @@ export function LocalStoreCard({
           <p className="text-xs leading-relaxed text-muted-foreground">
             May be closed now — check their site
           </p>
+        ) : null}
+        {store.weeklyHours && store.weeklyHours.length > 1 ? (
+          <div>
+            <button
+              type="button"
+              className="inline-flex min-h-9 items-center gap-1 text-xs font-medium text-emerald-900 underline-offset-2 hover:underline"
+              aria-expanded={hoursOpen}
+              onClick={() => setHoursOpen((v) => !v)}
+            >
+              Weekly hours
+              <ChevronDown
+                className={cn(
+                  "size-3.5 transition-transform",
+                  hoursOpen && "rotate-180"
+                )}
+              />
+            </button>
+            {hoursOpen ? (
+              <ul className="mt-1.5 space-y-0.5 rounded-lg border border-border/60 bg-cream/60 px-3 py-2 text-xs text-muted-foreground">
+                {store.weeklyHours.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         ) : null}
       </CardContent>
       <CardFooter className="flex flex-col gap-2 border-t-0 bg-transparent px-4 pt-0 sm:px-6">
@@ -172,6 +216,17 @@ export function LocalStoreCard({
             Directions
           </Button>
         </div>
+        {phoneHref && store.phoneNumber ? (
+          <Button
+            variant="outline"
+            className="h-11 w-full gap-2 text-emerald-950 sm:h-8"
+            nativeButton={false}
+            render={<a href={phoneHref} />}
+          >
+            <Phone className="size-3.5" />
+            {store.phoneNumber}
+          </Button>
+        ) : null}
         {websiteUrl && (
           <Button
             variant="ghost"
