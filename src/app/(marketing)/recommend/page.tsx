@@ -5,7 +5,7 @@ import {
   Ear,
   ImagePlus,
   Keyboard,
-  Leaf,
+  Loader2,
   MapPin,
   MessageSquareText,
   Mic,
@@ -20,20 +20,27 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
 import {
   AskLeafyExamples,
   type AskLeafyExample,
 } from "@/components/recommend/ask-leafy-examples";
+import { AskLeafyHowItWorks } from "@/components/recommend/ask-leafy-how-it-works";
+import {
+  AskLeafyLoadingPanel,
+  VISION_PROGRESS_STAGES,
+  type VisionProgressStage,
+} from "@/components/recommend/ask-leafy-loading";
 import {
   AskLeafyDisclaimer,
   AskLeafyNextSteps,
 } from "@/components/recommend/ask-leafy-next-steps";
 import { AskLeafyResultCards } from "@/components/recommend/ask-leafy-result-cards";
 import { AskLeafySectionNav } from "@/components/recommend/ask-leafy-section-nav";
+import { AskLeafyShareButton } from "@/components/recommend/ask-leafy-share-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PartnerOutboundButton } from "@/components/affiliate/PartnerOutboundButton";
@@ -50,6 +57,7 @@ import {
   mapVisionToLocalCategories,
   rankNearbyStoresForEco,
 } from "@/lib/ask-leafy-local-bridge";
+import { parseAskLeafyQuestionParam } from "@/lib/ask-leafy-share";
 import {
   VOICE_COMMAND_HINTS,
   buildLeafySpeechScript,
@@ -113,15 +121,32 @@ function smoothScrollBehavior(): ScrollBehavior {
 type AskMode = "text" | "vision";
 
 export default function RecommendPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-5xl px-4 py-14 text-muted-foreground">
+          Loading Ask Leafy…
+        </div>
+      }
+    >
+      <RecommendPageInner />
+    </Suspense>
+  );
+}
+
+function RecommendPageInner() {
   const { addToCart } = useCart();
   const { showSuccess } = useAppToast();
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const fileRef = useRef<HTMLInputElement>(null);
   const queryRef = useRef<HTMLTextAreaElement>(null);
   const photoFileRef = useRef<File | null>(null);
   const resultsSectionRef = useRef<HTMLDivElement>(null);
+  const loadingSectionRef = useRef<HTMLDivElement>(null);
   const voiceDetailsRef = useRef<HTMLDetailsElement>(null);
+  const visionProgressTimersRef = useRef<number[]>([]);
 
   const [mode, setMode] = useState<AskMode>("text");
   const [query, setQuery] = useState("");
@@ -134,6 +159,8 @@ export default function RecommendPage() {
   const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
   const [interimHeard, setInterimHeard] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [visionProgress, setVisionProgress] =
+    useState<VisionProgressStage | null>(null);
   const [result, setResult] = useState<RecommendResult | null>(null);
   const [vision, setVision] = useState<VisionResult | null>(null);
   const [addedId, setAddedId] = useState<string | null>(null);
@@ -224,8 +251,19 @@ export default function RecommendPage() {
       if (queryHighlightTimerRef.current != null) {
         window.clearTimeout(queryHighlightTimerRef.current);
       }
+      for (const id of visionProgressTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      visionProgressTimersRef.current = [];
     };
   }, []);
+
+  // Hydrate question from ?q= share links (never photo or private data)
+  useEffect(() => {
+    const fromShare = parseAskLeafyQuestionParam(searchParams.get("q"));
+    if (!fromShare) return;
+    setQuery((prev) => (prev.trim() ? prev : fromShare));
+  }, [searchParams]);
 
   useEffect(() => {
     if (
@@ -660,7 +698,34 @@ export default function RecommendPage() {
     }
   }
 
+  function clearVisionProgressTimers() {
+    for (const id of visionProgressTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    visionProgressTimersRef.current = [];
+  }
+
+  function startVisionProgress() {
+    clearVisionProgressTimers();
+    setVisionProgress(VISION_PROGRESS_STAGES[0]);
+    // Staged copy while the request runs — keep short so late stages still show
+    const t1 = window.setTimeout(() => {
+      setVisionProgress(VISION_PROGRESS_STAGES[1]);
+    }, 450);
+    const t2 = window.setTimeout(() => {
+      setVisionProgress(VISION_PROGRESS_STAGES[2]);
+    }, 1400);
+    visionProgressTimersRef.current = [t1, t2];
+  }
+
+  /**
+   * Remove uploaded photo and photo-derived results/nearby.
+   * Keeps the typed question + budget. Resets the file input so the same
+   * file can be chosen again.
+   */
   function clearPhoto() {
+    clearVisionProgressTimers();
+    setVisionProgress(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setFileName(null);
@@ -668,9 +733,16 @@ export default function RecommendPage() {
     photoFileRef.current = null;
     setVision(null);
     setVisionError(null);
+    setVisionNote("");
     setLocalMatches(null);
     setNearbyStores(null);
     setShowLocal(false);
+    setGeoOverride(null);
+    setPlacesGoogleMessage(null);
+    if (mode === "vision") {
+      setMode("text");
+    }
+    // Critical: allow re-selecting the same file via change event
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -711,6 +783,7 @@ export default function RecommendPage() {
 
     setMode("vision");
     setThinking(true);
+    startVisionProgress();
     setResult(null);
     setVoiceError(null);
     setVisionError(null);
@@ -727,6 +800,14 @@ export default function RecommendPage() {
       }
     }
 
+    // Scroll to loading panel so skeletons are in view (no layout jump later)
+    window.requestAnimationFrame(() => {
+      loadingSectionRef.current?.scrollIntoView({
+        behavior: smoothScrollBehavior(),
+        block: "start",
+      });
+    });
+
     const note = (overrideNote ?? visionNote).trim() || undefined;
     try {
       const out = await classifyPhotoAsync({
@@ -736,8 +817,11 @@ export default function RecommendPage() {
         note,
         limit: 4,
       });
+      clearVisionProgressTimers();
+      setVisionProgress(VISION_PROGRESS_STAGES[2]);
       setVision(out);
       setThinking(false);
+      setVisionProgress(null);
       scrollToResults();
       if (autoSpeak) {
         window.setTimeout(() => speakLeafyReply(null, out), 400);
@@ -747,6 +831,8 @@ export default function RecommendPage() {
         err instanceof Error && err.message.trim()
           ? err.message.trim()
           : "Photo matching failed. Please try again.";
+      clearVisionProgressTimers();
+      setVisionProgress(null);
       setVision(null);
       setVisionError(message);
       setThinking(false);
@@ -907,7 +993,7 @@ export default function RecommendPage() {
         showNearby={showNearbySection}
       />
 
-      <div className="relative mx-auto max-w-5xl px-4 py-7 pb-[max(5.5rem,calc(env(safe-area-inset-bottom)+4.5rem))] sm:px-6 sm:py-12 sm:pb-14">
+      <div className="relative mx-auto max-w-5xl px-4 py-7 pb-[max(4.75rem,calc(env(safe-area-inset-bottom)+3.75rem))] sm:px-6 sm:py-12 sm:pb-14">
         <header className="max-w-3xl">
           <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
             <MarketplaceBrandBadge />
@@ -1099,9 +1185,14 @@ export default function RecommendPage() {
               </div>
 
               <div className="flex-1">
-                <p className="mb-1 block text-sm font-semibold text-emerald-950">
-                  Product photo
-                </p>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <p className="block text-sm font-semibold text-emerald-950">
+                    Product photo
+                  </p>
+                </div>
+                <div className="mb-2">
+                  <AskLeafyHowItWorks />
+                </div>
                 <input
                   ref={fileRef}
                   type="file"
@@ -1111,26 +1202,36 @@ export default function RecommendPage() {
                   onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
                 />
                 {previewUrl ? (
-                  <div className="relative overflow-hidden rounded-2xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={previewUrl}
-                      alt="Upload preview"
-                      className="max-h-52 w-full object-contain sm:max-h-48"
-                    />
-                    <button
-                      type="button"
-                      onClick={clearPhoto}
-                      className="absolute top-2 right-2 flex size-11 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
-                      aria-label="Remove photo"
-                    >
-                      <X className="size-4" />
-                    </button>
-                    {fileName && (
-                      <p className="border-t border-border/60 bg-cream/80 px-3 py-2 text-xs text-muted-foreground">
-                        {fileName} · ready to match
+                  <div className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
+                    <div className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={previewUrl}
+                        alt="Upload preview"
+                        className="max-h-52 w-full object-contain sm:max-h-48"
+                      />
+                      <button
+                        type="button"
+                        onClick={clearPhoto}
+                        className="absolute top-2 right-2 flex size-11 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
+                        aria-label="Remove photo"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-cream/80 px-3 py-2">
+                      <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                        {fileName ? `${fileName} · ready to match` : "Ready to match"}
                       </p>
-                    )}
+                      <button
+                        type="button"
+                        onClick={clearPhoto}
+                        className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-200/90 bg-white px-3 text-xs font-semibold text-emerald-950 shadow-xs hover:bg-emerald-50"
+                      >
+                        <X className="size-3.5" aria-hidden />
+                        Remove photo
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <button
@@ -1148,9 +1249,18 @@ export default function RecommendPage() {
                   </button>
                 )}
                 {!previewUrl && fileName && (
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    Demo cue: <span className="font-medium">{fileName}</span>
-                  </p>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm text-muted-foreground">
+                      Demo cue: <span className="font-medium">{fileName}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={clearPhoto}
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-200/90 bg-white px-3 text-xs font-semibold text-emerald-950 shadow-xs hover:bg-emerald-50"
+                    >
+                      Start over
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1196,11 +1306,19 @@ export default function RecommendPage() {
                   size="lg"
                   className="h-12 min-h-12 w-full flex-1 gap-2 rounded-2xl bg-emerald-800 text-base font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-12 sm:min-h-12 sm:text-lg"
                   disabled={thinking || (!fileName && !previewUrl)}
+                  aria-busy={thinking && mode === "vision"}
                   onClick={() => void runVision()}
                 >
-                  <Camera className="size-5" />
+                  {thinking && mode === "vision" ? (
+                    <Loader2
+                      className="size-5 animate-spin motion-reduce:animate-none"
+                      aria-hidden
+                    />
+                  ) : (
+                    <Camera className="size-5" />
+                  )}
                   {thinking && mode === "vision"
-                    ? "Leafy is looking…"
+                    ? visionProgress ?? "Leafy is looking…"
                     : "Match photo"}
                 </Button>
               </div>
@@ -1393,20 +1511,15 @@ export default function RecommendPage() {
         </section>
 
         {thinking && (
-          <div className="mt-8 scroll-mt-24 animate-fb-fade-up rounded-2xl border border-dashed border-emerald-300 bg-emerald-50/50 px-5 py-6 text-center">
-            <Leaf className="mx-auto size-8 animate-fb-float text-primary" />
-            <p className="font-heading mt-3 text-lg font-semibold text-primary">
-              {mode === "vision"
-                ? "Leafy is peering through the leaves…"
-                : "Scanning the canopy…"}
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {mode === "vision"
-                ? visionReady === "grok"
-                  ? "Grok Vision → eco twins from the marketplace"
-                  : "Matching shapes & vibes to Forest Buddies® finds"
-                : "Matching budget, occasion, and eco scores"}
-            </p>
+          <div
+            ref={loadingSectionRef}
+            className="mt-8 animate-fb-fade-up motion-reduce:animate-none"
+          >
+            <AskLeafyLoadingPanel
+              mode={mode}
+              progressLabel={mode === "vision" ? visionProgress : null}
+              visionEngine={visionReady}
+            />
           </div>
         )}
 
@@ -1416,13 +1529,36 @@ export default function RecommendPage() {
             id="ask-leafy-results"
             className="mt-6 space-y-5 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-5 sm:mt-7 sm:space-y-6 sm:pt-6"
           >
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                Results
-              </p>
-              <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
-                Matches for your photo
-              </h2>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                  Results
+                </p>
+                <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+                  Matches for your photo
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {(previewUrl || fileName) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-sm"
+                    onClick={clearPhoto}
+                  >
+                    <X className="size-3.5" aria-hidden />
+                    Start over
+                  </Button>
+                )}
+                <AskLeafyShareButton
+                  question={
+                    visionNote.trim() ||
+                    vision.labels.map((l) => l.label).slice(0, 3).join(", ") ||
+                    query
+                  }
+                  matchCount={vision.picks.length}
+                />
+              </div>
             </div>
 
             {/* Summary */}
@@ -1738,13 +1874,19 @@ export default function RecommendPage() {
             id="ask-leafy-results"
             className="mt-6 space-y-5 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-5 sm:mt-7 sm:space-y-6 sm:pt-6"
           >
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                Results
-              </p>
-              <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
-                Leafy’s picks for you
-              </h2>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                  Results
+                </p>
+                <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+                  Leafy’s picks for you
+                </h2>
+              </div>
+              <AskLeafyShareButton
+                question={query}
+                matchCount={result.picks.length}
+              />
             </div>
 
             {/* Summary */}

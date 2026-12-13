@@ -7,6 +7,10 @@ import { useEffect, useState } from "react";
 
 import { isRenderableProductImageUrl } from "@/components/marketplace/marketplace-product-image";
 import { Button } from "@/components/ui/button";
+import {
+  formatEcoBadge,
+  formatMatchBadge,
+} from "@/lib/ask-leafy-badges";
 import type { ProductRecommendation } from "@/lib/recommendation-agent";
 import type { Product } from "@/types";
 
@@ -14,19 +18,11 @@ export function productDetailsHref(product: Product): string {
   return `/marketplace?product=${encodeURIComponent(product.id)}`;
 }
 
-function formatEcoBadge(score: number | null | undefined): string {
-  if (typeof score === "number" && Number.isFinite(score)) {
-    return `Eco ${Math.round(score)}`;
-  }
-  return "Eco —";
-}
+export { formatEcoBadge, formatMatchBadge };
 
-function formatMatchBadge(score: number | null | undefined): string {
-  if (typeof score === "number" && Number.isFinite(score)) {
-    return `${Math.round(score)}% match`;
-  }
-  return "—% match";
-}
+/** Fixed-size badge chrome so every card lines up the same. */
+const BADGE_CLASS =
+  "inline-flex h-8 min-w-[5.5rem] items-center justify-center rounded-full px-2.5 text-xs font-bold tabular-nums tracking-tight shadow-sm sm:h-9 sm:min-w-[6.25rem] sm:text-sm";
 
 function ResultCardImage({
   imageUrl,
@@ -134,13 +130,13 @@ export function AskLeafyResultCards({
               />
               <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap gap-1.5">
                 <span
-                  className="inline-flex min-h-8 items-center rounded-full bg-cream/95 px-2.5 text-xs font-semibold tabular-nums text-emerald-950 shadow-sm ring-1 ring-emerald-900/10 sm:text-[0.8125rem]"
+                  className={`${BADGE_CLASS} bg-cream/95 text-emerald-950 ring-1 ring-emerald-900/15`}
                   title="Eco / sustainability score"
                 >
                   {formatEcoBadge(pick.product.sustainabilityScore)}
                 </span>
                 <span
-                  className="inline-flex min-h-8 items-center rounded-full bg-emerald-800/95 px-2.5 text-xs font-semibold tabular-nums text-cream shadow-sm sm:text-[0.8125rem]"
+                  className={`${BADGE_CLASS} bg-emerald-800 text-cream`}
                   title="Match percentage"
                 >
                   {formatMatchBadge(pick.score)}

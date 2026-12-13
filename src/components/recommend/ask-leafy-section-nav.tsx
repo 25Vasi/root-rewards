@@ -1,7 +1,14 @@
 "use client";
 
-import { ArrowUp, MapPin, MessageSquareText, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  ArrowUp,
+  List,
+  MapPin,
+  MessageSquareText,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 export type AskLeafySectionId = "ask" | "results" | "nearby";
 
@@ -49,7 +56,8 @@ function scrollToTop() {
 
 /**
  * Compact floating section jump links for Ask Leafy.
- * Mobile: bottom bar (clears safe-area + SupportChat). Desktop: right rail.
+ * Mobile: collapsed FAB (left, clears SupportChat + safe-area) that expands.
+ * Desktop: right rail.
  *
  * Active highlighting uses IntersectionObserver against a thin band near the
  * top of the viewport, then picks the deepest matching section in document
@@ -65,6 +73,9 @@ export function AskLeafySectionNav({
 }) {
   const [active, setActive] = useState<AskLeafySectionId>("ask");
   const [showBackTop, setShowBackTop] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const panelId = useId();
+  const rootRef = useRef<HTMLElement>(null);
 
   const sections: AskLeafySectionId[] = [
     "ask",
@@ -125,44 +136,119 @@ export function AskLeafySectionNav({
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMobileOpen(false);
+    }
+    function onPointer(e: MouseEvent | TouchEvent) {
+      const root = rootRef.current;
+      if (!root) return;
+      const target = e.target as Node | null;
+      if (target && !root.contains(target)) setMobileOpen(false);
+    }
+
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    window.addEventListener("touchstart", onPointer, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("touchstart", onPointer);
+    };
+  }, [mobileOpen]);
+
+  // Collapse when section set shrinks (e.g. results cleared)
+  useEffect(() => {
+    if (!showResults && !showNearby) setMobileOpen(false);
+  }, [showResults, showNearby]);
+
+  function jump(href: string) {
+    scrollToId(href);
+    setMobileOpen(false);
+  }
+
+  const links = (
+    <>
+      {sections.map((id) => {
+        const meta = SECTION_META[id];
+        const Icon = meta.icon;
+        const isActive = active === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => jump(meta.href)}
+            aria-current={isActive ? "true" : undefined}
+            className={`inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors sm:min-h-10 sm:w-full sm:justify-start sm:px-3 motion-reduce:transition-none ${
+              isActive
+                ? "bg-emerald-800 text-cream"
+                : "text-emerald-950 hover:bg-emerald-100/80"
+            }`}
+          >
+            <Icon className="size-3.5 shrink-0" aria-hidden />
+            <span>{meta.label}</span>
+          </button>
+        );
+      })}
+      {showBackTop ? (
+        <button
+          type="button"
+          onClick={() => {
+            scrollToTop();
+            setMobileOpen(false);
+          }}
+          className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-emerald-950 transition-colors hover:bg-emerald-100/80 sm:min-h-10 sm:w-full sm:justify-start sm:border-t sm:border-emerald-200/70 sm:px-3 sm:pt-2 motion-reduce:transition-none"
+          aria-label="Back to top"
+        >
+          <ArrowUp className="size-3.5 shrink-0" aria-hidden />
+          <span>Top</span>
+        </button>
+      ) : null}
+    </>
+  );
+
   return (
     <nav
+      ref={rootRef}
       aria-label="Ask Leafy sections"
-      className="pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 max-sm:bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:pb-0 sm:inset-x-auto sm:right-[max(0.75rem,env(safe-area-inset-right))] sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 sm:justify-end sm:px-0"
+      className="pointer-events-none fixed z-40 max-sm:bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:left-[max(0.75rem,env(safe-area-inset-left))] sm:inset-x-auto sm:right-[max(0.75rem,env(safe-area-inset-right))] sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2"
     >
-      <div className="pointer-events-auto flex max-w-[calc(100vw-5.5rem)] items-center gap-1 rounded-2xl border border-emerald-200/90 bg-cream/95 p-1 shadow-[0_8px_28px_rgba(27,67,50,0.12)] backdrop-blur-md sm:max-w-none sm:flex-col sm:gap-1.5 sm:p-1.5 max-sm:mr-[4.25rem]">
-        {sections.map((id) => {
-          const meta = SECTION_META[id];
-          const Icon = meta.icon;
-          const isActive = active === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => scrollToId(meta.href)}
-              aria-current={isActive ? "true" : undefined}
-              className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors sm:min-h-10 sm:w-full sm:justify-start sm:px-3 motion-reduce:transition-none ${
-                isActive
-                  ? "bg-emerald-800 text-cream"
-                  : "text-emerald-950 hover:bg-emerald-100/80"
-              }`}
-            >
-              <Icon className="size-3.5 shrink-0" aria-hidden />
-              <span>{meta.label}</span>
-            </button>
-          );
-        })}
-        {showBackTop ? (
-          <button
-            type="button"
-            onClick={scrollToTop}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-emerald-950 transition-colors hover:bg-emerald-100/80 sm:min-h-10 sm:w-full sm:justify-start sm:border-t sm:border-emerald-200/70 sm:px-3 sm:pt-2 motion-reduce:transition-none"
-            aria-label="Back to top"
-          >
-            <ArrowUp className="size-3.5 shrink-0" aria-hidden />
-            <span>Top</span>
-          </button>
-        ) : null}
+      {/* Desktop rail */}
+      <div className="pointer-events-auto hidden sm:flex sm:flex-col sm:gap-1.5 sm:rounded-2xl sm:border sm:border-emerald-200/90 sm:bg-cream/95 sm:p-1.5 sm:shadow-[0_8px_28px_rgba(27,67,50,0.12)] sm:backdrop-blur-md">
+        {links}
+      </div>
+
+      {/* Mobile: collapsed control that expands upward, clear of SupportChat (right) */}
+      <div className="pointer-events-auto flex flex-col items-start gap-1.5 sm:hidden">
+        <div
+          id={panelId}
+          hidden={!mobileOpen}
+          className={`flex flex-col gap-1 rounded-2xl border border-emerald-200/90 bg-cream/95 p-1 shadow-[0_8px_28px_rgba(27,67,50,0.14)] backdrop-blur-md motion-safe:origin-bottom-left motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-reduce:transition-none ${
+            mobileOpen
+              ? "pointer-events-auto opacity-100 motion-safe:scale-100"
+              : "pointer-events-none opacity-0 motion-safe:scale-95"
+          }`}
+        >
+          {links}
+        </div>
+        <button
+          type="button"
+          aria-expanded={mobileOpen}
+          aria-controls={panelId}
+          aria-label={
+            mobileOpen ? "Close section navigation" : "Open section navigation"
+          }
+          onClick={() => setMobileOpen((open) => !open)}
+          className="inline-flex size-11 items-center justify-center rounded-full border border-emerald-200/90 bg-cream/95 text-emerald-950 shadow-[0_6px_20px_rgba(27,67,50,0.14)] backdrop-blur-md transition-colors hover:bg-emerald-100/80 motion-reduce:transition-none"
+        >
+          {mobileOpen ? (
+            <X className="size-4" aria-hidden />
+          ) : (
+            <List className="size-4" aria-hidden />
+          )}
+        </button>
       </div>
     </nav>
   );
