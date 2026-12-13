@@ -7,10 +7,12 @@
 
 import { PART_KIND_OPTIONS, type PartKind } from "@/lib/leafy-parts";
 import { isPartKind, type PartsVisionSuccess } from "@/lib/leafy-parts-vision";
-import { isGrokVisionConfigured } from "@/lib/vision/grok";
+import {
+  isGrokVisionConfigured,
+  resolveXaiVisionModel,
+} from "@/lib/vision/grok";
 
 const XAI_RESPONSES_URL = "https://api.x.ai/v1/responses";
-const DEFAULT_MODEL = "grok-4.5";
 
 export { isGrokVisionConfigured };
 
@@ -121,7 +123,7 @@ export async function identifyAutoPartWithGrokVision(input: {
     throw new Error("XAI_API_KEY is not configured");
   }
 
-  const model = process.env.XAI_VISION_MODEL?.trim() || DEFAULT_MODEL;
+  const model = resolveXaiVisionModel();
   const kindList = PART_KIND_OPTIONS.map((o) => `${o.id} (${o.label})`).join(
     ", "
   );

@@ -11,10 +11,39 @@ import type {
 } from "@/lib/vision/types";
 
 const XAI_RESPONSES_URL = "https://api.x.ai/v1/responses";
-const DEFAULT_MODEL = "grok-4.5";
+
+/**
+ * Default vision-capable xAI model for Ask Leafy photo matching.
+ * Prefer `grok-4.7` (text + image input) per current xAI docs:
+ * https://docs.x.ai/docs/models — override with `XAI_VISION_MODEL`.
+ */
+export const DEFAULT_XAI_VISION_MODEL = "grok-4.7";
 
 export function isGrokVisionConfigured(): boolean {
   return Boolean(process.env.XAI_API_KEY?.trim());
+}
+
+/** Model id sent to xAI (`XAI_VISION_MODEL` or {@link DEFAULT_XAI_VISION_MODEL}). */
+export function resolveXaiVisionModel(): string {
+  return process.env.XAI_VISION_MODEL?.trim() || DEFAULT_XAI_VISION_MODEL;
+}
+
+/** Map raw upstream failures to a short shopper-facing message (never includes secrets). */
+export function friendlyVisionErrorMessage(raw: string): string {
+  const text = raw.trim();
+  if (/does not exist|model_not_found|invalid.?model/i.test(text)) {
+    return "Leafy’s vision model is unavailable right now. Please try again later, or ask with a typed question.";
+  }
+  if (/429|rate.?limit|too many/i.test(text)) {
+    return "Leafy’s vision eyes need a short rest. Please wait a moment and try again.";
+  }
+  if (/401|403|unauthorized|forbidden|invalid.?api.?key/i.test(text)) {
+    return "Live photo matching is temporarily unavailable. Please try a typed question, or try again later.";
+  }
+  if (/timeout|ETIMEDOUT|fetch failed|network/i.test(text)) {
+    return "Couldn’t reach Leafy’s vision service. Check your connection and try again.";
+  }
+  return "Photo matching failed. Please try again, or ask Leafy with a typed question instead.";
 }
 
 function extractOutputText(payload: unknown): string {
@@ -212,7 +241,7 @@ export async function analyzeWithGrokVision(input: {
 
   const limit = input.limit ?? 4;
   const catalog = catalogForVisionPrompt(36);
-  const model = process.env.XAI_VISION_MODEL?.trim() || DEFAULT_MODEL;
+  const model = resolveXaiVisionModel();
   const noteLine = input.note?.trim()
     ? `Shopper hint: ${input.note.trim().slice(0, 120)}`
     : "No extra hint from the shopper.";
