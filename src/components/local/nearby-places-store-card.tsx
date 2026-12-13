@@ -12,6 +12,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
+import { LocalFavouriteButton } from "@/components/local/local-favourite-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,6 +35,10 @@ type NearbyPlacesStoreCardProps = {
   featured?: boolean;
   /** Compact row for “other nearby” lists */
   compact?: boolean;
+  /** Eco ranking elevated this zero-waste / independent pick */
+  zeroWastePick?: boolean;
+  saved?: boolean;
+  onToggleFavourite?: () => void;
   className?: string;
 };
 
@@ -47,6 +52,9 @@ export function NearbyPlacesStoreCard({
   unit,
   featured = false,
   compact = false,
+  zeroWastePick = false,
+  saved = false,
+  onToggleFavourite,
   className,
 }: NearbyPlacesStoreCardProps) {
   const [hoursOpen, setHoursOpen] = useState(false);
@@ -63,12 +71,16 @@ export function NearbyPlacesStoreCard({
         : store.source === "forest-buddies"
           ? "Local maker"
           : "Store";
+  const favouriteLabel = saved
+    ? `Remove ${store.name} from Buy Local favourites`
+    : `Save ${store.name} to Buy Local favourites`;
 
   if (compact) {
     return (
       <div
         className={cn(
           "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-white/80 px-3.5 py-3",
+          zeroWastePick && "border-emerald-300/90 bg-emerald-50/50",
           className
         )}
       >
@@ -78,6 +90,16 @@ export function NearbyPlacesStoreCard({
             <Badge variant="outline" className="text-[10px]">
               {store.source === "google" ? "Maps" : "FB"}
             </Badge>
+            {zeroWastePick ? (
+              <Badge className="bg-emerald-800 text-[10px] font-semibold text-cream">
+                Zero-waste pick
+              </Badge>
+            ) : null}
+            {saved ? (
+              <Badge className="bg-rose-100 text-[10px] font-medium text-rose-800">
+                Saved
+              </Badge>
+            ) : null}
           </div>
           <p className="text-xs text-muted-foreground">
             {store.address ? `${store.address} · ` : ""}
@@ -94,22 +116,32 @@ export function NearbyPlacesStoreCard({
             <p className="mt-1 text-xs text-emerald-900/85">{store.matchReason}</p>
           ) : null}
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="gap-1 shrink-0"
-          nativeButton={false}
-          render={
-            <a
-              href={store.mapsUrl || store.directionsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onToggleFavourite ? (
+            <LocalFavouriteButton
+              saved={saved}
+              onToggle={onToggleFavourite}
+              label={favouriteLabel}
+              className="size-9 sm:size-9"
             />
-          }
-        >
-          <ExternalLink className="size-3.5" />
-          Maps
-        </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="gap-1 shrink-0"
+            nativeButton={false}
+            render={
+              <a
+                href={store.mapsUrl || store.directionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              />
+            }
+          >
+            <ExternalLink className="size-3.5" />
+            Maps
+          </Button>
+        </div>
       </div>
     );
   }
@@ -119,6 +151,7 @@ export function NearbyPlacesStoreCard({
       className={cn(
         "rounded-2xl border border-primary/20 bg-white/90 p-4 shadow-sm",
         featured && "ring-1 ring-emerald-200/80",
+        zeroWastePick && "border-emerald-400/80 bg-emerald-50/40 ring-1 ring-emerald-300/70",
         className
       )}
     >
@@ -129,6 +162,11 @@ export function NearbyPlacesStoreCard({
               <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800/70">
                 Closest match
               </p>
+            ) : null}
+            {zeroWastePick ? (
+              <Badge className="bg-emerald-800 font-semibold text-cream">
+                Zero-waste pick
+              </Badge>
             ) : null}
             <Badge
               className={
@@ -146,6 +184,11 @@ export function NearbyPlacesStoreCard({
               <Store className="size-3" />
               {bucketLabel}
             </Badge>
+            {saved ? (
+              <Badge className="bg-rose-100 text-[11px] font-medium text-rose-800">
+                Saved
+              </Badge>
+            ) : null}
           </div>
           <h3 className="font-heading mt-1 text-xl font-semibold text-primary">
             {store.name}
@@ -168,9 +211,18 @@ export function NearbyPlacesStoreCard({
             <p className="mt-1 text-xs text-muted-foreground">{store.address}</p>
           ) : null}
         </div>
-        <Badge className="bg-emerald-100 text-emerald-900 tabular-nums">
-          {distance}
-        </Badge>
+        <div className="flex shrink-0 items-start gap-1.5">
+          <Badge className="bg-emerald-100 text-emerald-900 tabular-nums">
+            {distance}
+          </Badge>
+          {onToggleFavourite ? (
+            <LocalFavouriteButton
+              saved={saved}
+              onToggle={onToggleFavourite}
+              label={favouriteLabel}
+            />
+          ) : null}
+        </div>
       </div>
 
       {store.blurb ? (

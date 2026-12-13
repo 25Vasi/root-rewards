@@ -9,10 +9,12 @@ import {
   Navigation,
   Recycle,
   ShoppingBag,
+  Sparkles,
   Store,
   Tent,
   Trees,
   Wrench,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -43,6 +45,16 @@ import {
 } from "@/components/ui/card";
 import { useAppToast } from "@/components/ui/app-toast";
 import { useCart } from "@/contexts/cart-context";
+import {
+  LOCAL_CATEGORY_FILTER_LABELS,
+  matchesLocalCategoryFilters,
+  parseLocalCategoryFilters,
+  placesBiasFromLocalCategories,
+  serializeLocalCategoryFilters,
+  storeMatchesLocalCategoryFilters,
+  suggestClosestZeroWasteShops,
+  type LocalCategoryFilter,
+} from "@/lib/ask-leafy-local-bridge";
 import {
   LOCAL_STOCK_DISCLAIMER,
   USER_LOCATION_OPTIONS,
@@ -107,19 +119,36 @@ function BuyLocalPageInner() {
   const ingredientParam = searchParams.get("ingredient");
   const partParam = searchParams.get("part");
   const fromParam = searchParams.get("from");
+  const categoriesParam = searchParams.get("categories");
+  const radiusParam = searchParams.get("radius") ?? searchParams.get("miles");
   const fromKitchen = fromParam === "kitchen";
   const fromParts = fromParam === "parts";
+  const fromAskLeafy = fromParam === "ask-leafy";
   const storesSectionRef = useRef<HTMLElement>(null);
   const makersSectionRef = useRef<HTMLElement>(null);
   const marketsSectionRef = useRef<HTMLElement>(null);
   const productsSectionRef = useRef<HTMLElement>(null);
+  const askLeafyScrollDoneRef = useRef(false);
 
   const initialCity =
     USER_LOCATION_OPTIONS.find((l) => l.id === cityParam)?.id ??
     USER_LOCATION_OPTIONS[0].id;
+  const initialCategories = parseLocalCategoryFilters(categoriesParam);
+  const initialRadius = (() => {
+    const n = radiusParam ? Number(radiusParam) : NaN;
+    if (!Number.isFinite(n)) return null;
+    return Math.min(
+      BUY_LOCAL_MAX_MILES,
+      Math.max(BUY_LOCAL_MIN_MILES, Math.round(n))
+    );
+  })();
 
   const [locationId, setLocationId] = useState(initialCity);
-  const [maxMiles, setMaxMiles] = useState(BUY_LOCAL_DEFAULT_MILES);
+  const [maxMiles, setMaxMiles] = useState(
+    initialRadius ?? BUY_LOCAL_DEFAULT_MILES
+  );
+  const [categoryFilters, setCategoryFilters] =
+    useState<LocalCategoryFilter[]>(initialCategories);
   const [distanceUnit, setDistanceUnit] = useState<DistanceUnit>("mi");
   const [prefsReady, setPrefsReady] = useState(false);
   const [geoCentre, setGeoCentre] = useState<{
@@ -188,13 +217,16 @@ function BuyLocalPageInner() {
     ) {
       setLocationId(prefs.locationId);
     }
-    if (typeof prefs.maxMiles === "number") {
+    // Prefer Ask Leafy / deep-link radius over saved prefs
+    if (initialRadius != null) {
+      setMaxMiles(initialRadius);
+    } else if (typeof prefs.maxMiles === "number") {
       setMaxMiles(prefs.maxMiles);
     }
     // Default miles (with mi/km toggle); restore saved unit when present
     setDistanceUnit(prefs.distanceUnit ?? "mi");
     setPrefsReady(true);
-  }, [cityParam]);
+  }, [cityParam, initialRadius]);
 
   useEffect(() => {
     if (!prefsReady) return;
@@ -211,6 +243,22 @@ function BuyLocalPageInner() {
       setGeoCentre(null);
     }
   }, [cityParam]);
+
+  useEffect(() => {
+    setCategoryFilters(parseLocalCategoryFilters(categoriesParam));
+  }, [categoriesParam]);
+
+  useEffect(() => {
+    if (!radiusParam) return;
+    const n = Number(radiusParam);
+    if (!Number.isFinite(n)) return;
+    setMaxMiles(
+      Math.min(
+        BUY_LOCAL_MAX_MILES,
+        Math.max(BUY_LOCAL_MIN_MILES, Math.round(n))
+      )
+    );
+  }, [radiusParam]);
 
   useEffect(() => {
     const ingredient = ingredientParam?.trim() || null;
@@ -240,14 +288,34 @@ function BuyLocalPageInner() {
       return;
     }
 
-    if (productParam) {
+    if (fromAskLeafy || productParam || categoryFilters.length > 0) {
       setContextMode("product");
+      // Scroll once on entry from Ask Leafy / product deep-link — not when chips change
+      if (
+        (fromAskLeafy || productParam) &&
+        !askLeafyScrollDoneRef.current
+      ) {
+        askLeafyScrollDoneRef.current = true;
+        window.setTimeout(() => {
+          // Prefer the filter banner at top so chips stay visible
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }, 50);
+      }
       return;
     }
 
+    askLeafyScrollDoneRef.current = false;
     setContextMode(null);
     setFocusProductName(null);
-  }, [ingredientParam, partParam, fromKitchen, fromParts, productParam]);
+  }, [
+    ingredientParam,
+    partParam,
+    fromKitchen,
+    fromParts,
+    fromAskLeafy,
+    productParam,
+    categoryFilters.length,
+  ]);
 
   const city = useMemo(
     () =>
@@ -331,14 +399,34 @@ function BuyLocalPageInner() {
   );
 
   const visibleStores = useMemo(() => {
-    if (!showFavouritesOnly) return nearbyStores;
-    return nearbyStores.filter((s) => favouriteStoreIds.has(s.id));
-  }, [nearbyStores, showFavouritesOnly, favouriteStoreIds]);
+    let list = nearbyStores;
+    if (categoryFilters.length > 0) {
+      list = list.filter((s) =>
+        storeMatchesLocalCategoryFilters(s, categoryFilters)
+      );
+    }
+    if (!showFavouritesOnly) return list;
+    return list.filter((s) => favouriteStoreIds.has(s.id));
+  }, [
+    nearbyStores,
+    showFavouritesOnly,
+    favouriteStoreIds,
+    categoryFilters,
+  ]);
 
   const visibleMakers = useMemo(() => {
-    if (!showFavouritesOnly) return makers;
-    return makers.filter(({ maker }) => favouriteMakerIds.has(maker.id));
-  }, [makers, showFavouritesOnly, favouriteMakerIds]);
+    let list = makers;
+    if (categoryFilters.length > 0) {
+      list = list.filter(({ maker }) =>
+        matchesLocalCategoryFilters(
+          `${maker.name} ${maker.blurb} ${maker.tags.join(" ")} ${maker.services.join(" ")}`,
+          categoryFilters
+        )
+      );
+    }
+    if (!showFavouritesOnly) return list;
+    return list.filter(({ maker }) => favouriteMakerIds.has(maker.id));
+  }, [makers, showFavouritesOnly, favouriteMakerIds, categoryFilters]);
 
   /** Markets are curated listings — still respect distance; favourites filter hides them. */
   const visibleMarkets = useMemo(() => {
@@ -532,16 +620,65 @@ function BuyLocalPageInner() {
   }, [storesLoading, nearbyStores, makers, user.country, showFavouritesOnly]);
 
   const listings = useMemo(() => {
-    const all = getLocalListings(user, maxMiles);
+    let all = getLocalListings(user, maxMiles);
+    if (categoryFilters.length > 0) {
+      all = all.filter((l) =>
+        matchesLocalCategoryFilters(
+          `${l.product.name} ${l.product.category} ${l.product.description} ${l.maker.name} ${l.maker.tags.join(" ")} ${l.maker.services.join(" ")}`,
+          categoryFilters
+        )
+      );
+    }
     if (!productParam) return all;
     const focused = all.filter((l) => l.product.id === productParam);
     const rest = all.filter((l) => l.product.id !== productParam);
     return [...focused, ...rest];
-  }, [user, maxMiles, productParam]);
+  }, [user, maxMiles, productParam, categoryFilters]);
 
   const highlightName = listings.find(
     (l) => l.product.id === productParam
   )?.product.name;
+
+  const zeroWasteSuggestions = useMemo(() => {
+    const fromPlaces = suggestClosestZeroWasteShops(nearbyStores, 3);
+    if (fromPlaces.length >= 3) return fromPlaces;
+
+    // When Places is thin / unset, also surface catalog makers with refill /
+    // zero-waste tags so empty product ranges still get shop suggestions.
+    const makerHints = makers
+      .filter(({ maker }) =>
+        /zero[\s-]?waste|refill|package[\s-]?free|eco|byo/.test(
+          `${maker.name} ${maker.blurb} ${maker.tags.join(" ")} ${maker.services.join(" ")}`.toLowerCase()
+        )
+      )
+      .map(({ maker, distanceMi }) => ({
+        id: maker.id,
+        name: maker.name,
+        city: maker.city,
+        address: maker.address,
+        distanceMi,
+        lat: maker.lat,
+        lng: maker.lng,
+        blurb: maker.blurb,
+        source: "forest-buddies" as const,
+        availabilityHint: maker.hoursHint ?? "Confirm hours before you go.",
+        matchingProductNames: [],
+        mapsUrl: googleMapsDirectionsUrl(maker, user),
+        directionsUrl: googleMapsDirectionsUrl(maker, user),
+        websiteUrl: maker.websiteUrl,
+        shopSlug: maker.shopSlug,
+      }));
+
+    const seen = new Set(fromPlaces.map((s) => s.id));
+    const merged = [...fromPlaces];
+    for (const m of makerHints) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      merged.push(m);
+      if (merged.length >= 3) break;
+    }
+    return merged.sort((a, b) => a.distanceMi - b.distanceMi).slice(0, 3);
+  }, [nearbyStores, makers, user]);
 
   const placesQuery = useMemo(() => {
     if (contextMode === "parts") {
@@ -553,6 +690,16 @@ function BuyLocalPageInner() {
         labels: ["Auto recycler", "Breaker", "Salvage"],
       };
     }
+    const bias = placesBiasFromLocalCategories(categoryFilters);
+    if (bias) {
+      return {
+        categoryHint: bias.categoryHint,
+        productNames: focusProductName
+          ? [focusProductName]
+          : bias.labels,
+        labels: bias.labels,
+      };
+    }
     return {
       categoryHint: "grocery supermarket retail",
       productNames: focusProductName
@@ -560,7 +707,7 @@ function BuyLocalPageInner() {
         : ["eco household", "sustainable grocery"],
       labels: ["Sainsbury's", "Tesco", "Waitrose"],
     };
-  }, [contextMode, focusProductName]);
+  }, [contextMode, focusProductName, categoryFilters]);
 
   const loadNearbyStores = useCallback(async () => {
     setStoresLoading(true);
@@ -667,7 +814,27 @@ function BuyLocalPageInner() {
   function clearContext() {
     setContextMode(null);
     setFocusProductName(null);
+    setCategoryFilters([]);
     router.replace("/local", { scroll: false });
+  }
+
+  function removeCategoryFilter(id: LocalCategoryFilter) {
+    const next = categoryFilters.filter((c) => c !== id);
+    setCategoryFilters(next);
+    const params = new URLSearchParams(searchParams.toString());
+    if (next.length === 0) params.delete("categories");
+    else params.set("categories", serializeLocalCategoryFilters(next));
+    const qs = params.toString();
+    router.replace(qs ? `/local?${qs}` : "/local", { scroll: false });
+  }
+
+  function clearCategoryFilters() {
+    setCategoryFilters([]);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("categories");
+    params.delete("from");
+    const qs = params.toString();
+    router.replace(qs ? `/local?${qs}` : "/local", { scroll: false });
   }
 
   function handleToggleStoreFavourite(store: NearbyStore) {
@@ -695,7 +862,9 @@ function BuyLocalPageInner() {
   }
 
   const hasContext =
-    contextMode != null || Boolean(focusProductName || highlightName);
+    contextMode != null ||
+    Boolean(focusProductName || highlightName) ||
+    categoryFilters.length > 0;
 
   const sectionNav = [
     {
@@ -912,6 +1081,8 @@ function BuyLocalPageInner() {
                   <Recycle className="size-4" />
                 ) : contextMode === "kitchen" ? (
                   <ChefHat className="size-4" />
+                ) : fromAskLeafy || categoryFilters.length > 0 ? (
+                  <Sparkles className="size-4" />
                 ) : (
                   <Wrench className="size-4" />
                 )}
@@ -948,7 +1119,24 @@ function BuyLocalPageInner() {
                       )}
                     </>
                   )}
-                  {contextMode === "product" && (
+                  {contextMode === "product" &&
+                    (fromAskLeafy || categoryFilters.length > 0) && (
+                    <>
+                      From Ask Leafy
+                      {highlightName ? (
+                        <>
+                          {" "}
+                          · matches for{" "}
+                          <span className="font-bold">{highlightName}</span>
+                        </>
+                      ) : (
+                        <> · photo categories applied</>
+                      )}
+                    </>
+                  )}
+                  {contextMode === "product" &&
+                    !fromAskLeafy &&
+                    categoryFilters.length === 0 && (
                     <>
                       Focusing on matches for{" "}
                       <span className="font-bold">
@@ -971,8 +1159,37 @@ function BuyLocalPageInner() {
                     ? "We’ll emphasise nearby options that may carry used or recycled parts. Confirm the part before you go."
                     : contextMode === "kitchen"
                       ? "Stores and markets below are a starting point for this ingredient — ask about fresh or organic options in person."
-                      : "Use Check on site or Directions on a card, or browse every local option below."}
+                      : categoryFilters.length > 0
+                        ? "Active filters below come from your Ask Leafy photo — tap × on a chip to remove it."
+                        : "Use Check on site or Directions on a card, or browse every local option below."}
                 </p>
+                {categoryFilters.length > 0 && (
+                  <div
+                    className="mt-3 flex flex-wrap gap-2"
+                    role="group"
+                    aria-label="Active Ask Leafy category filters"
+                  >
+                    {categoryFilters.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => removeCategoryFilter(id)}
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-emerald-700 bg-emerald-800 px-3 py-1.5 text-sm font-medium text-cream shadow-sm transition-colors hover:bg-emerald-900"
+                        aria-label={`Remove ${LOCAL_CATEGORY_FILTER_LABELS[id]} filter`}
+                      >
+                        {LOCAL_CATEGORY_FILTER_LABELS[id]}
+                        <X className="size-3.5 opacity-90" aria-hidden />
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={clearCategoryFilters}
+                      className="inline-flex min-h-10 items-center rounded-full border border-emerald-200 bg-white/90 px-3 py-1.5 text-sm font-medium text-emerald-950 hover:bg-emerald-50"
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                )}
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                   {contextMode === "kitchen" && (
                     <Button
@@ -1665,8 +1882,8 @@ function BuyLocalPageInner() {
                 </span>
                 <p className="font-medium">No local products in range</p>
                 <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                  Expand your radius or browse the full marketplace for more
-                  eco options.
+                  Expand your radius, try a nearby zero-waste shop, or browse
+                  the marketplace for more eco options.
                 </p>
                 <div className="mt-4 flex w-full max-w-sm flex-col gap-2 sm:flex-row sm:justify-center">
                   {nextExpandMiles(maxMiles) != null && (
@@ -1694,6 +1911,60 @@ function BuyLocalPageInner() {
                     Browse marketplace
                   </Button>
                 </div>
+                {zeroWasteSuggestions.length > 0 ? (
+                  <div className="mt-6 w-full max-w-md text-left">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800/80">
+                      Closest zero-waste shops
+                    </p>
+                    <ul className="mt-2 space-y-2">
+                      {zeroWasteSuggestions.map((store) => (
+                        <li
+                          key={store.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/90 bg-white/90 px-3.5 py-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium text-primary">
+                              {store.name}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {store.city} ·{" "}
+                              {formatDistance(store.distanceMi, distanceUnit)}
+                            </p>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="shrink-0 gap-1"
+                            nativeButton={false}
+                            render={
+                              <a
+                                href={store.directionsUrl || store.mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              />
+                            }
+                          >
+                            <Navigation className="size-3.5" />
+                            Directions
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="mt-2 h-10 w-full text-emerald-950 sm:h-9"
+                      onClick={() => {
+                        storesSectionRef.current?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        });
+                      }}
+                    >
+                      View all nearby stores
+                    </Button>
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           ) : (

@@ -14,24 +14,28 @@ import { cn } from "@/lib/utils";
 
 const NEXT_STEPS = [
   {
+    id: "local",
     href: "/local",
     label: "Buy Local",
     hint: "Check nearby stores & makers",
     icon: MapPin,
   },
   {
+    id: "kitchen",
     href: "/kitchen",
     label: "Leafy Kitchen",
     hint: "Turn a recipe into a shopping list",
     icon: ChefHat,
   },
   {
+    id: "parts",
     href: "/parts",
     label: "Leafy Parts",
     hint: "Find car & bike parts",
     icon: Wrench,
   },
   {
+    id: "marketplace",
     href: "/marketplace",
     label: "Marketplace",
     hint: "Browse more eco finds",
@@ -43,11 +47,16 @@ type AskLeafyNextStepsProps = {
   className?: string;
   /** Optional focus — e.g. local after a photo match */
   highlightHref?: string;
+  /** Deep-link for Buy Local (filtered categories / city / radius) */
+  buyLocalHref?: string;
+  buyLocalHint?: string;
 };
 
 export function AskLeafyNextSteps({
   className,
   highlightHref,
+  buyLocalHref,
+  buyLocalHint,
 }: AskLeafyNextStepsProps) {
   return (
     <div
@@ -65,12 +74,18 @@ export function AskLeafyNextSteps({
       <ul className="mt-3 grid gap-2 sm:grid-cols-2">
         {NEXT_STEPS.map((step) => {
           const Icon = step.icon;
-          const highlight = highlightHref === step.href;
+          const href =
+            step.id === "local" && buyLocalHref ? buyLocalHref : step.href;
+          const hint =
+            step.id === "local" && buyLocalHint ? buyLocalHint : step.hint;
+          const highlight =
+            highlightHref === step.href ||
+            (step.id === "local" && Boolean(buyLocalHref) && highlightHref === "/local");
           return (
-            <li key={step.href}>
+            <li key={step.id}>
               <Button
                 nativeButton={false}
-                render={<Link href={step.href} />}
+                render={<Link href={href} />}
                 variant={highlight ? "default" : "outline"}
                 className={cn(
                   "h-auto min-h-12 w-full justify-start gap-3 px-3 py-2.5 text-left whitespace-normal sm:min-h-11",
@@ -100,7 +115,7 @@ export function AskLeafyNextSteps({
                       highlight ? "text-cream/80" : "text-muted-foreground"
                     )}
                   >
-                    {step.hint}
+                    {hint}
                   </span>
                 </span>
               </Button>

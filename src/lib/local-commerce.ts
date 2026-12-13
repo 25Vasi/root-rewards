@@ -1,3 +1,10 @@
+/**
+ * Local commerce helpers for Buy Local + Ask Leafy nearest-store.
+ *
+ * Store filter heuristic (All / Zero-waste / Markets / Other): see
+ * `deriveStoreFilterBucket`. Eco ranking for Ask Leafy photo matches lives in
+ * `@/lib/ask-leafy-local-bridge` (`rankNearbyStoresForEco`).
+ */
 import { MARKETPLACE_PRODUCTS } from "@/lib/marketplace-catalog";
 import type { Product } from "@/types";
 
