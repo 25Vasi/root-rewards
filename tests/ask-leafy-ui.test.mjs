@@ -1,6 +1,7 @@
 /**
  * Ask Leafy (/recommend) UI regressions: compact ask/photo, closed voice help,
- * section nav, connected matches→nearby, prominent eco/match badges.
+ * collapsible mobile section nav, match-photo loading, how-it-works tip,
+ * clear photo / start over, share, connected matches→nearby, eco/match badges.
  *
  * Run: npx mocha tests/ask-leafy-ui.test.mjs --timeout 10000
  */
@@ -209,6 +210,88 @@ describe("Ask Leafy page chrome", () => {
     assert.match(sectionNavSource, /safe-area-inset-bottom/);
     assert.match(sectionNavSource, /aria-label="Ask Leafy sections"/);
   });
+
+  it("collapses mobile section nav into a single expandable control", () => {
+    assert.match(sectionNavSource, /mobileOpen/);
+    assert.match(sectionNavSource, /aria-expanded=\{mobileOpen\}/);
+    assert.match(sectionNavSource, /Open section navigation/);
+    assert.match(sectionNavSource, /sm:hidden/);
+    assert.match(sectionNavSource, /hidden sm:flex/);
+    assert.match(sectionNavSource, /safe-area-inset-left/);
+    assert.match(sectionNavSource, /Escape/);
+    assert.match(sectionNavSource, /motion-reduce:transition-none/);
+  });
+
+  it("stages Match photo loading with skeletons and aria-live", () => {
+    assert.match(pageSource, /AskLeafyLoadingPanel/);
+    assert.match(pageSource, /VISION_PROGRESS_STAGES/);
+    assert.match(pageSource, /startVisionProgress/);
+    assert.match(pageSource, /loadingSectionRef/);
+    assert.match(pageSource, /aria-busy=\{thinking && mode === "vision"\}/);
+    assert.match(pageSource, /Loader2/);
+    assert.match(pageSource, /Uploading…|visionProgress/);
+    const loadingSource = readFileSync(
+      join(root, "src/components/recommend/ask-leafy-loading.tsx"),
+      "utf8"
+    );
+    assert.match(loadingSource, /AskLeafyMatchSkeletonCards/);
+    assert.match(loadingSource, /aria-live="polite"/);
+    assert.match(loadingSource, /aria-busy="true"/);
+    assert.match(loadingSource, /min-h-\[22rem\]/);
+    assert.match(loadingSource, /Uploading…/);
+    assert.match(loadingSource, /Analysing photo…/);
+    assert.match(loadingSource, /Finding matches…/);
+    assert.match(loadingSource, /motion-reduce:animate-none/);
+  });
+
+  it("shows a dismissible How it works tip near photo upload", () => {
+    assert.match(pageSource, /AskLeafyHowItWorks/);
+    const howSource = readFileSync(
+      join(root, "src/components/recommend/ask-leafy-how-it-works.tsx"),
+      "utf8"
+    );
+    assert.match(howSource, /How it works/);
+    assert.match(howSource, /<details/);
+    assert.match(howSource, /Match photo/);
+    assert.match(howSource, /Grok Vision/);
+    const photoIdx = pageSource.indexOf("Product photo");
+    const howIdx = pageSource.indexOf("<AskLeafyHowItWorks");
+    const matchIdx = pageSource.indexOf('"Match photo"');
+    assert.ok(howIdx > photoIdx, "tip should sit with the photo upload");
+    assert.ok(howIdx < matchIdx, "tip should appear before Match photo CTA");
+  });
+
+  it("clears photo + photo results via Remove photo / Start over", () => {
+    assert.match(pageSource, /function clearPhoto/);
+    assert.match(pageSource, /fileRef\.current\.value = ""/);
+    assert.match(pageSource, /Remove photo/);
+    assert.match(pageSource, /Start over/);
+    assert.match(pageSource, /setVision\(null\)/);
+    assert.match(pageSource, /setNearbyStores\(null\)/);
+    assert.match(pageSource, /setLocalMatches\(null\)/);
+    // Must not clear the typed question in clearPhoto
+    const clearFn = pageSource.slice(
+      pageSource.indexOf("function clearPhoto"),
+      pageSource.indexOf("function onFileChosen")
+    );
+    assert.doesNotMatch(clearFn, /setQuery\(/);
+    assert.match(clearFn, /fileRef\.current\.value = ""/);
+  });
+
+  it("shares matches via Web Share API with clipboard fallback", () => {
+    assert.match(pageSource, /AskLeafyShareButton/);
+    assert.match(pageSource, /parseAskLeafyQuestionParam/);
+    assert.match(pageSource, /searchParams\.get\("q"\)/);
+    const shareBtn = readFileSync(
+      join(root, "src/components/recommend/ask-leafy-share-button.tsx"),
+      "utf8"
+    );
+    assert.match(shareBtn, /navigator\.share/);
+    assert.match(shareBtn, /clipboard\.writeText/);
+    assert.match(shareBtn, /Link copied/);
+    assert.match(shareBtn, /Share this match/);
+    assert.doesNotMatch(shareBtn, /previewUrl|photoFile|File\b/);
+  });
 });
 
 const resultsSource = readFileSync(
@@ -228,12 +311,20 @@ describe("Ask Leafy results cards", () => {
     assert.match(resultsSource, /pick\.product\.imageUrl/);
     assert.match(resultsSource, /pick\.product\.name/);
     assert.match(resultsSource, /pick\.product\.price\.toFixed/);
-    assert.match(resultsSource, /function formatEcoBadge/);
-    assert.match(resultsSource, /function formatMatchBadge/);
+    assert.match(resultsSource, /formatEcoBadge/);
+    assert.match(resultsSource, /formatMatchBadge/);
+    assert.match(resultsSource, /@\/lib\/ask-leafy-badges/);
     assert.match(resultsSource, /formatEcoBadge\(pick\.product\.sustainabilityScore\)/);
     assert.match(resultsSource, /formatMatchBadge\(pick\.score\)/);
-    assert.match(resultsSource, /Eco —/);
-    assert.match(resultsSource, /—% match/);
+    assert.match(resultsSource, /BADGE_CLASS/);
+    assert.match(resultsSource, /min-w-\[5\.5rem\]/);
+    assert.match(resultsSource, /font-bold/);
+    const badgesSource = readFileSync(
+      join(root, "src/lib/ask-leafy-badges.ts"),
+      "utf8"
+    );
+    assert.match(badgesSource, /Eco —/);
+    assert.match(badgesSource, /—% match/);
     assert.match(resultsSource, /\{pick\.reason\}/);
     assert.match(resultsSource, /View details/);
     assert.match(resultsSource, /Add to cart/);
@@ -243,6 +334,18 @@ describe("Ask Leafy results cards", () => {
       resultsSource,
       /\/marketplace\?product=\$\{encodeURIComponent\(product\.id\)\}/
     );
+  });
+
+  it("formats missing eco/match scores gracefully", async () => {
+    const { formatEcoBadge, formatMatchBadge } = await import(
+      "@/lib/ask-leafy-badges"
+    );
+    assert.equal(formatEcoBadge(null), "Eco —");
+    assert.equal(formatEcoBadge(undefined), "Eco —");
+    assert.equal(formatEcoBadge(Number.NaN), "Eco —");
+    assert.equal(formatEcoBadge(82.4), "Eco 82");
+    assert.equal(formatMatchBadge(null), "—% match");
+    assert.equal(formatMatchBadge(91.2), "91% match");
   });
 
   it("shows a roomy uploaded-photo preview above results when provided", () => {
