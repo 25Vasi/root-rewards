@@ -6,13 +6,26 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { isRenderableProductImageUrl } from "@/components/marketplace/marketplace-product-image";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ProductRecommendation } from "@/lib/recommendation-agent";
 import type { Product } from "@/types";
 
 export function productDetailsHref(product: Product): string {
   return `/marketplace?product=${encodeURIComponent(product.id)}`;
+}
+
+function formatEcoBadge(score: number | null | undefined): string {
+  if (typeof score === "number" && Number.isFinite(score)) {
+    return `Eco ${Math.round(score)}`;
+  }
+  return "Eco —";
+}
+
+function formatMatchBadge(score: number | null | undefined): string {
+  if (typeof score === "number" && Number.isFinite(score)) {
+    return `${Math.round(score)}% match`;
+  }
+  return "—% match";
 }
 
 function ResultCardImage({
@@ -77,18 +90,18 @@ export function AskLeafyResultCards({
   return (
     <section className="space-y-4" aria-labelledby="ask-leafy-matches-heading">
       {photoPreviewUrl ? (
-        <div className="flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-white/90 px-3 py-2.5 sm:gap-4 sm:px-4">
+        <div className="flex items-center gap-3.5 rounded-2xl border border-emerald-200/80 bg-white/90 px-3.5 py-3 sm:gap-4 sm:px-4 sm:py-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={photoPreviewUrl}
             alt={photoPreviewAlt}
-            className="size-14 shrink-0 rounded-xl object-cover ring-1 ring-emerald-200/80 sm:size-16"
+            className="size-16 shrink-0 rounded-xl object-cover ring-1 ring-emerald-200/80 sm:size-[4.5rem]"
           />
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
               Your photo
             </p>
-            <p className="mt-0.5 text-sm text-muted-foreground">
+            <p className="mt-0.5 text-sm leading-snug text-muted-foreground">
               Matches below are based on this upload.
             </p>
           </div>
@@ -107,7 +120,7 @@ export function AskLeafyResultCards({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
         {picks.map((pick, i) => (
           <article
             key={pick.product.id}
@@ -119,13 +132,19 @@ export function AskLeafyResultCards({
                 imageUrl={pick.product.imageUrl}
                 name={pick.product.name}
               />
-              <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-                <Badge className="bg-cream/95 text-emerald-950 tabular-nums shadow-sm">
-                  Eco {pick.product.sustainabilityScore}
-                </Badge>
-                <Badge className="bg-emerald-800/90 text-cream tabular-nums shadow-sm">
-                  {Math.round(pick.score)}% match
-                </Badge>
+              <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap gap-1.5">
+                <span
+                  className="inline-flex min-h-8 items-center rounded-full bg-cream/95 px-2.5 text-xs font-semibold tabular-nums text-emerald-950 shadow-sm ring-1 ring-emerald-900/10 sm:text-[0.8125rem]"
+                  title="Eco / sustainability score"
+                >
+                  {formatEcoBadge(pick.product.sustainabilityScore)}
+                </span>
+                <span
+                  className="inline-flex min-h-8 items-center rounded-full bg-emerald-800/95 px-2.5 text-xs font-semibold tabular-nums text-cream shadow-sm sm:text-[0.8125rem]"
+                  title="Match percentage"
+                >
+                  {formatMatchBadge(pick.score)}
+                </span>
               </div>
             </div>
 
@@ -143,10 +162,10 @@ export function AskLeafyResultCards({
                 {pick.reason}
               </p>
 
-              <div className="mt-auto flex flex-col gap-2 pt-1 sm:flex-row">
+              <div className="mt-auto flex flex-col gap-2.5 pt-1 sm:flex-row sm:gap-2">
                 <Button
                   variant="outline"
-                  className="min-h-11 w-full flex-none sm:h-10 sm:min-h-10 sm:flex-1"
+                  className="min-h-11 w-full flex-none sm:flex-1"
                   nativeButton={false}
                   render={
                     <Link href={productDetailsHref(pick.product)} />
@@ -155,7 +174,7 @@ export function AskLeafyResultCards({
                   View details
                 </Button>
                 <Button
-                  className="min-h-11 w-full flex-none gap-1.5 sm:h-10 sm:min-h-10 sm:flex-1"
+                  className="min-h-11 w-full flex-none gap-1.5 sm:flex-1"
                   onClick={() => onAdd(pick.product)}
                 >
                   <ShoppingBag className="size-3.5" />
