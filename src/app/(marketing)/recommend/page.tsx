@@ -39,8 +39,16 @@ import { PartnerOutboundButton } from "@/components/affiliate/PartnerOutboundBut
 import { LocalAvailabilityBadge } from "@/components/local/local-availability-badge";
 import { NearbyPlacesStoreCard } from "@/components/local/nearby-places-store-card";
 import { ProductPartnerLinks } from "@/components/product/product-partner-links";
+import { useAppToast } from "@/components/ui/app-toast";
 import { VoiceNavControl } from "@/components/voice/voice-nav-control";
 import { useCart } from "@/contexts/cart-context";
+import {
+  buildAskLeafyBuyLocalHref,
+  isEcoProductVision,
+  isZeroWastePick,
+  mapVisionToLocalCategories,
+  rankNearbyStoresForEco,
+} from "@/lib/ask-leafy-local-bridge";
 import {
   VOICE_COMMAND_HINTS,
   buildLeafySpeechScript,
@@ -73,6 +81,11 @@ import {
   type StoreFilterBucket,
 } from "@/lib/local-commerce";
 import {
+  getLocalFavourites,
+  subscribeLocalFavourites,
+  toggleLocalFavourite,
+} from "@/lib/local-favourites";
+import {
   recommendProductsAsync,
   type ProductRecommendation,
   type RecommendResult,
@@ -93,6 +106,7 @@ type AskMode = "text" | "vision";
 
 export default function RecommendPage() {
   const { addToCart } = useCart();
+  const { showSuccess } = useAppToast();
   const router = useRouter();
   const pathname = usePathname();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -164,7 +178,24 @@ export default function RecommendPage() {
     lng: number;
     label: string;
   } | null>(null);
+  const [favouriteStoreIds, setFavouriteStoreIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const activeLocation = getLocationOption(locationId);
+
+  useEffect(() => {
+    function syncFavourites() {
+      setFavouriteStoreIds(
+        new Set(
+          getLocalFavourites()
+            .filter((f) => f.kind === "store")
+            .map((f) => f.id)
+        )
+      );
+    }
+    syncFavourites();
+    return subscribeLocalFavourites(syncFavourites);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -1468,6 +1499,31 @@ export default function RecommendPage() {
               geoLabel={geoOverride?.label ?? null}
               disabled={vision.productIds.length === 0}
               photoLabels={vision.labels.map((l) => l.label)}
+              ecoMode={isEcoProductVision({
+                categoryHint: vision.categoryHint,
+                labels: vision.labels.map((l) => l.label),
+                productNames: vision.picks.map((p) => p.product.name),
+              })}
+              favouriteStoreIds={favouriteStoreIds}
+              onToggleFavourite={(store) => {
+                const { saved } = toggleLocalFavourite({
+                  kind: "store",
+                  id: store.id,
+                  name: store.name,
+                });
+                showSuccess(
+                  saved ? "Saved to Buy Local favourites" : "Removed from favourites",
+                  store.name
+                );
+              }}
+              buyLocalHref={buildAskLeafyBuyLocalHref({
+                cityId: geoOverride ? undefined : locationId,
+                maxMiles,
+                categoryHint: vision.categoryHint,
+                labels: vision.labels.map((l) => l.label),
+                productNames: vision.picks.map((p) => p.product.name),
+                productId: vision.productIds[0] ?? null,
+              })}
               onLocationChange={(id) => {
                 setLocationId(id);
                 setGeoOverride(null);
@@ -1521,7 +1577,37 @@ export default function RecommendPage() {
               photoPreviewUrl={previewUrl}
             />
 
-            <AskLeafyNextSteps highlightHref="/local" />
+            <AskLeafyNextSteps
+              highlightHref="/local"
+              buyLocalHref={buildAskLeafyBuyLocalHref({
+                cityId: geoOverride ? undefined : locationId,
+                maxMiles,
+                categoryHint: vision.categoryHint,
+                labels: vision.labels.map((l) => l.label),
+                productNames: vision.picks.map((p) => p.product.name),
+                productId: vision.productIds[0] ?? null,
+              })}
+              buyLocalHint={(() => {
+                const cats = mapVisionToLocalCategories({
+                  categoryHint: vision.categoryHint,
+                  labels: vision.labels.map((l) => l.label),
+                  productNames: vision.picks.map((p) => p.product.name),
+                });
+                if (cats.length === 0) {
+                  return "Check nearby stores & makers";
+                }
+                return `Filtered for ${cats
+                  .slice(0, 2)
+                  .map((c) =>
+                    c === "zero-waste"
+                      ? "zero-waste"
+                      : c === "refill"
+                        ? "refill"
+                        : c
+                  )
+                  .join(" · ")}`;
+              })()}
+            />
             <AskLeafyDisclaimer />
 
             <p className="text-center text-xs text-muted-foreground">
@@ -1640,6 +1726,10 @@ function VisionNearestStorePanel({
   geoLabel,
   disabled,
   photoLabels,
+  ecoMode = false,
+  favouriteStoreIds,
+  onToggleFavourite,
+  buyLocalHref = "/local",
   onLocationChange,
   onMilesChange,
   onUseMyLocation,
@@ -1658,6 +1748,10 @@ function VisionNearestStorePanel({
   geoLabel: string | null;
   disabled: boolean;
   photoLabels: string[];
+  ecoMode?: boolean;
+  favouriteStoreIds?: Set<string>;
+  onToggleFavourite?: (store: NearbyStore) => void;
+  buyLocalHref?: string;
   onLocationChange: (id: string) => void;
   onMilesChange: (mi: (typeof DISTANCE_OPTIONS_MI)[number]) => void;
   onUseMyLocation: () => void;
@@ -1669,12 +1763,15 @@ function VisionNearestStorePanel({
     googleStatus === "ok" ||
     placesEngine === "hybrid" ||
     placesEngine === "google-places";
-  const filtered = filterStoresByBucket(stores ?? [], storeFilter);
-  // Prefer a Google result as “closest” when Places is live
+  const ranked = rankNearbyStoresForEco(stores ?? [], Boolean(ecoMode));
+  const filtered = filterStoresByBucket(ranked, storeFilter);
+  // Prefer eco / zero-waste picks when ranking is on; else prefer live Google
   const nearest =
-    (livePlaces
-      ? filtered.find((s) => s.source === "google")
-      : null) ??
+    (ecoMode
+      ? filtered[0]
+      : livePlaces
+        ? filtered.find((s) => s.source === "google")
+        : null) ??
     filtered[0] ??
     null;
   const others = filtered.filter((s) => s.id !== nearest?.id);
@@ -1879,12 +1976,27 @@ function VisionNearestStorePanel({
             </div>
           )}
 
+          {ecoMode && filtered.length > 0 ? (
+            <p className="text-xs leading-relaxed text-emerald-900/85">
+              Eco ranking on — zero-waste, refill, and independent makers rise
+              above large supermarket chains. All / Zero-waste / Markets / Other
+              chips still apply.
+            </p>
+          ) : null}
+
           {nearest ? (
             <>
               <NearbyPlacesStoreCard
                 store={nearest}
                 country={country}
                 featured
+                zeroWastePick={isZeroWastePick(nearest, ecoMode)}
+                saved={favouriteStoreIds?.has(nearest.id) ?? false}
+                onToggleFavourite={
+                  onToggleFavourite
+                    ? () => onToggleFavourite(nearest)
+                    : undefined
+                }
               />
 
               {others.length > 0 && (
@@ -1898,6 +2010,13 @@ function VisionNearestStorePanel({
                       store={store}
                       country={country}
                       compact
+                      zeroWastePick={isZeroWastePick(store, ecoMode)}
+                      saved={favouriteStoreIds?.has(store.id) ?? false}
+                      onToggleFavourite={
+                        onToggleFavourite
+                          ? () => onToggleFavourite(store)
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -1925,7 +2044,7 @@ function VisionNearestStorePanel({
                 {!showStatusBanner && !emptyBecauseFilter ? (
                   <>
                     <Link
-                      href="/local"
+                      href={buyLocalHref}
                       className="font-medium text-primary underline-offset-2 hover:underline"
                     >
                       Buy Local
@@ -2067,7 +2186,14 @@ function LocalStoresPanel({
                   size="sm"
                   variant="outline"
                   nativeButton={false}
-                  render={<Link href="/local" />}
+                  render={
+                    <Link
+                      href={buildAskLeafyBuyLocalHref({
+                        cityId: locationId,
+                        maxMiles,
+                      })}
+                    />
+                  }
                 >
                   Open Buy Local
                 </Button>
@@ -2157,9 +2283,11 @@ function LocalStoresPanel({
             nativeButton={false}
             render={
               <Link
-                href={`/local?city=${locationId}${
-                  primaryProduct ? `&product=${primaryProduct}` : ""
-                }`}
+                href={buildAskLeafyBuyLocalHref({
+                  cityId: locationId,
+                  maxMiles,
+                  productId: primaryProduct ?? null,
+                })}
               />
             }
           >

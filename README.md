@@ -95,6 +95,14 @@ Chips: **All / Zero-waste / Markets / Other**. Classification uses Places `types
 - Markets — `farmers_market` / `*market*` types, or “market” / flea / bazaar in the name
 - Other — everything else (grocery, pharmacy, general retail, makers)
 
+**Eco ranking (Ask Leafy photo matches)**
+
+When the photo looks eco / zero-waste (`src/lib/ask-leafy-local-bridge.ts`), nearest stores are re-ranked before the filter chips: zero-waste/refill (+100), Forest Buddies makers (+80), markets (+40), large supermarket chains (−50), then distance. Zero-waste picks get a badge; All / Zero-waste / Markets / Other chips still apply.
+
+**Ask Leafy → Buy Local deep-link**
+
+After a photo match, **Buy Local** opens `/local?from=ask-leafy&city=…&radius=…&categories=zero-waste,refill,…` (categories from vision labels/keywords). Buy Local shows removable filter chips and biases Places search. Hearts on Ask Leafy nearest-store cards save into the same Buy Local favourites (`localStorage`). When no local products are in range, Buy Local also suggests the closest zero-waste shops (Places + catalog makers) alongside expand-radius.
+
 **Buy Local (`/local`)**
 
 With a city or geolocation set, Buy Local calls the same `POST /api/places/nearby` module and shared store card fields. Catalog/chain pins are a labelled fallback only when Places is missing, failed, or empty — stock is never claimed as live.
