@@ -81,7 +81,23 @@ Without the key, Ask Leafy shows a clear **not configured** message (and may lis
 3. Value: your Google Cloud API key string (Production + Preview as needed).
 4. Do **not** prefix with `NEXT_PUBLIC_`.
 5. Redeploy so serverless routes pick up the variable.
-6. Confirm: open `/recommend`, Snap & Match a photo, then **Find nearest store** — you should see Google Maps–sourced cards (name, address, distance, rating/open-now when available, Open in Maps). `GET /api/places/nearby` should report `"configured": true`.
+6. Confirm: open `/recommend`, Snap & Match a photo, then **Find nearest store** — you should see Google Maps–sourced cards (name, address, distance, rating/open-now, hours/phone/website when available, Open in Maps). `GET /api/places/nearby` should report `"configured": true`.
+
+**Field mask / billing note**
+
+`src/lib/google-places.ts` requests only the Places (New) fields the UI needs (`displayName`, address, location, rating, opening hours, types, Maps URI, `websiteUri`, `nationalPhoneNumber`). Hours, rating, website, and phone are Enterprise SKU fields; the key stays server-side (`GOOGLE_MAPS_API_KEY`, never `NEXT_PUBLIC_`). Do not use a `*` field mask.
+
+**Nearest-store filter heuristic (Ask Leafy)**
+
+Chips: **All / Zero-waste / Markets / Other**. Classification uses Places `types` plus name/blurb keywords (`deriveStoreFilterBucket` in `src/lib/local-commerce.ts`):
+
+- Zero-waste — zero-waste, refill, bulk, package-free, eco shop/store, etc.
+- Markets — `farmers_market` / `*market*` types, or “market” / flea / bazaar in the name
+- Other — everything else (grocery, pharmacy, general retail, makers)
+
+**Buy Local (`/local`)**
+
+With a city or geolocation set, Buy Local calls the same `POST /api/places/nearby` module and shared store card fields. Catalog/chain pins are a labelled fallback only when Places is missing, failed, or empty — stock is never claimed as live.
 
 ### Suggested Firestore collections
 

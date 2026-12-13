@@ -8,6 +8,7 @@ import {
 } from "@/lib/google-places";
 import {
   USER_LOCATION_OPTIONS,
+  buildMatchReason,
   buildPlacesSearchQuery,
   findNearestStoresForVision,
   localMatchesToNearbyStores,
@@ -159,6 +160,15 @@ export async function POST(request: Request) {
   // Prefer Forest Buddies matches first, then fill with Google by distance.
   // When Places isn’t configured or failed, still include labelled makers so
   // Ask Leafy can show them under an explicit demo / fallback notice.
+  const matchReason = buildMatchReason({
+    labels,
+    categoryHint,
+    productNames:
+      productNames.length > 0
+        ? productNames
+        : makerMatches[0]?.matchingProducts.map((p) => p.product.name),
+  });
+
   const seenNames = new Set(forestStores.map((s) => s.name.toLowerCase()));
   const merged: NearbyStore[] = [...forestStores];
   for (const store of googleStores) {
@@ -175,6 +185,12 @@ export async function POST(request: Request) {
     return a.distanceMi - b.distanceMi;
   });
 
+  const storesWithReason = merged.slice(0, limit).map((store) =>
+    matchReason && !store.matchReason
+      ? { ...store, matchReason }
+      : store
+  );
+
   const engine = resolveEngine({
     googleConfigured,
     googleStatus,
@@ -187,7 +203,7 @@ export async function POST(request: Request) {
   });
 
   return NextResponse.json({
-    stores: merged.slice(0, limit),
+    stores: storesWithReason,
     forestCount: forestStores.length,
     googleCount: googleStores.length,
     engine,
@@ -195,6 +211,7 @@ export async function POST(request: Request) {
     googleStatus,
     googleMessage: googleMessage || undefined,
     googleError,
+    matchReason: matchReason ?? undefined,
     user: {
       lat: user.lat,
       lng: user.lng,

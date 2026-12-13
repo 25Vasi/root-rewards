@@ -1361,6 +1361,14 @@ export interface NearbyStore {
   openNow?: boolean | null;
   rating?: number;
   hoursHint?: string;
+  /** Google Places weekdayDescriptions (Mon–Sun lines) when available */
+  weeklyHours?: string[];
+  /** National / local phone for tel: links */
+  phoneNumber?: string;
+  /** Raw Places types for filter heuristics */
+  placeTypes?: string[];
+  /** Short “why this matches” line from vision labels / products */
+  matchReason?: string;
   availabilityHint: string;
   matchingProductNames: string[];
   shopSlug?: string;
@@ -1371,6 +1379,130 @@ export interface NearbyStore {
   websiteUrl?: string;
   /** Retailer store-finder / locator (preferred for Check in-store) */
   storeFinderUrl?: string;
+}
+
+/**
+ * Ask Leafy / Buy Local nearest-store filter chips.
+ *
+ * Heuristic (documented for tests + UI copy):
+ * - **zero-waste** — name/blurb/types match zero-waste, refill, bulk, package-free,
+ *   unpackaged, eco shop/store, sustainable shop, or Places types like
+ *   `home_goods_store` + eco keywords.
+ * - **markets** — Places types include `*market*` / `farmers_market` / `food_market`,
+ *   or name/blurb matches farmers market, flea, bazaar, or “ market” as a word.
+ * - **other** — everything else (grocery, pharmacy, general retail, makers).
+ * - **all** — no filter (UI only).
+ */
+export type StoreFilterBucket = "all" | "zero-waste" | "markets" | "other";
+
+export const STORE_FILTER_OPTIONS: {
+  id: StoreFilterBucket;
+  label: string;
+}[] = [
+  { id: "all", label: "All" },
+  { id: "zero-waste", label: "Zero-waste" },
+  { id: "markets", label: "Markets" },
+  { id: "other", label: "Other" },
+];
+
+const ZERO_WASTE_RE =
+  /zero[\s-]?waste|refill|bulk\b|package[\s-]?free|unpackaged|plastic[\s-]?free|eco[\s-]?shop|eco[\s-]?store|sustainable\s+(shop|store|market)|whole\s*foods|natural\s+grocer/;
+
+const MARKET_RE =
+  /farmers?[\s-]?market|\bmarket\b|\bflea\b|\bbazaar\b|street[\s-]?market|craft[\s-]?market/;
+
+/** True Places market types — not supermarket / hypermarket substrings. */
+function isPlacesMarketType(type: string): boolean {
+  const t = type.toLowerCase();
+  if (t.includes("supermarket") || t.includes("hypermarket")) return false;
+  return (
+    t === "farmers_market" ||
+    t === "food_market" ||
+    t === "market" ||
+    t.endsWith("_market")
+  );
+}
+
+/** Derive filter bucket from Places types + name/blurb keywords. */
+export function deriveStoreFilterBucket(
+  store: Pick<NearbyStore, "name" | "blurb" | "placeTypes" | "source">
+): Exclude<StoreFilterBucket, "all"> {
+  const types = (store.placeTypes ?? []).map((t) => t.toLowerCase());
+  const text = `${store.name} ${store.blurb}`.toLowerCase();
+
+  if (types.some(isPlacesMarketType) || MARKET_RE.test(text)) {
+    return "markets";
+  }
+
+  if (ZERO_WASTE_RE.test(text)) {
+    return "zero-waste";
+  }
+
+  return "other";
+}
+
+export function filterStoresByBucket(
+  stores: NearbyStore[],
+  bucket: StoreFilterBucket
+): NearbyStore[] {
+  if (bucket === "all") return stores;
+  return stores.filter((s) => deriveStoreFilterBucket(s) === bucket);
+}
+
+/**
+ * Short “why this matches” line from vision categories / keywords.
+ * Returns null when there is nothing useful to show.
+ */
+export function buildMatchReason(input: {
+  labels?: string[] | null;
+  categoryHint?: string | null;
+  productNames?: string[] | null;
+}): string | null {
+  const labels = (input.labels ?? [])
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  const products = (input.productNames ?? [])
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  const category = input.categoryHint?.trim();
+
+  if (labels.length > 0) {
+    const joined = labels.join(" / ");
+    return `Matches your ${joined} search`;
+  }
+  if (products.length > 0) {
+    return `Matches your ${products.join(" / ")} search`;
+  }
+  if (category) {
+    return `Matches your ${category} search`;
+  }
+  return null;
+}
+
+/** Prefer today’s weekdayDescriptions line; else first available line. */
+export function formatStoreHoursHint(
+  weeklyHours?: string[] | null,
+  fallback?: string | null
+): string | null {
+  if (weeklyHours && weeklyHours.length > 0) {
+    const day = new Date().toLocaleDateString("en-US", { weekday: "long" });
+    const today = weeklyHours.find((line) =>
+      line.toLowerCase().startsWith(day.toLowerCase())
+    );
+    if (today) return today;
+    return weeklyHours[0] ?? null;
+  }
+  return fallback?.trim() || null;
+}
+
+/** Build a tel: href from a national / international phone string. */
+export function storePhoneHref(phone?: string | null): string | null {
+  if (!phone?.trim()) return null;
+  const digits = phone.replace(/[^\d+]/g, "");
+  if (digits.replace(/\D/g, "").length < 7) return null;
+  return `tel:${digits}`;
 }
 
 /** Shopper-facing store category for Buy Local cards. */
