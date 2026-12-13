@@ -112,6 +112,8 @@ export default function RecommendPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const queryRef = useRef<HTMLTextAreaElement>(null);
   const photoFileRef = useRef<File | null>(null);
+  const resultsSectionRef = useRef<HTMLDivElement>(null);
+  const voiceDetailsRef = useRef<HTMLDetailsElement>(null);
 
   const [mode, setMode] = useState<AskMode>("text");
   const [query, setQuery] = useState("");
@@ -146,6 +148,7 @@ export default function RecommendPage() {
     null
   );
   const [queryHighlight, setQueryHighlight] = useState(false);
+  const [voiceClientReady, setVoiceClientReady] = useState(false);
   const queryHighlightTimerRef = useRef<number | null>(null);
 
   const [showLocal, setShowLocal] = useState(false);
@@ -206,6 +209,7 @@ export default function RecommendPage() {
   useEffect(() => {
     setAutoSpeak(loadAutoSpeakPreference());
     setListenAfterSpeak(loadListenAfterSpeakPreference());
+    setVoiceClientReady(true);
     return () => {
       listenHandleRef.current?.stop();
       stopSpeaking();
@@ -214,6 +218,15 @@ export default function RecommendPage() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      (listening || dictating || speaking || voiceError) &&
+      voiceDetailsRef.current
+    ) {
+      voiceDetailsRef.current.open = true;
+    }
+  }, [listening, dictating, speaking, voiceError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -632,6 +645,7 @@ export default function RecommendPage() {
     });
     setResult(out);
     setThinking(false);
+    scrollToResults();
     if (autoSpeak || opts?.fromVoice) {
       // Small pause so screen readers / UI settle before TTS
       window.setTimeout(() => speakLeafyReply(out, null), 400);
@@ -716,6 +730,7 @@ export default function RecommendPage() {
       });
       setVision(out);
       setThinking(false);
+      scrollToResults();
       if (autoSpeak) {
         window.setTimeout(() => speakLeafyReply(null, out), 400);
       }
@@ -846,6 +861,15 @@ export default function RecommendPage() {
     });
   }
 
+  function scrollToResults() {
+    window.requestAnimationFrame(() => {
+      resultsSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  }
+
   return (
     <div className="relative overflow-hidden">
       <div
@@ -857,487 +881,493 @@ export default function RecommendPage() {
         aria-hidden
       />
 
-      <div className="relative mx-auto max-w-3xl px-4 py-9 sm:px-6 sm:py-16">
-        <div className="mb-4 flex flex-wrap items-center gap-2.5">
-          <MarketplaceBrandBadge />
-          <Badge className="gap-1 bg-emerald-800/10 font-normal text-emerald-900">
-            <Wand2 className="size-3.5" />
+      <div className="relative mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-14">
+        <header className="max-w-3xl">
+          <div className="mb-3 flex flex-wrap items-center gap-2.5">
+            <MarketplaceBrandBadge />
+            <Badge className="gap-1 bg-emerald-800/10 font-normal text-emerald-900">
+              <Wand2 className="size-3.5" />
+              Ask Leafy
+            </Badge>
+          </div>
+          <h1 className="font-heading text-4xl font-semibold leading-[1.08] tracking-tight text-primary sm:text-5xl md:text-6xl lg:text-7xl">
             Ask Leafy
-          </Badge>
-        </div>
-        <h1 className="font-heading text-4xl font-semibold leading-[1.08] tracking-tight text-primary sm:text-5xl md:text-6xl lg:text-7xl">
-          Ask Leafy
-        </h1>
-        <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-lg md:text-xl">
-          Your friendly forest guide for eco swaps, local finds, and photo
-          matches.
-        </p>
-        <p className="mt-2 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
-          Guidance only — not medical or legal advice.
-        </p>
-
-        <div className="mt-5">
-          <Button
-            nativeButton={false}
-            render={<Link href="/dashboard/my-forest" />}
-            variant="outline"
-            size="sm"
-            className="h-10 gap-1.5 border-emerald-200/90 bg-white/90 text-emerald-950 sm:h-9"
-          >
-            <Trees className="size-3.5 text-emerald-800" aria-hidden />
-            My Forest
-          </Button>
-        </div>
-
-        {/* Equal entry paths — clear cards side by side */}
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 sm:gap-5">
-          <button
-            type="button"
-            onClick={() => setMode("text")}
-            className={`flex min-h-[7.5rem] flex-col items-start justify-between gap-4 rounded-[1.75rem] border px-5 py-5 text-left shadow-sm transition-all active:scale-[0.99] sm:min-h-[9rem] sm:px-6 sm:py-6 ${
-              mode === "text"
-                ? "border-emerald-800 bg-emerald-800 text-cream shadow-lg ring-2 ring-emerald-500/40 ring-offset-2 ring-offset-cream"
-                : "border-emerald-200/90 bg-white/95 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-md"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2.5 text-base font-semibold sm:text-lg">
-              <span
-                className={`flex size-10 items-center justify-center rounded-2xl ${
-                  mode === "text" ? "bg-cream/15" : "bg-emerald-800/10"
-                }`}
-              >
-                <MessageSquareText className="size-5 shrink-0" />
-              </span>
-              Type a question
-            </span>
-            <span
-              className={`text-sm leading-relaxed ${
-                mode === "text" ? "text-cream/85" : "text-muted-foreground"
-              }`}
+          </h1>
+          <p className="mt-3 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-4 sm:text-lg md:text-xl">
+            Your friendly forest guide for eco swaps, local finds, and photo
+            matches.
+          </p>
+          <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
+            Guidance only — not medical or legal advice.
+          </p>
+          <div className="mt-4">
+            <Button
+              nativeButton={false}
+              render={<Link href="/dashboard/my-forest" />}
+              variant="outline"
+              size="sm"
+              className="h-10 gap-1.5 border-emerald-200/90 bg-white/90 text-emerald-950 sm:h-9"
             >
-              Ask for alternatives, local ideas, materials, or gift ideas.
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("vision")}
-            className={`flex min-h-[7.5rem] flex-col items-start justify-between gap-4 rounded-[1.75rem] border px-5 py-5 text-left shadow-sm transition-all active:scale-[0.99] sm:min-h-[9rem] sm:px-6 sm:py-6 ${
-              mode === "vision"
-                ? "border-emerald-800 bg-emerald-800 text-cream shadow-lg ring-2 ring-emerald-500/40 ring-offset-2 ring-offset-cream"
-                : "border-emerald-200/90 bg-white/95 text-emerald-950 hover:border-emerald-400 hover:bg-emerald-50 hover:shadow-md"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2.5 text-base font-semibold sm:text-lg">
-              <span
-                className={`flex size-10 items-center justify-center rounded-2xl ${
-                  mode === "vision" ? "bg-cream/15" : "bg-emerald-800/10"
-                }`}
-              >
-                <Camera className="size-5 shrink-0" />
-              </span>
-              Upload a photo
-              {visionReady === "grok" && (
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                    mode === "vision"
-                      ? "bg-cream/20 text-cream"
-                      : "bg-emerald-100 text-emerald-900"
-                  }`}
-                >
-                  Grok
-                </span>
-              )}
-            </span>
-            <span
-              className={`text-sm leading-relaxed ${
-                mode === "vision" ? "text-cream/85" : "text-muted-foreground"
-              }`}
-            >
-              Snap a product you like — Leafy suggests marketplace twins.
-            </span>
-          </button>
-        </div>
+              <Trees className="size-3.5 text-emerald-800" aria-hidden />
+              My Forest
+            </Button>
+          </div>
+        </header>
 
-        {mode === "text" ? (
-          <form
-            className="mt-7 space-y-6 rounded-[1.75rem] border border-emerald-200/80 bg-white/95 p-4 shadow-sm sm:p-7"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void runRecommend();
-            }}
-          >
-            <AskLeafyExamples
-              selectedId={selectedExampleId}
-              onSelect={(example) => {
-                fillExampleQuestion(example);
-              }}
-            />
-
+        {/* Top: question + photo side by side on desktop */}
+        <section
+          id="ask-leafy-ask"
+          aria-label="Ask with a question or photo"
+          className="mt-8 scroll-mt-24 border-t border-emerald-200/70 pt-7"
+        >
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
             <div>
-              <label
-                htmlFor="rec-query"
-                className="mb-2 block text-sm font-semibold text-emerald-950"
-              >
-                Your question
-              </label>
-              <textarea
-                ref={queryRef}
-                id="rec-query"
-                rows={4}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setSelectedExampleId(null);
-                }}
-                placeholder='e.g. "reusable alternatives to plastic wrap under £40"'
-                className={`min-h-[8rem] w-full resize-y rounded-2xl border bg-cream/40 px-4 py-4 text-base leading-relaxed shadow-inner transition-[box-shadow,border-color] focus:outline-none focus:ring-2 focus:ring-ring sm:min-h-[9.5rem] ${
-                  queryHighlight
-                    ? "animate-fb-query-glow border-emerald-600"
-                    : "border-input"
-                }`}
-              />
-              <p className="mt-2 text-xs text-muted-foreground sm:text-sm">
-                Tip: mention budget, occasion, or “local” — or tap{" "}
-                <strong className="font-medium">Speak</strong> to dictate your
-                question.
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                Start here
               </p>
+              <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+                Ask a question or match a photo
+              </h2>
             </div>
+            <p className="text-xs text-muted-foreground sm:text-sm">
+              Type a question · Upload a photo
+            </p>
+          </div>
 
-            <div className="space-y-4">
-              <div className="max-w-[11rem]">
+          <div className="grid items-stretch gap-4 lg:grid-cols-2 lg:gap-5">
+            <form
+              className="flex h-full flex-col space-y-4 rounded-[1.5rem] border border-emerald-200/80 bg-white/95 p-4 shadow-sm sm:space-y-5 sm:p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runRecommend();
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <span className="flex size-9 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900">
+                  <MessageSquareText className="size-5" aria-hidden />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-emerald-950">
+                    Type a question
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Alternatives, gifts, materials, local ideas
+                  </p>
+                </div>
+              </div>
+
+              <AskLeafyExamples
+                compact
+                selectedId={selectedExampleId}
+                onSelect={(example) => {
+                  fillExampleQuestion(example);
+                }}
+              />
+
+              <div className="flex-1">
                 <label
-                  htmlFor="rec-budget"
-                  className="mb-2 block text-sm font-semibold text-emerald-950"
+                  htmlFor="rec-query"
+                  className="mb-1.5 block text-sm font-semibold text-emerald-950"
                 >
-                  Budget (£)
+                  Your question
                 </label>
-                <input
-                  id="rec-budget"
-                  type="number"
-                  min={0}
-                  step={1}
-                  inputMode="numeric"
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                  placeholder="50"
-                  className="h-14 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-16"
+                <textarea
+                  ref={queryRef}
+                  id="rec-query"
+                  rows={4}
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setSelectedExampleId(null);
+                  }}
+                  placeholder='e.g. "reusable alternatives to plastic wrap under £40"'
+                  className={`min-h-[7.5rem] w-full resize-y rounded-2xl border bg-cream/40 px-3.5 py-3 text-base leading-relaxed shadow-inner transition-[box-shadow,border-color] focus:outline-none focus:ring-2 focus:ring-ring sm:min-h-[8.5rem] ${
+                    queryHighlight
+                      ? "animate-fb-query-glow border-emerald-600"
+                      : "border-input"
+                  }`}
                 />
               </div>
-              <Button
-                type="submit"
-                size="lg"
-                className="h-16 min-h-16 w-full gap-3 rounded-2xl bg-emerald-800 text-xl font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-[4.25rem] sm:text-2xl"
-                disabled={thinking || !query.trim()}
-              >
-                <Sparkles className="size-6" />
-                {thinking ? "Leafy is thinking…" : "Ask Leafy"}
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <div className="mt-7 space-y-6 rounded-[1.75rem] border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-4 shadow-sm sm:p-7">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-800/10 px-2.5 py-1 text-xs font-semibold text-emerald-950">
-                <Camera className="size-3.5" />
-                Photo match
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {visionReady === "grok"
-                  ? "Powered by Grok Vision"
-                  : visionReady === "mock"
-                    ? "Demo mode (add XAI_API_KEY for live Grok)"
-                    : "Checking vision…"}
-              </span>
-            </div>
 
-            <div className="space-y-2.5">
-              <p className="font-heading text-base font-semibold text-emerald-950 sm:text-lg">
-                Try a demo photo
-              </p>
-              <div className="flex flex-wrap gap-2.5">
-                {VISION_DEMO_HINTS.map((h) => (
-                  <button
-                    key={h.fileName}
-                    type="button"
-                    onClick={() => {
-                      photoFileRef.current = null;
-                      setFileName(h.fileName);
-                      setVisionNote(h.label.toLowerCase());
-                      void runVision(h.fileName, h.label.toLowerCase());
-                    }}
-                    className="min-h-11 rounded-full border border-emerald-200 bg-white px-3.5 py-2 text-sm font-medium text-emerald-950 shadow-xs hover:bg-emerald-100"
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="w-full max-w-[9.5rem]">
+                  <label
+                    htmlFor="rec-budget"
+                    className="mb-1.5 block text-sm font-semibold text-emerald-950"
                   >
-                    Try “{h.label}”
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <p className="mb-2 text-sm font-semibold text-emerald-950">
-                Upload a product photo
-              </p>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/*"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
-              />
-              {previewUrl ? (
-                <div className="relative overflow-hidden rounded-3xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={previewUrl}
-                    alt="Upload preview"
-                    className="max-h-64 w-full object-contain"
+                    Budget (£)
+                  </label>
+                  <input
+                    id="rec-budget"
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                    placeholder="50"
+                    className="h-12 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-14"
                   />
+                </div>
+                <Button
+                  type="submit"
+                  size="lg"
+                  className="h-14 min-h-14 w-full flex-1 gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-16 sm:min-h-16 sm:text-xl"
+                  disabled={thinking || !query.trim()}
+                >
+                  <Sparkles className="size-5" />
+                  {thinking && mode === "text"
+                    ? "Leafy is thinking…"
+                    : "Ask Leafy"}
+                </Button>
+              </div>
+            </form>
+
+            <div className="flex h-full flex-col space-y-4 rounded-[1.5rem] border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-4 shadow-sm sm:space-y-5 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex size-9 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900">
+                    <Camera className="size-5" aria-hidden />
+                  </span>
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-950">
+                      Upload a photo
+                      {visionReady === "grok" && (
+                        <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-900">
+                          Grok
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {visionReady === "grok"
+                        ? "Powered by Grok Vision"
+                        : visionReady === "mock"
+                          ? "Demo mode (add XAI_API_KEY for live Grok)"
+                          : "Checking vision…"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-900/70">
+                  Try a demo photo
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {VISION_DEMO_HINTS.map((h) => (
+                    <button
+                      key={h.fileName}
+                      type="button"
+                      onClick={() => {
+                        photoFileRef.current = null;
+                        setFileName(h.fileName);
+                        setVisionNote(h.label.toLowerCase());
+                        void runVision(h.fileName, h.label.toLowerCase());
+                      }}
+                      className="min-h-10 rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-sm font-medium text-emerald-950 shadow-xs hover:bg-emerald-100"
+                    >
+                      Try “{h.label}”
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex-1">
+                <p className="mb-1.5 text-sm font-semibold text-emerald-950">
+                  Product photo
+                </p>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
+                />
+                {previewUrl ? (
+                  <div className="relative overflow-hidden rounded-2xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewUrl}
+                      alt="Upload preview"
+                      className="max-h-44 w-full object-contain sm:max-h-52"
+                    />
+                    <button
+                      type="button"
+                      onClick={clearPhoto}
+                      className="absolute top-2 right-2 flex size-9 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
+                      aria-label="Remove photo"
+                    >
+                      <X className="size-4" />
+                    </button>
+                    {fileName && (
+                      <p className="border-t border-border/60 bg-cream/80 px-3 py-1.5 text-xs text-muted-foreground">
+                        {fileName} · ready to match
+                      </p>
+                    )}
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={clearPhoto}
-                    className="absolute top-2 right-2 flex size-10 items-center justify-center rounded-full bg-cream/95 text-foreground shadow-sm hover:bg-white"
-                    aria-label="Remove photo"
+                    onClick={() => fileRef.current?.click()}
+                    className="flex min-h-[9.5rem] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-8 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[11rem]"
                   >
-                    <X className="size-4" />
+                    <ImagePlus className="size-8 text-emerald-800" />
+                    <span className="text-sm font-medium text-primary sm:text-base">
+                      Drop or choose a photo
+                    </span>
+                    <span className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+                      JPG or PNG · marketplace twins via Grok Vision
+                    </span>
                   </button>
-                  {fileName && (
-                    <p className="border-t border-border/60 bg-cream/80 px-3 py-2 text-xs text-muted-foreground">
-                      {fileName} · ready to match
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="flex min-h-[12rem] w-full flex-col items-center justify-center gap-2.5 rounded-3xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-14 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[13.5rem]"
+                )}
+                {!previewUrl && fileName && (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Demo cue: <span className="font-medium">{fileName}</span>
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="vision-note"
+                  className="mb-1.5 block text-sm font-medium"
                 >
-                  <ImagePlus className="size-10 text-emerald-800" />
-                  <span className="text-base font-medium text-primary sm:text-lg">
-                    Drop or choose a photo
-                  </span>
-                  <span className="max-w-xs text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                    JPG or PNG · Leafy suggests similar eco finds from the
-                    marketplace
-                  </span>
-                </button>
-              )}
-              {!previewUrl && fileName && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Demo cue: <span className="font-medium">{fileName}</span>
+                  Optional hint for Leafy
+                </label>
+                <input
+                  id="vision-note"
+                  value={visionNote}
+                  onChange={(e) => setVisionNote(e.target.value)}
+                  placeholder="e.g. water bottle, rain jacket, tote…"
+                  className="h-11 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-12"
+                />
+              </div>
+
+              {visionError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+                >
+                  {visionError}
                 </p>
               )}
-            </div>
 
-            <div>
-              <label
-                htmlFor="vision-note"
-                className="mb-1.5 block text-sm font-medium"
-              >
-                Optional hint for Leafy
-              </label>
-              <input
-                id="vision-note"
-                value={visionNote}
-                onChange={(e) => setVisionNote(e.target.value)}
-                placeholder="e.g. water bottle, rain jacket, tote…"
-                className="h-12 w-full rounded-2xl border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:h-14"
-              />
-            </div>
-
-            {visionError && (
-              <p
-                role="alert"
-                className="rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-2 text-sm text-amber-950"
-              >
-                {visionError}
-              </p>
-            )}
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
-              {!previewUrl && (
+              <div className="mt-auto flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
+                {!previewUrl && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-12 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-14"
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    <Camera className="size-5" />
+                    Choose photo
+                  </Button>
+                )}
                 <Button
                   type="button"
-                  variant="outline"
-                  className="h-14 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-16"
-                  onClick={() => fileRef.current?.click()}
+                  size="lg"
+                  className="h-14 min-h-14 w-full flex-1 gap-2.5 rounded-2xl bg-emerald-800 text-lg font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-16 sm:min-h-16 sm:text-xl"
+                  disabled={thinking || (!fileName && !previewUrl)}
+                  onClick={() => void runVision()}
                 >
                   <Camera className="size-5" />
-                  Choose photo
+                  {thinking && mode === "vision"
+                    ? "Leafy is looking…"
+                    : "Match photo"}
                 </Button>
-              )}
-              <Button
-                type="button"
-                size="lg"
-                className="h-16 min-h-16 w-full flex-1 gap-3 rounded-2xl bg-emerald-800 text-xl font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:text-2xl"
-                disabled={thinking || (!fileName && !previewUrl)}
-                onClick={() => void runVision()}
-              >
-                <Camera className="size-6" />
-                {thinking ? "Leafy is looking…" : "Match photo"}
-              </Button>
+              </div>
             </div>
           </div>
-        )}
 
-        <div
-          className="mt-8 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/90 via-cream to-white p-4 sm:rounded-3xl sm:p-6"
-          role="region"
-          aria-label="Voice controls for Ask Leafy"
-        >
-          <p className="text-sm font-medium text-primary">Optional voice</p>
-          <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            Two different tools — Speak writes into the question box; Listen
-            waits for commands like Add to cart. Site voice help (below) opens
-            pages and never fills the box.
-          </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Button
-                type="button"
-                size="lg"
-                variant={dictating ? "default" : "outline"}
-                className={`min-h-14 w-full gap-2 text-base ${
-                  dictating
-                    ? "bg-red-600 text-white hover:bg-red-600/90"
-                    : "border-emerald-300 bg-white"
-                }`}
-                aria-pressed={dictating}
-                aria-label={
-                  dictating
-                    ? "Stop speaking into the question"
-                    : "Speak — dictate your question into the input"
-                }
-                disabled={thinking}
-                onClick={toggleSpeakForInput}
-              >
-                {dictating ? (
-                  <>
-                    <Mic className="size-5 animate-pulse" />
-                    Dictating… tap to stop
-                  </>
-                ) : (
-                  <>
-                    <Keyboard className="size-5" />
-                    Speak
-                  </>
-                )}
-              </Button>
-              <p className="px-1 text-xs leading-snug text-muted-foreground">
-                <strong className="font-medium text-foreground">Speak</strong>{" "}
-                — dictate your shopping question into the box.
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <Button
-                type="button"
-                size="lg"
-                variant={listening ? "default" : "outline"}
-                className={`min-h-14 w-full gap-2 text-base ${
-                  listening
-                    ? "bg-red-600 text-white hover:bg-red-600/90"
-                    : "border-emerald-300 bg-white"
-                }`}
-                aria-pressed={listening}
-                aria-label={
-                  listening
-                    ? "Stop listening"
-                    : "Listen — speak a question or Add to cart"
-                }
-                disabled={thinking}
-                onClick={toggleListen}
-              >
-                <Ear className={`size-5 ${listening ? "animate-pulse" : ""}`} />
-                {listening ? "Listening… tap to stop" : "Listen"}
-              </Button>
-              <p className="px-1 text-xs leading-snug text-muted-foreground">
-                <strong className="font-medium text-foreground">Listen</strong>{" "}
-                — hear commands &amp; follow-ups after Leafy answers.
-              </p>
-            </div>
-          </div>
-          <p className="mt-3 rounded-xl border border-emerald-100 bg-white/70 px-3 py-2 text-xs leading-relaxed text-emerald-950 sm:text-sm">
-            {VOICE_COMMAND_HINTS}
-          </p>
-          <div className="mt-3 flex flex-col gap-2">
-            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-foreground">
-              <input
-                type="checkbox"
-                className="size-5 accent-primary"
-                checked={autoSpeak}
-                onChange={(e) => {
-                  const on = e.target.checked;
-                  setAutoSpeak(on);
-                  saveAutoSpeakPreference(on);
-                  setVoiceStatus(
-                    on
-                      ? "Auto-speak on — Leafy will read answers aloud"
-                      : "Auto-speak off"
-                  );
-                }}
-              />
-              <span>Always read Leafy’s answers aloud</span>
-            </label>
-            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-foreground">
-              <input
-                type="checkbox"
-                className="size-5 accent-primary"
-                checked={listenAfterSpeak}
-                onChange={(e) => {
-                  const on = e.target.checked;
-                  setListenAfterSpeak(on);
-                  saveListenAfterSpeakPreference(on);
-                  setVoiceStatus(
-                    on
-                      ? "After reading aloud, Leafy will listen for Add to cart"
-                      : "Won’t auto-listen after reading aloud"
-                  );
-                }}
-              />
-              <span>After speaking, listen for “Add to cart”</span>
-            </label>
-            {(listening || dictating || speaking) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="min-h-11 gap-1.5 self-start"
-                onClick={stopLeafyVoice}
-              >
-                <VolumeX className="size-4" />
-                Stop all voice
-              </Button>
-            )}
-          </div>
-          <div
-            className="mt-2 min-h-[1.25rem] space-y-1 text-sm"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
+          {/* Compact voice help — available but less prominent */}
+          <details
+            ref={voiceDetailsRef}
+            className="group mt-4 rounded-2xl border border-emerald-200/70 bg-emerald-50/40 open:bg-gradient-to-br open:from-emerald-50/90 open:via-cream open:to-white"
           >
-            {interimHeard && (listening || dictating) && (
-              <p className="text-muted-foreground">
-                Hearing:{" "}
-                <span className="text-foreground">“{interimHeard}”</span>
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-3 text-sm font-medium text-emerald-950 marker:content-none [&::-webkit-details-marker]:hidden sm:px-4">
+              <span className="inline-flex items-center gap-2">
+                <Mic className="size-4 text-emerald-800" aria-hidden />
+                Voice help
+                <span className="hidden text-xs font-normal text-muted-foreground sm:inline">
+                  Speak · Listen · site commands
+                </span>
+              </span>
+              <span className="text-xs font-normal text-muted-foreground group-open:hidden">
+                Show
+              </span>
+              <span className="hidden text-xs font-normal text-muted-foreground group-open:inline">
+                Hide
+              </span>
+            </summary>
+            <div
+              className="border-t border-emerald-200/60 px-3.5 pb-4 pt-3 sm:px-4"
+              role="region"
+              aria-label="Voice controls for Ask Leafy"
+            >
+              <p className="text-xs text-muted-foreground sm:text-sm">
+                Speak writes into the question box; Listen waits for commands
+                like Add to cart. Site voice help opens pages and never fills
+                the box.
               </p>
-            )}
-            {voiceStatus && <p className="text-emerald-900">{voiceStatus}</p>}
-            {voiceError && <p className="text-amber-900">{voiceError}</p>}
-            {!isSpeechRecognitionSupported() && (
-              <p className="text-muted-foreground">
-                Speech recognition isn’t available here — type your question
-                above. Hearing answers aloud may still work in some browsers.
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant={dictating ? "default" : "outline"}
+                    className={`min-h-12 w-full gap-2 text-sm sm:min-h-11 sm:text-base ${
+                      dictating
+                        ? "bg-red-600 text-white hover:bg-red-600/90"
+                        : "border-emerald-300 bg-white"
+                    }`}
+                    aria-pressed={dictating}
+                    aria-label={
+                      dictating
+                        ? "Stop speaking into the question"
+                        : "Speak — dictate your question into the input"
+                    }
+                    disabled={thinking}
+                    onClick={toggleSpeakForInput}
+                  >
+                    {dictating ? (
+                      <>
+                        <Mic className="size-4 animate-pulse" />
+                        Dictating… tap to stop
+                      </>
+                    ) : (
+                      <>
+                        <Keyboard className="size-4" />
+                        Speak
+                      </>
+                    )}
+                  </Button>
+                  <p className="px-1 text-xs leading-snug text-muted-foreground">
+                    <strong className="font-medium text-foreground">
+                      Speak
+                    </strong>{" "}
+                    — dictate your shopping question into the box.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant={listening ? "default" : "outline"}
+                    className={`min-h-12 w-full gap-2 text-sm sm:min-h-11 sm:text-base ${
+                      listening
+                        ? "bg-red-600 text-white hover:bg-red-600/90"
+                        : "border-emerald-300 bg-white"
+                    }`}
+                    aria-pressed={listening}
+                    aria-label={
+                      listening
+                        ? "Stop listening"
+                        : "Listen — speak a question or Add to cart"
+                    }
+                    disabled={thinking}
+                    onClick={toggleListen}
+                  >
+                    <Ear
+                      className={`size-4 ${listening ? "animate-pulse" : ""}`}
+                    />
+                    {listening ? "Listening… tap to stop" : "Listen"}
+                  </Button>
+                  <p className="px-1 text-xs leading-snug text-muted-foreground">
+                    <strong className="font-medium text-foreground">
+                      Listen
+                    </strong>{" "}
+                    — hear commands &amp; follow-ups after Leafy answers.
+                  </p>
+                </div>
+              </div>
+              <p className="mt-2.5 rounded-xl border border-emerald-100 bg-white/70 px-3 py-2 text-xs leading-relaxed text-emerald-950">
+                {VOICE_COMMAND_HINTS}
               </p>
-            )}
-          </div>
-          <div className="mt-3">
-            <VoiceNavControl variant="panel" />
-          </div>
-        </div>
+              <div className="mt-2.5 flex flex-col gap-1.5">
+                <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={autoSpeak}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      setAutoSpeak(on);
+                      saveAutoSpeakPreference(on);
+                      setVoiceStatus(
+                        on
+                          ? "Auto-speak on — Leafy will read answers aloud"
+                          : "Auto-speak off"
+                      );
+                    }}
+                  />
+                  <span>Always read Leafy’s answers aloud</span>
+                </label>
+                <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={listenAfterSpeak}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      setListenAfterSpeak(on);
+                      saveListenAfterSpeakPreference(on);
+                      setVoiceStatus(
+                        on
+                          ? "After reading aloud, Leafy will listen for Add to cart"
+                          : "Won’t auto-listen after reading aloud"
+                      );
+                    }}
+                  />
+                  <span>After speaking, listen for “Add to cart”</span>
+                </label>
+                {(listening || dictating || speaking) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-10 gap-1.5 self-start"
+                    onClick={stopLeafyVoice}
+                  >
+                    <VolumeX className="size-4" />
+                    Stop all voice
+                  </Button>
+                )}
+              </div>
+              <div
+                className="mt-2 min-h-[1.25rem] space-y-1 text-sm"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {interimHeard && (listening || dictating) && (
+                  <p className="text-muted-foreground">
+                    Hearing:{" "}
+                    <span className="text-foreground">“{interimHeard}”</span>
+                  </p>
+                )}
+                {voiceStatus && (
+                  <p className="text-emerald-900">{voiceStatus}</p>
+                )}
+                {voiceError && <p className="text-amber-900">{voiceError}</p>}
+                {voiceClientReady && !isSpeechRecognitionSupported() && (
+                  <p className="text-muted-foreground">
+                    Speech recognition isn’t available here — type your
+                    question above. Hearing answers aloud may still work in
+                    some browsers.
+                  </p>
+                )}
+              </div>
+              <div className="mt-3">
+                <VoiceNavControl variant="panel" />
+              </div>
+            </div>
+          </details>
+        </section>
 
         {thinking && (
-          <div className="mt-8 animate-fb-fade-up rounded-2xl border border-dashed border-emerald-300 bg-emerald-50/50 px-5 py-6 text-center">
+          <div className="mt-8 scroll-mt-24 animate-fb-fade-up rounded-2xl border border-dashed border-emerald-300 bg-emerald-50/50 px-5 py-6 text-center">
             <Leaf className="mx-auto size-8 animate-fb-float text-primary" />
             <p className="font-heading mt-3 text-lg font-semibold text-primary">
               {mode === "vision"
@@ -1355,7 +1385,20 @@ export default function RecommendPage() {
         )}
 
         {!thinking && mode === "vision" && vision && (
-          <div className="mt-8 space-y-6 animate-fb-fade-up">
+          <div
+            ref={resultsSectionRef}
+            id="ask-leafy-results"
+            className="mt-8 space-y-8 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-7"
+          >
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                Results
+              </p>
+              <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+                Matches for your photo
+              </h2>
+            </div>
+
             {/* Summary */}
             <section className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-cream to-sky-50/40 px-4 py-4 sm:px-5">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
@@ -1464,7 +1507,14 @@ export default function RecommendPage() {
                   size="lg"
                   className="h-12 min-h-12 flex-1 gap-2 bg-emerald-800 text-cream hover:bg-emerald-900 sm:h-11 sm:flex-none"
                   disabled={findingStores || vision.productIds.length === 0}
-                  onClick={() => findNearestStoreFromVision()}
+                  onClick={() => {
+                    void findNearestStoreFromVision();
+                    window.requestAnimationFrame(() => {
+                      document
+                        .getElementById("ask-leafy-nearest-store")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    });
+                  }}
                 >
                   <MapPin className="size-4" />
                   {findingStores
@@ -1485,91 +1535,6 @@ export default function RecommendPage() {
               </div>
             </section>
 
-            <VisionNearestStorePanel
-              showLocal={showLocal}
-              finding={findingStores}
-              locationId={locationId}
-              maxMiles={maxMiles}
-              stores={nearbyStores}
-              placesEngine={placesEngine}
-              googleStatus={placesGoogleStatus}
-              googleMessage={placesGoogleMessage}
-              photoPreviewUrl={previewUrl}
-              country={activeLocation.country}
-              geoLabel={geoOverride?.label ?? null}
-              disabled={vision.productIds.length === 0}
-              photoLabels={vision.labels.map((l) => l.label)}
-              ecoMode={isEcoProductVision({
-                categoryHint: vision.categoryHint,
-                labels: vision.labels.map((l) => l.label),
-                productNames: vision.picks.map((p) => p.product.name),
-              })}
-              favouriteStoreIds={favouriteStoreIds}
-              onToggleFavourite={(store) => {
-                const { saved } = toggleLocalFavourite({
-                  kind: "store",
-                  id: store.id,
-                  name: store.name,
-                });
-                showSuccess(
-                  saved ? "Saved to Buy Local favourites" : "Removed from favourites",
-                  store.name
-                );
-              }}
-              buyLocalHref={buildAskLeafyBuyLocalHref({
-                cityId: geoOverride ? undefined : locationId,
-                maxMiles,
-                categoryHint: vision.categoryHint,
-                labels: vision.labels.map((l) => l.label),
-                productNames: vision.picks.map((p) => p.product.name),
-                productId: vision.productIds[0] ?? null,
-              })}
-              onLocationChange={(id) => {
-                setLocationId(id);
-                setGeoOverride(null);
-                if (showLocal) {
-                  void findNearestStoreFromVision({
-                    locationId: id,
-                    geo: null,
-                  });
-                }
-              }}
-              onMilesChange={(mi) => {
-                setMaxMiles(mi);
-                if (showLocal) {
-                  void findNearestStoreFromVision({ maxMiles: mi });
-                }
-              }}
-              onUseMyLocation={() => {
-                if (!navigator.geolocation) {
-                  setVisionError(
-                    "Location isn’t available — pick a UK city instead."
-                  );
-                  return;
-                }
-                navigator.geolocation.getCurrentPosition(
-                  (pos) => {
-                    const geo = {
-                      lat: pos.coords.latitude,
-                      lng: pos.coords.longitude,
-                      label: "Your current location",
-                    };
-                    setGeoOverride(geo);
-                    void findNearestStoreFromVision({
-                      geo: { lat: geo.lat, lng: geo.lng },
-                    });
-                  },
-                  () => {
-                    setVisionError(
-                      "Couldn’t read your location. Allow access, or pick London / Manchester."
-                    );
-                  },
-                  { enableHighAccuracy: false, timeout: 10000 }
-                );
-              }}
-              onFind={() => void findNearestStoreFromVision()}
-            />
-
             <AskLeafyResultCards
               picks={vision.picks}
               addedId={addedId}
@@ -1577,51 +1542,173 @@ export default function RecommendPage() {
               photoPreviewUrl={previewUrl}
             />
 
-            <AskLeafyNextSteps
-              highlightHref="/local"
-              buyLocalHref={buildAskLeafyBuyLocalHref({
-                cityId: geoOverride ? undefined : locationId,
-                maxMiles,
-                categoryHint: vision.categoryHint,
-                labels: vision.labels.map((l) => l.label),
-                productNames: vision.picks.map((p) => p.product.name),
-                productId: vision.productIds[0] ?? null,
-              })}
-              buyLocalHint={(() => {
-                const cats = mapVisionToLocalCategories({
+            {(vision.productIds.length > 0 || showLocal) && (
+              <section
+                id="ask-leafy-nearest-store"
+                aria-label="Nearest store for your photo"
+                className="scroll-mt-24 space-y-3 border-t border-emerald-200/70 pt-7"
+              >
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                    Nearby
+                  </p>
+                  <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+                    Nearest store
+                  </h2>
+                </div>
+                <VisionNearestStorePanel
+                  showLocal={showLocal}
+                  finding={findingStores}
+                  locationId={locationId}
+                  maxMiles={maxMiles}
+                  stores={nearbyStores}
+                  placesEngine={placesEngine}
+                  googleStatus={placesGoogleStatus}
+                  googleMessage={placesGoogleMessage}
+                  photoPreviewUrl={previewUrl}
+                  country={activeLocation.country}
+                  geoLabel={geoOverride?.label ?? null}
+                  disabled={vision.productIds.length === 0}
+                  photoLabels={vision.labels.map((l) => l.label)}
+                  ecoMode={isEcoProductVision({
+                    categoryHint: vision.categoryHint,
+                    labels: vision.labels.map((l) => l.label),
+                    productNames: vision.picks.map((p) => p.product.name),
+                  })}
+                  favouriteStoreIds={favouriteStoreIds}
+                  onToggleFavourite={(store) => {
+                    const { saved } = toggleLocalFavourite({
+                      kind: "store",
+                      id: store.id,
+                      name: store.name,
+                    });
+                    showSuccess(
+                      saved
+                        ? "Saved to Buy Local favourites"
+                        : "Removed from favourites",
+                      store.name
+                    );
+                  }}
+                  buyLocalHref={buildAskLeafyBuyLocalHref({
+                    cityId: geoOverride ? undefined : locationId,
+                    maxMiles,
+                    categoryHint: vision.categoryHint,
+                    labels: vision.labels.map((l) => l.label),
+                    productNames: vision.picks.map((p) => p.product.name),
+                    productId: vision.productIds[0] ?? null,
+                  })}
+                  onLocationChange={(id) => {
+                    setLocationId(id);
+                    setGeoOverride(null);
+                    if (showLocal) {
+                      void findNearestStoreFromVision({
+                        locationId: id,
+                        geo: null,
+                      });
+                    }
+                  }}
+                  onMilesChange={(mi) => {
+                    setMaxMiles(mi);
+                    if (showLocal) {
+                      void findNearestStoreFromVision({ maxMiles: mi });
+                    }
+                  }}
+                  onUseMyLocation={() => {
+                    if (!navigator.geolocation) {
+                      setVisionError(
+                        "Location isn’t available — pick a UK city instead."
+                      );
+                      return;
+                    }
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        const geo = {
+                          lat: pos.coords.latitude,
+                          lng: pos.coords.longitude,
+                          label: "Your current location",
+                        };
+                        setGeoOverride(geo);
+                        void findNearestStoreFromVision({
+                          geo: { lat: geo.lat, lng: geo.lng },
+                        });
+                      },
+                      () => {
+                        setVisionError(
+                          "Couldn’t read your location. Allow access, or pick London / Manchester."
+                        );
+                      },
+                      { enableHighAccuracy: false, timeout: 10000 }
+                    );
+                  }}
+                  onFind={() => void findNearestStoreFromVision()}
+                />
+              </section>
+            )}
+
+            <section
+              id="ask-leafy-next-steps"
+              aria-label="Next steps and other tools"
+              className="scroll-mt-24 space-y-4 border-t border-emerald-200/70 pt-7"
+            >
+              <AskLeafyNextSteps
+                highlightHref="/local"
+                buyLocalHref={buildAskLeafyBuyLocalHref({
+                  cityId: geoOverride ? undefined : locationId,
+                  maxMiles,
                   categoryHint: vision.categoryHint,
                   labels: vision.labels.map((l) => l.label),
                   productNames: vision.picks.map((p) => p.product.name),
-                });
-                if (cats.length === 0) {
-                  return "Check nearby stores & makers";
-                }
-                return `Filtered for ${cats
-                  .slice(0, 2)
-                  .map((c) =>
-                    c === "zero-waste"
-                      ? "zero-waste"
-                      : c === "refill"
-                        ? "refill"
-                        : c
-                  )
-                  .join(" · ")}`;
-              })()}
-            />
-            <AskLeafyDisclaimer />
-
-            <p className="text-center text-xs text-muted-foreground">
-              {vision.engine === "grok-vision"
-                ? placesEngine === "hybrid" || placesEngine === "google-places"
-                  ? "Live Grok Vision · live Google Places nearby"
-                  : "Live Grok Vision · set GOOGLE_MAPS_API_KEY for live nearby stores"
-                : "Demo vision · set XAI_API_KEY and GOOGLE_MAPS_API_KEY for the full stack"}
-            </p>
+                  productId: vision.productIds[0] ?? null,
+                })}
+                buyLocalHint={(() => {
+                  const cats = mapVisionToLocalCategories({
+                    categoryHint: vision.categoryHint,
+                    labels: vision.labels.map((l) => l.label),
+                    productNames: vision.picks.map((p) => p.product.name),
+                  });
+                  if (cats.length === 0) {
+                    return "Check nearby stores & makers";
+                  }
+                  return `Filtered for ${cats
+                    .slice(0, 2)
+                    .map((c) =>
+                      c === "zero-waste"
+                        ? "zero-waste"
+                        : c === "refill"
+                          ? "refill"
+                          : c
+                    )
+                    .join(" · ")}`;
+                })()}
+              />
+              <AskLeafyDisclaimer />
+              <p className="text-center text-xs text-muted-foreground">
+                {vision.engine === "grok-vision"
+                  ? placesEngine === "hybrid" ||
+                    placesEngine === "google-places"
+                    ? "Live Grok Vision · live Google Places nearby"
+                    : "Live Grok Vision · set GOOGLE_MAPS_API_KEY for live nearby stores"
+                  : "Demo vision · set XAI_API_KEY and GOOGLE_MAPS_API_KEY for the full stack"}
+              </p>
+            </section>
           </div>
         )}
 
         {!thinking && mode === "text" && result && (
-          <div className="mt-8 space-y-6 animate-fb-fade-up">
+          <div
+            ref={resultsSectionRef}
+            id="ask-leafy-results"
+            className="mt-8 space-y-8 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-7"
+          >
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                Results
+              </p>
+              <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+                Leafy’s picks for you
+              </h2>
+            </div>
+
             {/* Summary */}
             <section className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-cream to-sky-50/40 px-4 py-4 sm:px-5">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
@@ -1682,29 +1769,50 @@ export default function RecommendPage() {
               onAdd={handleAdd}
             />
 
-            <LocalStoresPanel
-              showLocal={showLocal}
-              locationId={locationId}
-              maxMiles={maxMiles}
-              localMatches={localMatches}
-              country={activeLocation.country}
-              disabled={activePicks.length === 0}
-              onLocationChange={setLocationId}
-              onMilesChange={setMaxMiles}
-              onFind={findLocalStores}
-            />
+            {(showLocal || activePicks.length > 0) && (
+              <section
+                id="ask-leafy-nearest-store"
+                aria-label="Find local stores"
+                className="scroll-mt-24 space-y-3 border-t border-emerald-200/70 pt-7"
+              >
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                    Nearby
+                  </p>
+                  <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+                    Local stores
+                  </h2>
+                </div>
+                <LocalStoresPanel
+                  showLocal={showLocal}
+                  locationId={locationId}
+                  maxMiles={maxMiles}
+                  localMatches={localMatches}
+                  country={activeLocation.country}
+                  disabled={activePicks.length === 0}
+                  onLocationChange={setLocationId}
+                  onMilesChange={setMaxMiles}
+                  onFind={findLocalStores}
+                />
+              </section>
+            )}
 
-            <AskLeafyNextSteps
-              highlightHref={
-                /local|nearby|refill/i.test(query) ? "/local" : undefined
-              }
-            />
-            <AskLeafyDisclaimer />
-
-            <p className="text-center text-xs text-muted-foreground">
-              Guidance from the Forest Buddies® marketplace catalog — always
-              check product details before you buy.
-            </p>
+            <section
+              id="ask-leafy-next-steps"
+              aria-label="Next steps and other tools"
+              className="scroll-mt-24 space-y-4 border-t border-emerald-200/70 pt-7"
+            >
+              <AskLeafyNextSteps
+                highlightHref={
+                  /local|nearby|refill/i.test(query) ? "/local" : undefined
+                }
+              />
+              <AskLeafyDisclaimer />
+              <p className="text-center text-xs text-muted-foreground">
+                Guidance from the Forest Buddies® marketplace catalog — always
+                check product details before you buy.
+              </p>
+            </section>
           </div>
         )}
       </div>
