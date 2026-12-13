@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 
 import {
+  friendlyPlacesStatusMessage,
   isGooglePlacesConfigured,
   searchNearbyGooglePlaces,
+  type GooglePlacesStatus,
 } from "@/lib/google-places";
 import {
   USER_LOCATION_OPTIONS,
@@ -16,10 +18,27 @@ import {
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
+function resolveEngine(input: {
+  googleConfigured: boolean;
+  googleStatus: GooglePlacesStatus;
+  googleCount: number;
+  forestCount: number;
+}): string {
+  if (!input.googleConfigured) return "not_configured";
+  if (input.googleStatus === "error") return "error";
+  if (input.googleCount > 0 && input.forestCount > 0) return "hybrid";
+  if (input.googleCount > 0) return "google-places";
+  if (input.forestCount > 0) return "forest-buddies";
+  if (input.googleStatus === "zero_results") return "zero_results";
+  return "google-places";
+}
+
 export async function GET() {
+  const configured = isGooglePlacesConfigured();
   return NextResponse.json({
-    configured: isGooglePlacesConfigured(),
-    engine: isGooglePlacesConfigured() ? "google-places" : "mock",
+    configured,
+    engine: configured ? "google-places" : "not_configured",
+    googleStatus: configured ? "ok" : "not_configured",
   });
 }
 
@@ -104,37 +123,42 @@ export async function POST(request: Request) {
   const forestStores = localMatchesToNearbyStores(makerMatches, user);
 
   let googleStores: NearbyStore[] = [];
+  let googleStatus: GooglePlacesStatus = "not_configured";
   let googleError: string | undefined;
   const googleConfigured = isGooglePlacesConfigured();
 
   if (googleConfigured) {
-    try {
-      const textQuery = buildPlacesSearchQuery({
-        categoryHint,
-        labels,
-        productNames:
-          productNames.length > 0
-            ? productNames
-            : makerMatches[0]?.matchingProducts.map((p) => p.product.name),
-        cityLabel: location?.label ?? (country === "gb" ? "United Kingdom" : ""),
-        country,
-      });
-      googleStores = await searchNearbyGooglePlaces({
-        user,
-        maxMiles,
-        textQuery,
-        categoryHint,
-        regionCode: country,
-        limit,
-      });
-    } catch (err) {
-      googleError =
-        err instanceof Error ? err.message : "Google Places request failed";
+    const textQuery = buildPlacesSearchQuery({
+      categoryHint,
+      labels,
+      productNames:
+        productNames.length > 0
+          ? productNames
+          : makerMatches[0]?.matchingProducts.map((p) => p.product.name),
+      cityLabel: location?.label ?? (country === "gb" ? "United Kingdom" : ""),
+      country,
+    });
+    const placesResult = await searchNearbyGooglePlaces({
+      user,
+      maxMiles,
+      textQuery,
+      categoryHint,
+      regionCode: country,
+      limit,
+    });
+    googleStores = placesResult.stores;
+    googleStatus = placesResult.status;
+    if (placesResult.status === "error") {
+      googleError = placesResult.errorDetail;
       console.error("[api/places/nearby]", googleError);
     }
+  } else {
+    googleStatus = "not_configured";
   }
 
-  // Prefer Forest Buddies matches first, then fill with Google by distance
+  // Prefer Forest Buddies matches first, then fill with Google by distance.
+  // When Places isn’t configured or failed, still include labelled makers so
+  // Ask Leafy can show them under an explicit demo / fallback notice.
   const seenNames = new Set(forestStores.map((s) => s.name.toLowerCase()));
   const merged: NearbyStore[] = [...forestStores];
   for (const store of googleStores) {
@@ -143,7 +167,6 @@ export async function POST(request: Request) {
     seenNames.add(store.name.toLowerCase());
   }
   merged.sort((a, b) => {
-    // Forest Buddies product matches slightly preferred when distances are close
     if (Math.abs(a.distanceMi - b.distanceMi) < 1.5) {
       if (a.source !== b.source) {
         return a.source === "forest-buddies" ? -1 : 1;
@@ -152,16 +175,25 @@ export async function POST(request: Request) {
     return a.distanceMi - b.distanceMi;
   });
 
+  const engine = resolveEngine({
+    googleConfigured,
+    googleStatus,
+    googleCount: googleStores.length,
+    forestCount: forestStores.length,
+  });
+
+  const googleMessage = friendlyPlacesStatusMessage(googleStatus, {
+    includeDevHint: googleStatus === "not_configured",
+  });
+
   return NextResponse.json({
     stores: merged.slice(0, limit),
     forestCount: forestStores.length,
     googleCount: googleStores.length,
-    engine: googleConfigured
-      ? googleStores.length > 0
-        ? "hybrid"
-        : "forest-buddies"
-      : "mock",
+    engine,
     googleConfigured,
+    googleStatus,
+    googleMessage: googleMessage || undefined,
     googleError,
     user: {
       lat: user.lat,

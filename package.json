@@ -27,7 +27,8 @@
     "test:emails": "npx mocha tests/transactional-emails.test.mjs --timeout 10000",
     "test:auth-redirect": "npx mocha tests/auth-redirect.test.mjs --timeout 10000",
     "test:voice-nav": "npx mocha tests/voice-nav.test.mjs tests/voice-speech.test.mjs tests/voice-nav-control.test.mjs --timeout 20000",
-    "test:ask-leafy-vision": "npx mocha tests/ask-leafy-vision.test.mjs --timeout 10000"
+    "test:ask-leafy-vision": "npx mocha tests/ask-leafy-vision.test.mjs --timeout 10000",
+    "test:ask-leafy-nearest-store": "npx mocha tests/ask-leafy-nearest-store.test.mjs --timeout 10000"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

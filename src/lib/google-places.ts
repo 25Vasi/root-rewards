@@ -1,3 +1,5 @@
+import "server-only";
+
 import {
   milesBetween,
   type GeoPoint,
@@ -10,8 +12,52 @@ const PLACES_TEXT_URL = "https://places.googleapis.com/v1/places:searchText";
 const PLACES_NEARBY_URL =
   "https://places.googleapis.com/v1/places:searchNearby";
 
+export type GooglePlacesStatus =
+  | "ok"
+  | "not_configured"
+  | "error"
+  | "zero_results";
+
+export type GooglePlacesSearchResult = {
+  stores: NearbyStore[];
+  status: GooglePlacesStatus;
+  /** Sanitized technical detail for logs / API — never includes the API key */
+  errorDetail?: string;
+};
+
 export function isGooglePlacesConfigured(): boolean {
   return Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim());
+}
+
+/** Strip secrets from error text before logging or returning to clients. */
+export function sanitizePlacesErrorDetail(message: string): string {
+  let msg = String(message ?? "");
+  const key = process.env.GOOGLE_MAPS_API_KEY?.trim();
+  if (key && msg.includes(key)) {
+    msg = msg.split(key).join("[redacted]");
+  }
+  // Drop common key-shaped query params if Google echoes them
+  msg = msg.replace(/key=[^&\s"']+/gi, "key=[redacted]");
+  return msg.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+export function friendlyPlacesStatusMessage(
+  status: GooglePlacesStatus,
+  options?: { includeDevHint?: boolean }
+): string {
+  switch (status) {
+    case "not_configured":
+      return options?.includeDevHint
+        ? "Google Places isn’t configured on this server yet. Add GOOGLE_MAPS_API_KEY with Places API (New) enabled to show live nearby stores. Until then, any makers below are demo catalog matches — not live Maps results."
+        : "Google Places isn’t configured yet. Add GOOGLE_MAPS_API_KEY (Places API New) on the server to show live shops near you.";
+    case "error":
+      return "We couldn’t reach Google Places right now. Check the API key and that Places API (New) is enabled, then try again — or pick another city.";
+    case "zero_results":
+      return "No Google Maps stores matched in this range. Widen the radius or try another city.";
+    case "ok":
+    default:
+      return "";
+  }
 }
 
 type PlacesApiPlace = {
@@ -82,7 +128,8 @@ function toNearbyStore(
     distanceMi: Number(distanceMi.toFixed(2)),
     lat,
     lng,
-    blurb: place.types?.slice(0, 2).join(" · ").replace(/_/g, " ") ||
+    blurb:
+      place.types?.slice(0, 2).join(" · ").replace(/_/g, " ") ||
       "Local store from Google Maps",
     source: "google",
     openNow:
@@ -120,7 +167,9 @@ async function placesPost(
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     throw new Error(
-      `Google Places ${res.status}: ${errText.slice(0, 180) || res.statusText}`
+      sanitizePlacesErrorDetail(
+        `Google Places ${res.status}: ${errText.slice(0, 180) || res.statusText}`
+      )
     );
   }
 
@@ -145,6 +194,7 @@ const FIELD_MASK = [
 /**
  * Search Google Places (New) near a point for eco / category-relevant stores.
  * Requires GOOGLE_MAPS_API_KEY with Places API (New) enabled.
+ * Server-only — never call from client components.
  */
 export async function searchNearbyGooglePlaces(input: {
   user: GeoPoint;
@@ -154,8 +204,10 @@ export async function searchNearbyGooglePlaces(input: {
   /** ISO country for Places region bias (e.g. "gb") */
   regionCode?: string | null;
   limit?: number;
-}): Promise<NearbyStore[]> {
-  if (!isGooglePlacesConfigured()) return [];
+}): Promise<GooglePlacesSearchResult> {
+  if (!isGooglePlacesConfigured()) {
+    return { stores: [], status: "not_configured" };
+  }
 
   const limit = Math.min(8, Math.max(1, input.limit ?? 5));
   const radiusMeters = Math.min(
@@ -166,6 +218,7 @@ export async function searchNearbyGooglePlaces(input: {
   const languageCode = regionCode === "GB" ? "en-GB" : "en";
 
   let places: PlacesApiPlace[] = [];
+  let lastError: string | undefined;
 
   try {
     places = await placesPost(
@@ -188,7 +241,10 @@ export async function searchNearbyGooglePlaces(input: {
       FIELD_MASK
     );
   } catch (err) {
-    console.error("[google-places] text search failed", err);
+    lastError = sanitizePlacesErrorDetail(
+      err instanceof Error ? err.message : "Text search failed"
+    );
+    console.error("[google-places] text search failed", lastError);
   }
 
   if (places.length < 2) {
@@ -221,14 +277,28 @@ export async function searchNearbyGooglePlaces(input: {
         if (p.id) seen.add(p.id);
       }
     } catch (err) {
-      console.error("[google-places] nearby search failed", err);
+      const detail = sanitizePlacesErrorDetail(
+        err instanceof Error ? err.message : "Nearby search failed"
+      );
+      lastError = lastError ?? detail;
+      console.error("[google-places] nearby search failed", detail);
     }
   }
 
-  return places
+  if (places.length === 0 && lastError) {
+    return { stores: [], status: "error", errorDetail: lastError };
+  }
+
+  const stores = places
     .map((p, i) => toNearbyStore(p, input.user, i))
     .filter((s): s is NearbyStore => Boolean(s))
     .filter((s) => s.distanceMi <= input.maxMiles + 0.5)
     .sort((a, b) => a.distanceMi - b.distanceMi)
     .slice(0, limit);
+
+  if (stores.length === 0) {
+    return { stores: [], status: "zero_results" };
+  }
+
+  return { stores, status: "ok" };
 }
