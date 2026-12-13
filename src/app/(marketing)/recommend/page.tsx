@@ -140,8 +140,21 @@ export default function RecommendPage() {
   );
   const [nearbyStores, setNearbyStores] = useState<NearbyStore[] | null>(null);
   const [placesEngine, setPlacesEngine] = useState<
-    "unknown" | "mock" | "hybrid" | "forest-buddies" | "google-places"
+    | "unknown"
+    | "mock"
+    | "hybrid"
+    | "forest-buddies"
+    | "google-places"
+    | "not_configured"
+    | "error"
+    | "zero_results"
   >("unknown");
+  const [placesGoogleStatus, setPlacesGoogleStatus] = useState<
+    "ok" | "not_configured" | "error" | "zero_results" | null
+  >(null);
+  const [placesGoogleMessage, setPlacesGoogleMessage] = useState<string | null>(
+    null
+  );
   const [findingStores, setFindingStores] = useState(false);
   const [geoOverride, setGeoOverride] = useState<{
     lat: number;
@@ -181,12 +194,31 @@ export default function RecommendPage() {
       });
     void fetch("/api/places/nearby")
       .then((r) => r.json())
-      .then((data: { configured?: boolean }) => {
-        if (cancelled) return;
-        setPlacesEngine(data.configured ? "google-places" : "mock");
-      })
+      .then(
+        (data: {
+          configured?: boolean;
+          engine?: string;
+          googleStatus?: "ok" | "not_configured" | "error" | "zero_results";
+        }) => {
+          if (cancelled) return;
+          if (data.configured) {
+            setPlacesEngine("google-places");
+            setPlacesGoogleStatus(data.googleStatus ?? "ok");
+            setPlacesGoogleMessage(null);
+          } else {
+            setPlacesEngine("not_configured");
+            setPlacesGoogleStatus("not_configured");
+            setPlacesGoogleMessage(
+              "Google Places isn’t configured yet. Add GOOGLE_MAPS_API_KEY (Places API New) on the server to show live shops near you."
+            );
+          }
+        }
+      )
       .catch(() => {
-        if (!cancelled) setPlacesEngine("mock");
+        if (!cancelled) {
+          setPlacesEngine("not_configured");
+          setPlacesGoogleStatus("not_configured");
+        }
       });
     return () => {
       cancelled = true;
@@ -710,6 +742,9 @@ export default function RecommendPage() {
         stores?: NearbyStore[];
         engine?: string;
         error?: string;
+        googleConfigured?: boolean;
+        googleStatus?: "ok" | "not_configured" | "error" | "zero_results";
+        googleMessage?: string;
       };
       if (!res.ok) {
         throw new Error(data.error ?? "Could not find nearby stores.");
@@ -719,12 +754,22 @@ export default function RecommendPage() {
         data.engine === "hybrid" ||
         data.engine === "mock" ||
         data.engine === "forest-buddies" ||
-        data.engine === "google-places"
+        data.engine === "google-places" ||
+        data.engine === "not_configured" ||
+        data.engine === "error" ||
+        data.engine === "zero_results"
       ) {
         setPlacesEngine(data.engine);
       }
+      setPlacesGoogleStatus(data.googleStatus ?? null);
+      setPlacesGoogleMessage(data.googleMessage ?? null);
     } catch {
       setNearbyStores([]);
+      setPlacesEngine("error");
+      setPlacesGoogleStatus("error");
+      setPlacesGoogleMessage(
+        "We couldn’t reach Google Places right now. Try again in a moment, or pick another city."
+      );
     } finally {
       setFindingStores(false);
     }
@@ -1397,7 +1442,11 @@ export default function RecommendPage() {
                 <p className="text-xs text-muted-foreground sm:max-w-[14rem]">
                   {placesEngine === "google-places" || placesEngine === "hybrid"
                     ? "Live Google Maps + Forest Buddies® makers"
-                    : "Local options are estimates — confirm stock in store"}
+                    : placesEngine === "not_configured"
+                      ? "Set GOOGLE_MAPS_API_KEY for live nearby stores"
+                      : placesEngine === "error"
+                        ? "Places lookup failed — try again"
+                        : "Confirm stock in store before you go"}
                 </p>
               </div>
             </section>
@@ -1409,6 +1458,9 @@ export default function RecommendPage() {
               maxMiles={maxMiles}
               stores={nearbyStores}
               placesEngine={placesEngine}
+              googleStatus={placesGoogleStatus}
+              googleMessage={placesGoogleMessage}
+              photoPreviewUrl={previewUrl}
               country={activeLocation.country}
               geoLabel={geoOverride?.label ?? null}
               disabled={vision.productIds.length === 0}
@@ -1471,7 +1523,9 @@ export default function RecommendPage() {
 
             <p className="text-center text-xs text-muted-foreground">
               {vision.engine === "grok-vision"
-                ? "Live Grok Vision · nearest store uses makers + Google Places when configured"
+                ? placesEngine === "hybrid" || placesEngine === "google-places"
+                  ? "Live Grok Vision · live Google Places nearby"
+                  : "Live Grok Vision · set GOOGLE_MAPS_API_KEY for live nearby stores"
                 : "Demo vision · set XAI_API_KEY and GOOGLE_MAPS_API_KEY for the full stack"}
             </p>
           </div>
@@ -1576,6 +1630,9 @@ function VisionNearestStorePanel({
   maxMiles,
   stores,
   placesEngine,
+  googleStatus,
+  googleMessage,
+  photoPreviewUrl,
   country,
   geoLabel,
   disabled,
@@ -1591,6 +1648,9 @@ function VisionNearestStorePanel({
   maxMiles: (typeof DISTANCE_OPTIONS_MI)[number];
   stores: NearbyStore[] | null;
   placesEngine: string;
+  googleStatus: "ok" | "not_configured" | "error" | "zero_results" | null;
+  googleMessage: string | null;
+  photoPreviewUrl?: string | null;
   country: "gb" | "us";
   geoLabel: string | null;
   disabled: boolean;
@@ -1600,8 +1660,18 @@ function VisionNearestStorePanel({
   onUseMyLocation: () => void;
   onFind: () => void;
 }) {
-  const nearest = stores?.[0] ?? null;
-  const others = stores?.slice(1) ?? [];
+  const googleStores = (stores ?? []).filter((s) => s.source === "google");
+  const makerStores = (stores ?? []).filter((s) => s.source === "forest-buddies");
+  const livePlaces =
+    googleStatus === "ok" ||
+    placesEngine === "hybrid" ||
+    placesEngine === "google-places";
+  // Prefer a Google result as “closest” when Places is live
+  const nearest =
+    (livePlaces ? googleStores[0] : null) ??
+    stores?.[0] ??
+    null;
+  const others = (stores ?? []).filter((s) => s.id !== nearest?.id);
   const engineLabel =
     placesEngine === "hybrid"
       ? "Forest Buddies® + Google Maps"
@@ -1609,18 +1679,44 @@ function VisionNearestStorePanel({
         ? "Google Maps Places"
         : placesEngine === "forest-buddies"
           ? "Forest Buddies® makers"
-          : "Enhanced mock makers";
+          : placesEngine === "not_configured"
+            ? "Places not configured"
+            : placesEngine === "error"
+              ? "Places unavailable"
+              : placesEngine === "zero_results"
+                ? "No Maps matches in range"
+                : "Waiting for Places";
+
+  const statusTone =
+    googleStatus === "error"
+      ? "border-rose-200 bg-rose-50/90 text-rose-950"
+      : googleStatus === "not_configured"
+        ? "border-amber-200 bg-amber-50/90 text-amber-950"
+        : googleStatus === "zero_results"
+          ? "border-sky-200 bg-sky-50/90 text-sky-950"
+          : "border-emerald-200 bg-emerald-50/80 text-emerald-950";
+
+  const showStatusBanner =
+    Boolean(googleMessage) &&
+    (googleStatus === "not_configured" ||
+      googleStatus === "error" ||
+      googleStatus === "zero_results");
+
+  const showDemoMakersOnly =
+    !livePlaces &&
+    makerStores.length > 0 &&
+    (googleStatus === "not_configured" || googleStatus === "error");
 
   return (
-    <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-white via-emerald-50/40 to-cream p-5 shadow-sm sm:p-6">
+    <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-white via-emerald-50/40 to-cream p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2 font-heading text-lg font-semibold text-primary">
-            <Navigation className="size-5 text-emerald-800" />
+            <Navigation className="size-5 shrink-0 text-emerald-800" />
             Nearest store for your photo
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            UK-ready distance, directions, and availability hints — {engineLabel}.
+            Distance, directions, and open-now hints — {engineLabel}.
           </p>
           {photoLabels.length > 0 && (
             <p className="mt-2 text-xs text-emerald-900/80">
@@ -1636,11 +1732,11 @@ function VisionNearestStorePanel({
             </p>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
           <Button
             type="button"
             variant="outline"
-            className="gap-1.5"
+            className="min-h-11 flex-1 gap-1.5 sm:flex-none"
             disabled={disabled || finding}
             onClick={onUseMyLocation}
           >
@@ -1649,7 +1745,7 @@ function VisionNearestStorePanel({
           </Button>
           <Button
             type="button"
-            className="gap-1.5"
+            className="min-h-11 flex-1 gap-1.5 sm:flex-none"
             disabled={disabled || finding}
             onClick={onFind}
           >
@@ -1662,6 +1758,23 @@ function VisionNearestStorePanel({
           </Button>
         </div>
       </div>
+
+      {photoPreviewUrl ? (
+        <div className="mt-4 flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-white/90 px-3 py-2.5 sm:gap-4 sm:px-4">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={photoPreviewUrl}
+            alt="Your uploaded photo"
+            className="size-16 shrink-0 rounded-xl object-cover sm:size-20"
+          />
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-primary">Your photo</p>
+            <p className="text-xs text-muted-foreground">
+              Nearby stores are matched from this Snap &amp; Match upload.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
         <div className="flex-1">
@@ -1715,6 +1828,21 @@ function VisionNearestStorePanel({
 
       {showLocal && !finding && stores && (
         <div className="mt-4 space-y-3">
+          {showStatusBanner && googleMessage ? (
+            <div
+              role="status"
+              className={`rounded-xl border px-3.5 py-3 text-sm leading-relaxed ${statusTone}`}
+            >
+              {googleMessage}
+            </div>
+          ) : null}
+
+          {showDemoMakersOnly ? (
+            <p className="text-xs font-semibold uppercase tracking-wide text-amber-900/80">
+              Demo catalog makers (not live Google Maps)
+            </p>
+          ) : null}
+
           {nearest ? (
             <>
               <div className="rounded-2xl border border-primary/20 bg-white/90 p-4 shadow-sm">
@@ -1733,7 +1861,9 @@ function VisionNearestStorePanel({
                       >
                         {nearest.source === "google"
                           ? "Google Maps"
-                          : "Forest Buddies®"}
+                          : showDemoMakersOnly
+                            ? "Demo maker"
+                            : "Forest Buddies®"}
                       </Badge>
                     </div>
                     <h3 className="font-heading text-xl font-semibold text-primary">
@@ -1843,19 +1973,30 @@ function VisionNearestStorePanel({
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="font-medium text-primary">{store.name}</p>
                           <Badge variant="outline" className="text-[10px]">
-                            {store.source === "google" ? "Maps" : "FB"}
+                            {store.source === "google"
+                              ? "Maps"
+                              : showDemoMakersOnly
+                                ? "Demo"
+                                : "FB"}
                           </Badge>
                         </div>
                         <p className="text-xs text-muted-foreground">
+                          {store.address ? `${store.address} · ` : ""}
                           {store.city} ·{" "}
                           <span className="font-medium text-emerald-900">
                             {formatDistance(store.distanceMi, country)}
                           </span>
+                          {store.rating != null
+                            ? ` · ${store.rating.toFixed(1)}★`
+                            : ""}
+                          {store.openNow === true
+                            ? " · Open now"
+                            : store.openNow === false
+                              ? " · Closed"
+                              : ""}
                           {store.matchingProductNames[0]
                             ? ` · ${store.matchingProductNames[0]}`
-                            : store.availabilityHint
-                              ? ` · ${store.availabilityHint}`
-                              : ""}
+                            : ""}
                         </p>
                       </div>
                       <Button
@@ -1865,14 +2006,14 @@ function VisionNearestStorePanel({
                         nativeButton={false}
                         render={
                           <a
-                            href={store.directionsUrl}
+                            href={store.mapsUrl || store.directionsUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                           />
                         }
                       >
-                        <Navigation className="size-3.5" />
-                        Go
+                        <ExternalLink className="size-3.5" />
+                        Maps
                       </Button>
                     </div>
                   ))}
@@ -1881,22 +2022,30 @@ function VisionNearestStorePanel({
             </>
           ) : (
             <div className="rounded-xl border border-dashed border-border bg-secondary/30 px-4 py-3 text-sm text-muted-foreground">
-              No stores in range for this photo yet. Widen the radius or try
-              another city — or browse{" "}
-              <Link
-                href="/local"
-                className="font-medium text-primary underline-offset-2 hover:underline"
-              >
-                Buy Local
-              </Link>
-              .
+              {showStatusBanner
+                ? "No store cards to show yet for this photo."
+                : "No stores in range for this photo yet. Widen the radius or try another city — or browse "}
+              {!showStatusBanner ? (
+                <>
+                  <Link
+                    href="/local"
+                    className="font-medium text-primary underline-offset-2 hover:underline"
+                  >
+                    Buy Local
+                  </Link>
+                  .
+                </>
+              ) : null}
             </div>
           )}
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            {STOCK_SIMULATION_DISCLAIMER}{" "}
-            {placesEngine === "hybrid" || placesEngine === "google-places"
-              ? "Google results show live maps data; product shelf status stays simulated."
-              : "Add GOOGLE_MAPS_API_KEY (Places API New) for live nearby stores."}
+            {livePlaces
+              ? "Google results show live Maps data; product shelf status is not verified."
+              : googleStatus === "not_configured"
+                ? "Live nearby stores need GOOGLE_MAPS_API_KEY with Places API (New) enabled on Vercel."
+                : googleStatus === "error"
+                  ? "Fix the Places request (key, billing, or API enablement), then tap Update results."
+                  : STOCK_SIMULATION_DISCLAIMER}
           </p>
         </div>
       )}

@@ -57,6 +57,32 @@ Snap & Match on `/recommend` calls `POST /api/vision/analyze`. Server code reads
 
 Without `XAI_API_KEY`, the API returns an explicitly labelled **demo** mock (local/dev). When the key is set but the upstream model call fails, the API returns a clear error (no silent demo swap). Prefer unsetting `XAI_VISION_MODEL` on Vercel so production uses the code default; if it is still set to a retired id (`grok-2-vision-1212`), the server ignores it and falls back to `grok-4.7`.
 
+### Ask Leafy nearest stores (Google Places)
+
+“Nearest store for your photo” on `/recommend` (and Buy Local nearby) calls `POST /api/places/nearby`. Server code reads:
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `GOOGLE_MAPS_API_KEY` | For live Places | Google Cloud API key with **Places API (New)** enabled. Server-only — never use `NEXT_PUBLIC_`. |
+
+**Google Cloud setup**
+
+1. Create (or open) a project in [Google Cloud Console](https://console.cloud.google.com/).
+2. Enable **Places API (New)** (API Library → search “Places API (New)”).
+3. Create an API key (APIs & Services → Credentials). Prefer restricting the key to Places API (New) and to your server / Vercel egress where possible.
+4. Put the key in `.env.local` as `GOOGLE_MAPS_API_KEY=…` for local dev.
+
+Without the key, Ask Leafy shows a clear **not configured** message (and may list labelled demo catalog makers). When the key is set but Places returns an error, the UI shows a **request failed** message — it does not silently pretend demo pins are live Maps results.
+
+**Exactly what to set on Vercel**
+
+1. Vercel project → **Settings → Environment Variables**.
+2. Add name: `GOOGLE_MAPS_API_KEY` (exact spelling).
+3. Value: your Google Cloud API key string (Production + Preview as needed).
+4. Do **not** prefix with `NEXT_PUBLIC_`.
+5. Redeploy so serverless routes pick up the variable.
+6. Confirm: open `/recommend`, Snap & Match a photo, then **Find nearest store** — you should see Google Maps–sourced cards (name, address, distance, rating/open-now when available, Open in Maps). `GET /api/places/nearby` should report `"configured": true`.
+
 ### Suggested Firestore collections
 
 - `users/{uid}` — profile: `email`, `displayName`, `role`, `affiliateCode`, `updatedAt`
