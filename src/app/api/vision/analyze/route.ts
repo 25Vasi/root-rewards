@@ -104,7 +104,7 @@ export async function POST(request: Request) {
       err instanceof Error ? err.message : "Grok Vision request failed";
     const model = resolveXaiVisionModel();
     // Log details server-side only — never echo the API key.
-    console.error("[vision/analyze] Grok Vision failed", {
+    console.error("[ask-leafy] vision match failed", {
       model,
       message,
     });
@@ -112,6 +112,7 @@ export async function POST(request: Request) {
       {
         error: friendlyVisionErrorMessage(message),
         code: "vision_upstream_error",
+        model,
       },
       { status: 502 }
     );

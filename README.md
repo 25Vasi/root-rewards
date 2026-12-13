@@ -53,9 +53,9 @@ Snap & Match on `/recommend` calls `POST /api/vision/analyze`. Server code reads
 | Variable | Required | Purpose |
 |----------|----------|---------|
 | `XAI_API_KEY` | For live vision | xAI API bearer token (same name as on Vercel). Never expose to the client. |
-| `XAI_VISION_MODEL` | Optional | Vision-capable model id. Defaults to `grok-4.7`. |
+| `XAI_VISION_MODEL` | Optional | Vision-capable model id. Defaults to `grok-4.7`. Resolved only by `resolveXaiVisionModel()` — deprecated `grok-2-vision*` values are ignored with a server warning. |
 
-Without `XAI_API_KEY`, the API returns an explicitly labelled **demo** mock (local/dev). When the key is set but the upstream model call fails, the API returns a clear error (no silent demo swap). Set `XAI_VISION_MODEL` on Vercel only if you need to override the default; `XAI_API_KEY` is already the key the server reads.
+Without `XAI_API_KEY`, the API returns an explicitly labelled **demo** mock (local/dev). When the key is set but the upstream model call fails, the API returns a clear error (no silent demo swap). Prefer unsetting `XAI_VISION_MODEL` on Vercel so production uses the code default; if it is still set to a retired id (`grok-2-vision-1212`), the server ignores it and falls back to `grok-4.7`.
 
 ### Suggested Firestore collections
 

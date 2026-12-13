@@ -16,16 +16,43 @@ const XAI_RESPONSES_URL = "https://api.x.ai/v1/responses";
  * Default vision-capable xAI model for Ask Leafy photo matching.
  * Prefer `grok-4.7` (text + image input) per current xAI docs:
  * https://docs.x.ai/docs/models — override with `XAI_VISION_MODEL`.
+ *
+ * Single source of truth: Ask Leafy (`/api/vision/analyze`) and Parts Finder
+ * both call {@link resolveXaiVisionModel}. Do not read `XAI_VISION_MODEL`
+ * (or any other model alias) outside this helper.
  */
 export const DEFAULT_XAI_VISION_MODEL = "grok-4.7";
+
+/**
+ * Retired / unavailable vision model ids that must never be sent upstream,
+ * even if a stale Vercel/local env still sets `XAI_VISION_MODEL` to them.
+ */
+export function isDeprecatedXaiVisionModel(model: string): boolean {
+  const id = model.trim().toLowerCase();
+  if (!id) return false;
+  // Exact retired id and any grok-2-vision* family (e.g. grok-2-vision-1212).
+  return id === "grok-2-vision-1212" || id.startsWith("grok-2-vision");
+}
 
 export function isGrokVisionConfigured(): boolean {
   return Boolean(process.env.XAI_API_KEY?.trim());
 }
 
-/** Model id sent to xAI (`XAI_VISION_MODEL` or {@link DEFAULT_XAI_VISION_MODEL}). */
+/**
+ * Model id sent to xAI.
+ * Reads only `XAI_VISION_MODEL` (optional). Ignores known-deprecated values
+ * so a stale production env cannot break photo matching.
+ */
 export function resolveXaiVisionModel(): string {
-  return process.env.XAI_VISION_MODEL?.trim() || DEFAULT_XAI_VISION_MODEL;
+  const raw = process.env.XAI_VISION_MODEL?.trim();
+  if (!raw) return DEFAULT_XAI_VISION_MODEL;
+  if (isDeprecatedXaiVisionModel(raw)) {
+    console.warn(
+      `[ask-leafy] ignoring deprecated XAI_VISION_MODEL=${raw}; using default=${DEFAULT_XAI_VISION_MODEL}`
+    );
+    return DEFAULT_XAI_VISION_MODEL;
+  }
+  return raw;
 }
 
 /** Map raw upstream failures to a short shopper-facing message (never includes secrets). */
@@ -242,6 +269,7 @@ export async function analyzeWithGrokVision(input: {
   const limit = input.limit ?? 4;
   const catalog = catalogForVisionPrompt(36);
   const model = resolveXaiVisionModel();
+  console.info(`[ask-leafy] vision match using model=${model}`);
   const noteLine = input.note?.trim()
     ? `Shopper hint: ${input.note.trim().slice(0, 120)}`
     : "No extra hint from the shopper.";
@@ -302,7 +330,7 @@ Rules:
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     throw new Error(
-      `Grok Vision error ${res.status}: ${errText.slice(0, 200) || res.statusText}`
+      `Grok Vision error ${res.status} model=${model}: ${errText.slice(0, 200) || res.statusText}`
     );
   }
 
@@ -310,7 +338,9 @@ Rules:
   const text = extractOutputText(payload);
   const parsed = parseJsonObject(text);
   if (!parsed) {
-    throw new Error("Grok Vision returned an unreadable response");
+    throw new Error(
+      `Grok Vision returned an unreadable response model=${model}`
+    );
   }
 
   return draftToVisionResult(normalizeDraft(parsed), input.fileName, limit);

@@ -124,6 +124,7 @@ export async function identifyAutoPartWithGrokVision(input: {
   }
 
   const model = resolveXaiVisionModel();
+  console.info(`[ask-leafy] parts vision using model=${model}`);
   const kindList = PART_KIND_OPTIONS.map((o) => `${o.id} (${o.label})`).join(
     ", "
   );
@@ -199,7 +200,7 @@ Rules:
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     throw new Error(
-      `Grok Vision error ${res.status}: ${errText.slice(0, 200) || res.statusText}`
+      `Grok Vision error ${res.status} model=${model}: ${errText.slice(0, 200) || res.statusText}`
     );
   }
 
@@ -207,7 +208,9 @@ Rules:
   const text = extractOutputText(payload);
   const parsed = parseJsonObject(text);
   if (!parsed) {
-    throw new Error("Grok Vision returned an unreadable parts response");
+    throw new Error(
+      `Grok Vision returned an unreadable parts response model=${model}`
+    );
   }
 
   const kind = normalizeKind(parsed.kind);
