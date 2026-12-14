@@ -143,8 +143,9 @@ export function formatShareNameList(
   return `${shown.join(", ")} and ${rest} more`;
 }
 
+/** Plain hyphen - safer than em dash when copied across apps. */
 const SHARE_MATCH_CTA =
-  "Open the link to explore these eco finds on Forest Buddies.";
+  "Open the link to see them - if you'd like to buy one for me, just add it to the cart and check out.";
 
 export function buildAskLeafyShareText(opts: {
   question?: string | null;
@@ -158,29 +159,29 @@ export function buildAskLeafyShareText(opts: {
     opts.matchCount ??
     (opts.productNames?.filter((n) => String(n).trim()).length || 0);
   const sum = (opts.summary ?? "").trim();
-  const qShort = q.length > 80 ? `${q.slice(0, 77)}…` : q;
-  const sumShort = sum.length > 80 ? `${sum.slice(0, 77)}…` : sum;
+  const qShort = q.length > 80 ? `${q.slice(0, 77)}...` : q;
+  const sumShort = sum.length > 80 ? `${sum.slice(0, 77)}...` : sum;
 
   if (names) {
     if (qShort) {
-      return `Ask Leafy matched ${names} for “${qShort}” on Forest Buddies. ${SHARE_MATCH_CTA}`;
+      return `I found these eco-friendly matches for "${qShort}" on Forest Buddies: ${names}. ${SHARE_MATCH_CTA}`;
     }
-    return `Ask Leafy matched ${names} on Forest Buddies. ${SHARE_MATCH_CTA}`;
+    return `I found these eco-friendly matches on Forest Buddies: ${names}. ${SHARE_MATCH_CTA}`;
   }
 
   if (q) {
     return count > 0
-      ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"} for “${qShort}” on Forest Buddies. ${SHARE_MATCH_CTA}`
-      : `Ask Leafy on Forest Buddies — “${qShort}”. ${SHARE_MATCH_CTA}`;
+      ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} for "${qShort}" on Forest Buddies. ${SHARE_MATCH_CTA}`
+      : `I found eco-friendly ideas for "${qShort}" on Forest Buddies. ${SHARE_MATCH_CTA}`;
   }
   if (sum) {
     return count > 0
-      ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"}: “${sumShort}” on Forest Buddies. ${SHARE_MATCH_CTA}`
-      : `Ask Leafy on Forest Buddies — “${sumShort}”. ${SHARE_MATCH_CTA}`;
+      ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} on Forest Buddies (${sumShort}). ${SHARE_MATCH_CTA}`
+      : `I found eco-friendly ideas on Forest Buddies (${sumShort}). ${SHARE_MATCH_CTA}`;
   }
   return count > 0
-    ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"} on Forest Buddies. ${SHARE_MATCH_CTA}`
-    : `Ask Leafy on Forest Buddies — eco swaps, local finds, and photo matches. ${SHARE_MATCH_CTA}`;
+    ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} on Forest Buddies. ${SHARE_MATCH_CTA}`
+    : `I found eco-friendly matches on Forest Buddies. ${SHARE_MATCH_CTA}`;
 }
 
 export function parseAskLeafyQuestionParam(
@@ -278,7 +279,7 @@ export function hydrateVisionFromShare(
   const picks = craftVisionPicks(products, labels, parsed.categoryHint);
   const summary =
     parsed.summary ||
-    `A friend shared these Ask Leafy matches — you’re seeing the same Forest Buddies finds from the catalog.`;
+    `Someone shared these Ask Leafy matches with you - you're seeing the same Forest Buddies finds from the catalog. Add one to the cart if you'd like to gift it.`;
 
   return {
     labels,
@@ -291,12 +292,12 @@ export function hydrateVisionFromShare(
     confidence: labels[0]?.confidence,
     fallback: true,
     fallbackReason:
-      "Opened from a shared link — photo stayed private; matches reloaded from catalog ids.",
+      "Opened from a shared link - photo stayed private; matches reloaded from catalog ids.",
   };
 }
 
 const STORE_SHARE_CTA =
-  "Open the link for directions — find more eco picks with Ask Leafy.";
+  "Open the link for directions - stop by if you're nearby, or explore more eco picks with Ask Leafy.";
 
 export function buildStoreShareText(store: {
   name: string;
@@ -304,7 +305,7 @@ export function buildStoreShareText(store: {
   city?: string;
   directionsUrl?: string;
 }): string {
-  const lines = [`${store.name} on Forest Buddies · Buy Local`];
+  const lines = [`Check out ${store.name} on Forest Buddies (Buy Local).`];
   const where = [store.address, store.city].filter(Boolean).join(", ");
   if (where) lines.push(where);
   lines.push(STORE_SHARE_CTA);
@@ -357,7 +358,7 @@ export function describeShareResult(
     case "shared":
       return {
         title: "Shared",
-        description: `Thanks — your friend can open ${subject} on Forest Buddies.`,
+        description: `Thanks - your friend can open ${subject} on Forest Buddies.`,
         tone: "success",
       };
     case "copied":
@@ -369,7 +370,7 @@ export function describeShareResult(
     case "cancelled":
       return {
         title: "Share cancelled",
-        description: "Nothing was sent — tap Share again anytime.",
+        description: "Nothing was sent - tap Share again anytime.",
         tone: "info",
       };
     case "failed":

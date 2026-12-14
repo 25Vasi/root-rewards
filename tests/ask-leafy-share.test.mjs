@@ -41,14 +41,14 @@ describe("Ask Leafy share helpers", () => {
     const q = new URL(clipped).searchParams.get("q") ?? "";
     assert.ok(q.length <= 181);
 
-    assert.match(
-      buildAskLeafyShareText({ question: "bamboo cutlery", matchCount: 3 }),
-      /3 eco matches/
-    );
-    assert.match(
-      buildAskLeafyShareText({ question: "bamboo cutlery", matchCount: 3 }),
-      /Open the link/
-    );
+    const withCount = buildAskLeafyShareText({
+      question: "bamboo cutlery",
+      matchCount: 3,
+    });
+    assert.match(withCount, /3 eco-friendly matches/);
+    assert.match(withCount, /Open the link to see them/);
+    assert.match(withCount, /add it to the cart and check out/i);
+    assert.doesNotMatch(withCount, /\u2014|\u2013/); // no em/en dash
     assert.match(
       buildAskLeafyShareText({ question: null, matchCount: 0 }),
       /Forest Buddies/
@@ -79,9 +79,13 @@ describe("Ask Leafy share helpers", () => {
       productNames: ["Bamboo Bottle", "Beeswax Wrap", "Steel Straw", "Soap"],
       question: "refills",
     });
+    assert.match(text, /I found these eco-friendly matches/);
     assert.match(text, /Bamboo Bottle, Beeswax Wrap and 2 more/);
     assert.match(text, /refills/);
-    assert.match(text, /Open the link/);
+    assert.match(text, /Open the link to see them/);
+    assert.match(text, /buy one for me/i);
+    assert.match(text, /add it to the cart and check out/i);
+    assert.doesNotMatch(text, /\u2014|\u2013/);
     assert.doesNotMatch(text, /data:image|base64/i);
   });
 
@@ -136,7 +140,8 @@ describe("Ask Leafy share helpers", () => {
       )
     );
     assert.ok(bare);
-    assert.match(bare.summary, /friend shared|catalog|Forest Buddies/i);
+    assert.match(bare.summary, /Someone shared|catalog|Forest Buddies/i);
+    assert.match(bare.summary, /gift|cart/i);
   });
 
   it("builds store share text with maps directions, CTA, and optional Ask Leafy link", async () => {
@@ -149,10 +154,13 @@ describe("Ask Leafy share helpers", () => {
       city: "London",
       directionsUrl: "https://maps.google.com/?q=Grove",
     });
-    assert.match(text, /Grove Refill/);
+    assert.match(text, /Check out Grove Refill/);
     assert.match(text, /1 High St/);
     assert.match(text, /Open the link for directions/);
+    assert.match(text, /stop by if you're nearby/i);
     assert.match(text, /Directions:/);
+    assert.doesNotMatch(text, /\u2014|\u2013/);
+    assert.doesNotMatch(text, /buy one for me|gift it/i);
 
     const payload = buildStoreSharePayload({
       store: {
@@ -225,7 +233,9 @@ describe("Ask Leafy share helpers", () => {
     assert.match(note, /aria-live="polite"/);
     assert.match(note, /Dismiss privacy note/);
     assert.match(note, /photo stayed private|stayed private/i);
+    assert.match(note, /add one to the cart|gift/i);
     assert.doesNotMatch(note, /wasn’t included for privacy/);
+    assert.doesNotMatch(note, /\u2014/);
 
     const toast = readFileSync(
       join(root, "src/components/ui/app-toast.tsx"),

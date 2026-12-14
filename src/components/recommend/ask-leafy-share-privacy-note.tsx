@@ -27,9 +27,10 @@ export function AskLeafySharePrivacyNote({
       )}
     >
       <p className="min-w-0 flex-1">
-        A friend shared these matches with you. Their photo stayed private —
-        you’re seeing the same Forest Buddies finds from the catalog. Nearby
-        stores use the shared city and radius when available.
+        Someone shared these matches with you - add one to the cart if you&apos;d
+        like to gift it. Their photo stayed private; you&apos;re seeing the same
+        Forest Buddies finds from the catalog. Nearby stores use the shared city
+        and radius when available.
       </p>
       <button
         type="button"
