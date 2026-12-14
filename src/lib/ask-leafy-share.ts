@@ -22,6 +22,8 @@ export type AskLeafyShareMatchInput = {
   question?: string | null;
   summary?: string | null;
   productIds?: string[] | null;
+  /** Friendly names for share copy (never put in the URL) */
+  productNames?: string[] | null;
   categoryHint?: string | null;
   labels?: string[] | null;
   cityId?: string | null;
@@ -117,27 +119,68 @@ export function buildAskLeafyShareUrl(opts: {
   return url.toString();
 }
 
+/**
+ * Trim a name list for share copy: "A", "A and B", or "A, B and 2 more".
+ */
+export function formatShareNameList(
+  names: string[] | null | undefined,
+  maxNamed = 2
+): string {
+  const cleaned = (names ?? [])
+    .map((n) => String(n).trim())
+    .filter(Boolean);
+  if (cleaned.length === 0) return "";
+  const limit = Math.max(1, maxNamed);
+  if (cleaned.length === 1) return cleaned[0]!;
+  if (cleaned.length === 2) return `${cleaned[0]} and ${cleaned[1]}`;
+  if (cleaned.length <= limit) {
+    const head = cleaned.slice(0, -1).join(", ");
+    return `${head} and ${cleaned[cleaned.length - 1]}`;
+  }
+  const shown = cleaned.slice(0, limit);
+  const rest = cleaned.length - limit;
+  if (shown.length === 1) return `${shown[0]} and ${rest} more`;
+  return `${shown.join(", ")} and ${rest} more`;
+}
+
+const SHARE_MATCH_CTA =
+  "Open the link to explore these eco finds on Forest Buddies.";
+
 export function buildAskLeafyShareText(opts: {
   question?: string | null;
   matchCount?: number;
   summary?: string | null;
+  productNames?: string[] | null;
 }): string {
   const q = (opts.question ?? "").trim();
-  const count = opts.matchCount ?? 0;
+  const names = formatShareNameList(opts.productNames);
+  const count =
+    opts.matchCount ??
+    (opts.productNames?.filter((n) => String(n).trim()).length || 0);
   const sum = (opts.summary ?? "").trim();
+  const qShort = q.length > 80 ? `${q.slice(0, 77)}…` : q;
+  const sumShort = sum.length > 80 ? `${sum.slice(0, 77)}…` : sum;
+
+  if (names) {
+    if (qShort) {
+      return `Ask Leafy matched ${names} for “${qShort}” on Forest Buddies. ${SHARE_MATCH_CTA}`;
+    }
+    return `Ask Leafy matched ${names} on Forest Buddies. ${SHARE_MATCH_CTA}`;
+  }
+
   if (q) {
     return count > 0
-      ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"} for “${q.length > 80 ? `${q.slice(0, 77)}…` : q}” on Forest Buddies.`
-      : `Ask Leafy on Forest Buddies — “${q.length > 80 ? `${q.slice(0, 77)}…` : q}”`;
+      ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"} for “${qShort}” on Forest Buddies. ${SHARE_MATCH_CTA}`
+      : `Ask Leafy on Forest Buddies — “${qShort}”. ${SHARE_MATCH_CTA}`;
   }
   if (sum) {
     return count > 0
-      ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"}: “${sum.length > 80 ? `${sum.slice(0, 77)}…` : sum}” on Forest Buddies.`
-      : `Ask Leafy on Forest Buddies — “${sum.length > 80 ? `${sum.slice(0, 77)}…` : sum}”`;
+      ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"}: “${sumShort}” on Forest Buddies. ${SHARE_MATCH_CTA}`
+      : `Ask Leafy on Forest Buddies — “${sumShort}”. ${SHARE_MATCH_CTA}`;
   }
   return count > 0
-    ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"} on Forest Buddies.`
-    : "Ask Leafy on Forest Buddies — eco swaps, local finds, and photo matches.";
+    ? `Ask Leafy found ${count} eco match${count === 1 ? "" : "es"} on Forest Buddies. ${SHARE_MATCH_CTA}`
+    : `Ask Leafy on Forest Buddies — eco swaps, local finds, and photo matches. ${SHARE_MATCH_CTA}`;
 }
 
 export function parseAskLeafyQuestionParam(
@@ -235,7 +278,7 @@ export function hydrateVisionFromShare(
   const picks = craftVisionPicks(products, labels, parsed.categoryHint);
   const summary =
     parsed.summary ||
-    `Shared Ask Leafy matches — original photo wasn’t included for privacy. Here are the same Forest Buddies finds.`;
+    `A friend shared these Ask Leafy matches — you’re seeing the same Forest Buddies finds from the catalog.`;
 
   return {
     labels,
@@ -248,9 +291,12 @@ export function hydrateVisionFromShare(
     confidence: labels[0]?.confidence,
     fallback: true,
     fallbackReason:
-      "Opened from a shared link — photo omitted for privacy; matches reloaded from catalog ids.",
+      "Opened from a shared link — photo stayed private; matches reloaded from catalog ids.",
   };
 }
+
+const STORE_SHARE_CTA =
+  "Open the link for directions — find more eco picks with Ask Leafy.";
 
 export function buildStoreShareText(store: {
   name: string;
@@ -261,6 +307,7 @@ export function buildStoreShareText(store: {
   const lines = [`${store.name} on Forest Buddies · Buy Local`];
   const where = [store.address, store.city].filter(Boolean).join(", ");
   if (where) lines.push(where);
+  lines.push(STORE_SHARE_CTA);
   if (store.directionsUrl) lines.push(`Directions: ${store.directionsUrl}`);
   return lines.join("\n");
 }
@@ -294,6 +341,49 @@ export function buildStoreSharePayload(opts: {
 
 export type ShareActionResult = "shared" | "copied" | "cancelled" | "failed";
 
+export type ShareFeedback = {
+  title: string;
+  description: string;
+  tone: "success" | "info" | "error";
+};
+
+/** User-facing confirmation copy for share / copy outcomes. */
+export function describeShareResult(
+  result: ShareActionResult,
+  kind: "match" | "store" = "match"
+): ShareFeedback | null {
+  const subject = kind === "store" ? "this store" : "these matches";
+  switch (result) {
+    case "shared":
+      return {
+        title: "Shared",
+        description: `Thanks — your friend can open ${subject} on Forest Buddies.`,
+        tone: "success",
+      };
+    case "copied":
+      return {
+        title: "Link copied",
+        description: `Paste it anywhere to share ${subject}.`,
+        tone: "success",
+      };
+    case "cancelled":
+      return {
+        title: "Share cancelled",
+        description: "Nothing was sent — tap Share again anytime.",
+        tone: "info",
+      };
+    case "failed":
+      return {
+        title: "Couldn't copy the link",
+        description:
+          "Clipboard access was blocked. Try again, or copy the page URL from the address bar.",
+        tone: "error",
+      };
+    default:
+      return null;
+  }
+}
+
 /** Native Web Share with clipboard-copy fallback. */
 export async function shareOrCopy(opts: {
   title: string;
@@ -313,6 +403,7 @@ export async function shareOrCopy(opts: {
       return "shared";
     }
   } catch (err) {
+    // User dismissed the system sheet — don't fall through to clipboard.
     if (
       err instanceof DOMException &&
       (err.name === "AbortError" || err.name === "NotAllowedError")

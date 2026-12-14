@@ -284,6 +284,8 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /parseAskLeafyShareParams/);
     assert.match(pageSource, /hydrateVisionFromShare/);
     assert.match(pageSource, /productIds=\{vision\.productIds\}/);
+    assert.match(pageSource, /productNames=\{vision\.picks\.map/);
+    assert.match(pageSource, /AskLeafySharePrivacyNote/);
     const shareBtn = readFileSync(
       join(root, "src/components/recommend/ask-leafy-share-button.tsx"),
       "utf8"
@@ -291,6 +293,7 @@ describe("Ask Leafy page chrome", () => {
     assert.match(shareBtn, /shareOrCopy|navigator\.share/);
     assert.match(shareBtn, /Link copied/);
     assert.match(shareBtn, /Share this match/);
+    assert.match(shareBtn, /describeShareResult/);
     assert.doesNotMatch(shareBtn, /previewUrl|photoFile|File\b/);
   });
 
