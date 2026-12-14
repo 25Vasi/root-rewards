@@ -4,9 +4,11 @@ import { Check, Share2 } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useAppToast } from "@/components/ui/app-toast";
 import {
   buildAskLeafyShareText,
   buildAskLeafyShareUrl,
+  describeShareResult,
   shareOrCopy,
   type AskLeafyShareMatchInput,
 } from "@/lib/ask-leafy-share";
@@ -16,6 +18,7 @@ export function AskLeafyShareButton({
   matchCount,
   summary,
   productIds,
+  productNames,
   categoryHint,
   labels,
   cityId,
@@ -25,6 +28,7 @@ export function AskLeafyShareButton({
 }: AskLeafyShareMatchInput & {
   className?: string;
 }) {
+  const { showSuccess } = useAppToast();
   const [status, setStatus] = useState<"idle" | "copied" | "shared">("idle");
 
   async function share() {
@@ -44,10 +48,22 @@ export function AskLeafyShareButton({
       maxMiles,
       kind,
     });
-    const text = buildAskLeafyShareText({ question, matchCount, summary });
+    const text = buildAskLeafyShareText({
+      question,
+      matchCount,
+      summary,
+      productNames,
+    });
     const title = "Ask Leafy · Forest Buddies";
 
     const result = await shareOrCopy({ title, text, url });
+    const feedback = describeShareResult(result, "match");
+    if (feedback) {
+      showSuccess(feedback.title, feedback.description, {
+        tone: feedback.tone,
+      });
+    }
+
     if (result === "shared") {
       setStatus("shared");
       window.setTimeout(() => setStatus("idle"), 2000);

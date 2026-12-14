@@ -46,6 +46,10 @@ describe("Ask Leafy share helpers", () => {
       /3 eco matches/
     );
     assert.match(
+      buildAskLeafyShareText({ question: "bamboo cutlery", matchCount: 3 }),
+      /Open the link/
+    );
+    assert.match(
       buildAskLeafyShareText({ question: null, matchCount: 0 }),
       /Forest Buddies/
     );
@@ -53,6 +57,32 @@ describe("Ask Leafy share helpers", () => {
     assert.equal(parseAskLeafyQuestionParam("  hello  "), "hello");
     assert.equal(parseAskLeafyQuestionParam(null), "");
     assert.ok(parseAskLeafyQuestionParam("a".repeat(600)).length <= 500);
+  });
+
+  it("formats product name lists and includes them in share text", async () => {
+    const { formatShareNameList, buildAskLeafyShareText } = await import(
+      "@/lib/ask-leafy-share"
+    );
+
+    assert.equal(formatShareNameList([]), "");
+    assert.equal(formatShareNameList(["Bamboo Bottle"]), "Bamboo Bottle");
+    assert.equal(
+      formatShareNameList(["Bamboo Bottle", "Beeswax Wrap"]),
+      "Bamboo Bottle and Beeswax Wrap"
+    );
+    assert.equal(
+      formatShareNameList(["A", "B", "C", "D"]),
+      "A, B and 2 more"
+    );
+
+    const text = buildAskLeafyShareText({
+      productNames: ["Bamboo Bottle", "Beeswax Wrap", "Steel Straw", "Soap"],
+      question: "refills",
+    });
+    assert.match(text, /Bamboo Bottle, Beeswax Wrap and 2 more/);
+    assert.match(text, /refills/);
+    assert.match(text, /Open the link/);
+    assert.doesNotMatch(text, /data:image|base64/i);
   });
 
   it("encodes match ids/summary/city for recipients without embedding photos", async () => {
@@ -91,11 +121,25 @@ describe("Ask Leafy share helpers", () => {
     const vision = hydrateVisionFromShare(parsed);
     assert.ok(vision);
     assert.ok(vision.picks.length >= 1);
-    assert.match(vision.fallbackReason ?? "", /privacy|shared/i);
+    assert.match(vision.fallbackReason ?? "", /privacy|shared|private/i);
     assert.equal(vision.sourceName, "shared match");
+    assert.equal(vision.summary, "I spotted a refill jar");
+
+    const bare = hydrateVisionFromShare(
+      parseAskLeafyShareParams(
+        new URL(
+          buildAskLeafyShareUrl({
+            origin: "https://forest.test",
+            productIds: ["1", "4"],
+          })
+        ).searchParams
+      )
+    );
+    assert.ok(bare);
+    assert.match(bare.summary, /friend shared|catalog|Forest Buddies/i);
   });
 
-  it("builds store share text with maps directions and optional Ask Leafy link", async () => {
+  it("builds store share text with maps directions, CTA, and optional Ask Leafy link", async () => {
     const { buildStoreShareText, buildStoreSharePayload } = await import(
       "@/lib/ask-leafy-share"
     );
@@ -107,6 +151,7 @@ describe("Ask Leafy share helpers", () => {
     });
     assert.match(text, /Grove Refill/);
     assert.match(text, /1 High St/);
+    assert.match(text, /Open the link for directions/);
     assert.match(text, /Directions:/);
 
     const payload = buildStoreSharePayload({
@@ -121,9 +166,27 @@ describe("Ask Leafy share helpers", () => {
     });
     assert.equal(payload.url, "https://maps.google.com/dir");
     assert.match(payload.text, /Ask Leafy:/);
+    assert.match(payload.text, /Open the link for directions/);
   });
 
-  it("share button never references uploaded photo state", async () => {
+  it("describes share outcomes for toast feedback including cancel and clipboard failure", async () => {
+    const { describeShareResult } = await import("@/lib/ask-leafy-share");
+
+    assert.equal(describeShareResult("shared")?.tone, "success");
+    assert.match(describeShareResult("copied")?.title ?? "", /copied/i);
+    assert.equal(describeShareResult("cancelled")?.tone, "info");
+    assert.match(
+      describeShareResult("cancelled")?.description ?? "",
+      /Nothing was sent|try again/i
+    );
+    assert.equal(describeShareResult("failed")?.tone, "error");
+    assert.match(
+      describeShareResult("failed", "store")?.description ?? "",
+      /Clipboard|address bar/i
+    );
+  });
+
+  it("share button never references uploaded photo state and shows toast feedback", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(
       join(root, "src/components/recommend/ask-leafy-share-button.tsx"),
@@ -134,9 +197,12 @@ describe("Ask Leafy share helpers", () => {
     assert.match(src, /shareOrCopy|navigator\.share/);
     assert.match(src, /Link copied/);
     assert.match(src, /productIds/);
+    assert.match(src, /productNames/);
+    assert.match(src, /describeShareResult/);
+    assert.match(src, /useAppToast|showSuccess/);
   });
 
-  it("store share button uses Web Share / clipboard fallback", async () => {
+  it("store share button uses Web Share / clipboard fallback with toast feedback", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(
       join(root, "src/components/local/store-share-button.tsx"),
@@ -145,6 +211,29 @@ describe("Ask Leafy share helpers", () => {
     assert.match(src, /shareOrCopy/);
     assert.match(src, /Link copied/);
     assert.match(src, /buildStoreSharePayload/);
+    assert.match(src, /describeShareResult/);
+    assert.match(src, /useAppToast|showSuccess/);
     assert.doesNotMatch(src, /previewUrl|data:image/);
+  });
+
+  it("privacy note is soft, dismissible, and toast clears floating chrome", async () => {
+    const { readFileSync } = await import("node:fs");
+    const note = readFileSync(
+      join(root, "src/components/recommend/ask-leafy-share-privacy-note.tsx"),
+      "utf8"
+    );
+    assert.match(note, /aria-live="polite"/);
+    assert.match(note, /Dismiss privacy note/);
+    assert.match(note, /photo stayed private|stayed private/i);
+    assert.doesNotMatch(note, /wasn’t included for privacy/);
+
+    const toast = readFileSync(
+      join(root, "src/components/ui/app-toast.tsx"),
+      "utf8"
+    );
+    assert.match(toast, /aria-live="polite"/);
+    assert.match(toast, /safe-area-inset-bottom/);
+    assert.match(toast, /sm:bottom-24/);
+    assert.match(toast, /tone/);
   });
 });

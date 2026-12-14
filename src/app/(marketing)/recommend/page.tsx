@@ -41,6 +41,7 @@ import {
 import { AskLeafyResultCards } from "@/components/recommend/ask-leafy-result-cards";
 import { AskLeafySectionNav } from "@/components/recommend/ask-leafy-section-nav";
 import { AskLeafyShareButton } from "@/components/recommend/ask-leafy-share-button";
+import { AskLeafySharePrivacyNote } from "@/components/recommend/ask-leafy-share-privacy-note";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PartnerOutboundButton } from "@/components/affiliate/PartnerOutboundButton";
@@ -1776,6 +1777,7 @@ function RecommendPageInner() {
                   }
                   summary={vision.summary}
                   productIds={vision.productIds}
+                  productNames={vision.picks.map((p) => p.product.name)}
                   categoryHint={vision.categoryHint}
                   labels={vision.labels.map((l) => l.label)}
                   cityId={geoOverride ? undefined : locationId}
@@ -1785,16 +1787,7 @@ function RecommendPageInner() {
               </div>
             </div>
 
-            {sharedWithoutPhoto ? (
-              <p
-                role="status"
-                className="rounded-2xl border border-sky-200/90 bg-sky-50/90 px-3.5 py-3 text-sm leading-relaxed text-sky-950"
-              >
-                Shared match — the original photo wasn’t included for privacy.
-                Product matches below were reloaded from the catalog; nearby
-                stores use the shared city and radius when available.
-              </p>
-            ) : null}
+            {sharedWithoutPhoto ? <AskLeafySharePrivacyNote /> : null}
 
             {/* Summary */}
             <section className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-cream to-sky-50/40 px-4 py-4 sm:px-5">
@@ -2146,6 +2139,7 @@ function RecommendPageInner() {
                 question={query}
                 summary={result.message}
                 productIds={result.picks.map((p) => p.product.id)}
+                productNames={result.picks.map((p) => p.product.name)}
                 matchCount={result.picks.length}
               />
             </div>
@@ -2452,11 +2446,13 @@ function VisionNearestStorePanel({
           </div>
         </div>
       ) : sharedWithoutPhoto ? (
-        <div className="mt-4 rounded-2xl border border-sky-200/80 bg-sky-50/80 px-3.5 py-3 sm:px-4">
-          <p className="text-sm font-medium text-sky-950">Photo not shared</p>
-          <p className="mt-0.5 text-xs leading-snug text-sky-900/80">
-            This link reloads catalog matches only — the original Snap &amp;
-            Match photo stays private.
+        <div className="mt-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-3 sm:px-4">
+          <p className="text-sm font-medium text-emerald-950">
+            Browsing without a photo
+          </p>
+          <p className="mt-0.5 text-xs leading-snug text-emerald-900/75">
+            Nearby stores are matched from the shared catalog finds — the
+            original Snap &amp; Match photo stayed private.
           </p>
         </div>
       ) : null}

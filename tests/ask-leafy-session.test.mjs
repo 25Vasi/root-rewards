@@ -148,7 +148,7 @@ describe("Ask Leafy session persistence", () => {
     assert.match(pageSource, /hydrateVisionFromShare/);
     assert.match(pageSource, /parseAskLeafyShareParams/);
     assert.match(pageSource, /sharedWithoutPhoto/);
-    assert.match(pageSource, /Shared match/);
+    assert.match(pageSource, /AskLeafySharePrivacyNote/);
 
     const clearFn = pageSource.slice(
       pageSource.indexOf("function clearPhoto"),

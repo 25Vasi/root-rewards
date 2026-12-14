@@ -4,9 +4,11 @@ import { Check, Share2 } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useAppToast } from "@/components/ui/app-toast";
 import {
   buildAskLeafyShareUrl,
   buildStoreSharePayload,
+  describeShareResult,
   shareOrCopy,
 } from "@/lib/ask-leafy-share";
 import type { NearbyStore } from "@/lib/local-commerce";
@@ -25,6 +27,7 @@ export function StoreShareButton({
   /** Optional Ask Leafy deep-link context (no photo). */
   askLeafyShare?: {
     productIds?: string[];
+    productNames?: string[];
     summary?: string | null;
     labels?: string[];
     categoryHint?: string | null;
@@ -35,6 +38,7 @@ export function StoreShareButton({
   compact?: boolean;
   className?: string;
 }) {
+  const { showSuccess } = useAppToast();
   const [status, setStatus] = useState<"idle" | "copied" | "shared">("idle");
 
   async function share() {
@@ -50,6 +54,13 @@ export function StoreShareButton({
       : null;
     const payload = buildStoreSharePayload({ store, askLeafyUrl });
     const result = await shareOrCopy(payload);
+    const feedback = describeShareResult(result, "store");
+    if (feedback) {
+      showSuccess(feedback.title, feedback.description, {
+        tone: feedback.tone,
+      });
+    }
+
     if (result === "shared") {
       setStatus("shared");
       window.setTimeout(() => setStatus("idle"), 2000);
