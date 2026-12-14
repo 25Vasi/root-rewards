@@ -2451,8 +2451,9 @@ function VisionNearestStorePanel({
             Browsing without a photo
           </p>
           <p className="mt-0.5 text-xs leading-snug text-emerald-900/75">
-            Nearby stores are matched from the shared catalog finds — the
-            original Snap &amp; Match photo stayed private.
+            Nearby stores are matched from the shared catalog finds - the
+            original Snap &amp; Match photo stayed private. Add a match to the
+            cart if you&apos;d like to gift it.
           </p>
         </div>
       ) : null}
