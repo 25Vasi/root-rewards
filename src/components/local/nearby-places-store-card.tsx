@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { LocalFavouriteButton } from "@/components/local/local-favourite-button";
+import { StoreShareButton } from "@/components/local/store-share-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +28,16 @@ import {
 } from "@/lib/local-commerce";
 import { cn } from "@/lib/utils";
 
+type AskLeafyShareContext = {
+  productIds?: string[];
+  summary?: string | null;
+  labels?: string[];
+  categoryHint?: string | null;
+  cityId?: string | null;
+  maxMiles?: number | null;
+  question?: string | null;
+};
+
 type NearbyPlacesStoreCardProps = {
   store: NearbyStore;
   country: LocationCountry;
@@ -39,6 +50,8 @@ type NearbyPlacesStoreCardProps = {
   zeroWastePick?: boolean;
   saved?: boolean;
   onToggleFavourite?: () => void;
+  /** When set, show native share / copy for this store */
+  askLeafyShare?: AskLeafyShareContext | null;
   className?: string;
 };
 
@@ -55,6 +68,7 @@ export function NearbyPlacesStoreCard({
   zeroWastePick = false,
   saved = false,
   onToggleFavourite,
+  askLeafyShare = null,
   className,
 }: NearbyPlacesStoreCardProps) {
   const [hoursOpen, setHoursOpen] = useState(false);
@@ -123,6 +137,13 @@ export function NearbyPlacesStoreCard({
               onToggle={onToggleFavourite}
               label={favouriteLabel}
               className="size-9 sm:size-9"
+            />
+          ) : null}
+          {askLeafyShare ? (
+            <StoreShareButton
+              store={store}
+              askLeafyShare={askLeafyShare}
+              compact
             />
           ) : null}
           <Button
@@ -295,6 +316,9 @@ export function NearbyPlacesStoreCard({
           <Navigation className="size-3.5" />
           Directions
         </Button>
+        {askLeafyShare ? (
+          <StoreShareButton store={store} askLeafyShare={askLeafyShare} />
+        ) : null}
         <Button
           size="sm"
           variant="outline"

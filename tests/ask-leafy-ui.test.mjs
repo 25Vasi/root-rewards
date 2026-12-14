@@ -276,21 +276,35 @@ describe("Ask Leafy page chrome", () => {
     );
     assert.doesNotMatch(clearFn, /setQuery\(/);
     assert.match(clearFn, /fileRef\.current\.value = ""/);
+    assert.match(clearFn, /clearAskLeafySession/);
   });
 
   it("shares matches via Web Share API with clipboard fallback", () => {
     assert.match(pageSource, /AskLeafyShareButton/);
-    assert.match(pageSource, /parseAskLeafyQuestionParam/);
-    assert.match(pageSource, /searchParams\.get\("q"\)/);
+    assert.match(pageSource, /parseAskLeafyShareParams/);
+    assert.match(pageSource, /hydrateVisionFromShare/);
+    assert.match(pageSource, /productIds=\{vision\.productIds\}/);
     const shareBtn = readFileSync(
       join(root, "src/components/recommend/ask-leafy-share-button.tsx"),
       "utf8"
     );
-    assert.match(shareBtn, /navigator\.share/);
-    assert.match(shareBtn, /clipboard\.writeText/);
+    assert.match(shareBtn, /shareOrCopy|navigator\.share/);
     assert.match(shareBtn, /Link copied/);
     assert.match(shareBtn, /Share this match/);
     assert.doesNotMatch(shareBtn, /previewUrl|photoFile|File\b/);
+  });
+
+  it("persists photo matches in sessionStorage and shares store cards", () => {
+    assert.match(pageSource, /saveAskLeafySession/);
+    assert.match(pageSource, /loadAskLeafySession/);
+    assert.match(pageSource, /compressAskLeafyPreview/);
+    assert.match(pageSource, /askLeafyShare=/);
+    const storeCard = readFileSync(
+      join(root, "src/components/local/nearby-places-store-card.tsx"),
+      "utf8"
+    );
+    assert.match(storeCard, /StoreShareButton/);
+    assert.match(storeCard, /askLeafyShare/);
   });
 });
 

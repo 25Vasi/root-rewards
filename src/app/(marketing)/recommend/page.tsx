@@ -57,7 +57,18 @@ import {
   mapVisionToLocalCategories,
   rankNearbyStoresForEco,
 } from "@/lib/ask-leafy-local-bridge";
-import { parseAskLeafyQuestionParam } from "@/lib/ask-leafy-share";
+import {
+  clearAskLeafySession,
+  compressAskLeafyPreview,
+  loadAskLeafySession,
+  saveAskLeafySession,
+  serializePicks,
+  visionFromPersisted,
+} from "@/lib/ask-leafy-session";
+import {
+  hydrateVisionFromShare,
+  parseAskLeafyShareParams,
+} from "@/lib/ask-leafy-share";
 import {
   VOICE_COMMAND_HINTS,
   buildLeafySpeechScript,
@@ -219,6 +230,14 @@ function RecommendPageInner() {
   const [favouriteStoreIds, setFavouriteStoreIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [storeFilter, setStoreFilter] = useState<StoreFilterBucket>("all");
+  /** Recipient opened a share link — original photo omitted for privacy */
+  const [sharedWithoutPhoto, setSharedWithoutPhoto] = useState(false);
+  /** True only on first open of a share URL (not session restore) */
+  const [fromShareLink, setFromShareLink] = useState(false);
+  const [sessionHydrated, setSessionHydrated] = useState(false);
+  const sessionHydrateRef = useRef(false);
+  const autoNearbyFromShareRef = useRef(false);
   const activeLocation = getLocationOption(locationId);
 
   useEffect(() => {
@@ -237,7 +256,7 @@ function RecommendPageInner() {
 
   useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
 
@@ -258,12 +277,149 @@ function RecommendPageInner() {
     };
   }, []);
 
-  // Hydrate question from ?q= share links (never photo or private data)
+  // Restore share-link payload or last photo-match session (client-only)
   useEffect(() => {
-    const fromShare = parseAskLeafyQuestionParam(searchParams.get("q"));
-    if (!fromShare) return;
-    setQuery((prev) => (prev.trim() ? prev : fromShare));
+    if (sessionHydrateRef.current) return;
+    sessionHydrateRef.current = true;
+
+    const parsed = parseAskLeafyShareParams(searchParams);
+    if (parsed.question) {
+      setQuery((prev) => (prev.trim() ? prev : parsed.question));
+    }
+
+    if (parsed.hasMatchPayload) {
+      const sharedVision = hydrateVisionFromShare(parsed);
+      if (sharedVision) {
+        setMode("vision");
+        setVision(sharedVision);
+        setSharedWithoutPhoto(true);
+        setFromShareLink(true);
+        setPreviewUrl(null);
+        setFileName(null);
+        photoFileRef.current = null;
+        if (parsed.cityId) setLocationId(parsed.cityId);
+        if (
+          parsed.maxMiles != null &&
+          DISTANCE_OPTIONS_MI.includes(
+            parsed.maxMiles as (typeof DISTANCE_OPTIONS_MI)[number]
+          )
+        ) {
+          setMaxMiles(parsed.maxMiles as (typeof DISTANCE_OPTIONS_MI)[number]);
+        }
+        setSessionHydrated(true);
+        return;
+      }
+    }
+
+    const snap = loadAskLeafySession();
+    if (snap) {
+      const restored = visionFromPersisted(snap);
+      setMode("vision");
+      setVision(restored);
+      setSharedWithoutPhoto(Boolean(snap.sharedWithoutPhoto));
+      if (snap.previewDataUrl) setPreviewUrl(snap.previewDataUrl);
+      if (snap.fileName) setFileName(snap.fileName);
+      if (snap.visionNote) setVisionNote(snap.visionNote);
+      if (snap.query) setQuery((prev) => (prev.trim() ? prev : snap.query!));
+      if (snap.locationId) setLocationId(snap.locationId);
+      if (
+        DISTANCE_OPTIONS_MI.includes(
+          snap.maxMiles as (typeof DISTANCE_OPTIONS_MI)[number]
+        )
+      ) {
+        setMaxMiles(snap.maxMiles as (typeof DISTANCE_OPTIONS_MI)[number]);
+      }
+      if (snap.storeFilter) setStoreFilter(snap.storeFilter);
+      if (snap.showLocal) setShowLocal(true);
+      if (snap.nearbyStores) setNearbyStores(snap.nearbyStores);
+      if (snap.placesEngine) {
+        setPlacesEngine(
+          snap.placesEngine as
+            | "mock"
+            | "hybrid"
+            | "forest-buddies"
+            | "google-places"
+            | "not_configured"
+            | "error"
+            | "zero_results"
+        );
+      }
+      if (snap.placesGoogleStatus) {
+        setPlacesGoogleStatus(snap.placesGoogleStatus);
+      }
+      if (snap.placesGoogleMessage) {
+        setPlacesGoogleMessage(snap.placesGoogleMessage);
+      }
+    }
+    setSessionHydrated(true);
   }, [searchParams]);
+
+  // Persist last photo-match so Buy Local → back restores results
+  useEffect(() => {
+    if (!sessionHydrated || mode !== "vision" || !vision) return;
+    let cancelled = false;
+
+    void (async () => {
+      let previewDataUrl: string | null = null;
+      if (previewUrl?.startsWith("data:")) {
+        previewDataUrl =
+          previewUrl.length <= 48_000
+            ? previewUrl
+            : await compressAskLeafyPreview(previewUrl);
+      } else if (previewUrl && !sharedWithoutPhoto) {
+        previewDataUrl = await compressAskLeafyPreview(previewUrl);
+      }
+      if (cancelled) return;
+
+      saveAskLeafySession({
+        mode: "vision",
+        query,
+        visionNote,
+        fileName,
+        previewDataUrl,
+        summary: vision.summary,
+        labels: vision.labels,
+        categoryHint: vision.categoryHint,
+        productIds: vision.productIds,
+        picks: serializePicks(vision.picks),
+        engine: vision.engine,
+        confidence: vision.confidence,
+        sourceName: vision.sourceName,
+        fallback: vision.fallback,
+        fallbackReason: vision.fallbackReason,
+        locationId,
+        maxMiles,
+        storeFilter,
+        showLocal,
+        nearbyStores,
+        placesEngine,
+        placesGoogleStatus,
+        placesGoogleMessage,
+        sharedWithoutPhoto,
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    sessionHydrated,
+    mode,
+    vision,
+    previewUrl,
+    sharedWithoutPhoto,
+    query,
+    visionNote,
+    fileName,
+    locationId,
+    maxMiles,
+    storeFilter,
+    showLocal,
+    nearbyStores,
+    placesEngine,
+    placesGoogleStatus,
+    placesGoogleMessage,
+  ]);
 
   useEffect(() => {
     if (
@@ -273,6 +429,58 @@ function RecommendPageInner() {
       voiceDetailsRef.current.open = true;
     }
   }, [listening, dictating, speaking, voiceError]);
+
+  // Share-link recipients: re-run nearest stores once matches are hydrated
+  useEffect(() => {
+    if (!sessionHydrated || !fromShareLink || !vision) return;
+    if (autoNearbyFromShareRef.current) return;
+    if (vision.productIds.length === 0) return;
+    autoNearbyFromShareRef.current = true;
+    void (async () => {
+      setFindingStores(true);
+      setShowLocal(true);
+      try {
+        const res = await fetch("/api/places/nearby", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            locationId,
+            maxMiles,
+            productIds: vision.productIds,
+            productNames: vision.picks.map((p) => p.product.name),
+            categoryHint: vision.categoryHint,
+            labels: vision.labels.map((l) => l.label),
+            limit: 6,
+          }),
+        });
+        const data = (await res.json()) as {
+          stores?: NearbyStore[];
+          engine?: string;
+          googleStatus?: "ok" | "not_configured" | "error" | "zero_results";
+          googleMessage?: string;
+        };
+        if (!res.ok) return;
+        setNearbyStores(data.stores ?? []);
+        if (
+          data.engine === "hybrid" ||
+          data.engine === "mock" ||
+          data.engine === "forest-buddies" ||
+          data.engine === "google-places" ||
+          data.engine === "not_configured" ||
+          data.engine === "error" ||
+          data.engine === "zero_results"
+        ) {
+          setPlacesEngine(data.engine);
+        }
+        if (data.googleStatus) setPlacesGoogleStatus(data.googleStatus);
+        if (data.googleMessage) setPlacesGoogleMessage(data.googleMessage);
+      } catch {
+        // Keep matches visible even if Places fails for the recipient
+      } finally {
+        setFindingStores(false);
+      }
+    })();
+  }, [sessionHydrated, fromShareLink, vision, locationId, maxMiles]);
 
   useEffect(() => {
     let cancelled = false;
@@ -726,7 +934,7 @@ function RecommendPageInner() {
   function clearPhoto() {
     clearVisionProgressTimers();
     setVisionProgress(null);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setFileName(null);
     setFileSize(undefined);
@@ -739,6 +947,10 @@ function RecommendPageInner() {
     setShowLocal(false);
     setGeoOverride(null);
     setPlacesGoogleMessage(null);
+    setSharedWithoutPhoto(false);
+    setFromShareLink(false);
+    setStoreFilter("all");
+    clearAskLeafySession();
     if (mode === "vision") {
       setMode("text");
     }
@@ -756,7 +968,7 @@ function RecommendPageInner() {
       setVisionError("Keep photos under 8 MB.");
       return;
     }
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     photoFileRef.current = file;
     setPreviewUrl(URL.createObjectURL(file));
     setFileName(file.name);
@@ -766,6 +978,9 @@ function RecommendPageInner() {
     setLocalMatches(null);
     setNearbyStores(null);
     setShowLocal(false);
+    setSharedWithoutPhoto(false);
+    setFromShareLink(false);
+    clearAskLeafySession();
   }
 
   async function runVision(overrideName?: string, overrideNote?: string) {
@@ -790,6 +1005,8 @@ function RecommendPageInner() {
     setLocalMatches(null);
     setNearbyStores(null);
     setShowLocal(false);
+    setSharedWithoutPhoto(false);
+    setFromShareLink(false);
 
     const usingDemoChip = Boolean(overrideName && !photoFileRef.current);
     if (usingDemoChip && overrideName) {
@@ -1551,15 +1768,33 @@ function RecommendPageInner() {
                   </Button>
                 )}
                 <AskLeafyShareButton
+                  kind="vision"
                   question={
                     visionNote.trim() ||
                     vision.labels.map((l) => l.label).slice(0, 3).join(", ") ||
                     query
                   }
+                  summary={vision.summary}
+                  productIds={vision.productIds}
+                  categoryHint={vision.categoryHint}
+                  labels={vision.labels.map((l) => l.label)}
+                  cityId={geoOverride ? undefined : locationId}
+                  maxMiles={maxMiles}
                   matchCount={vision.picks.length}
                 />
               </div>
             </div>
+
+            {sharedWithoutPhoto ? (
+              <p
+                role="status"
+                className="rounded-2xl border border-sky-200/90 bg-sky-50/90 px-3.5 py-3 text-sm leading-relaxed text-sky-950"
+              >
+                Shared match — the original photo wasn’t included for privacy.
+                Product matches below were reloaded from the catalog; nearby
+                stores use the shared city and radius when available.
+              </p>
+            ) : null}
 
             {/* Summary */}
             <section className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-cream to-sky-50/40 px-4 py-4 sm:px-5">
@@ -1708,6 +1943,11 @@ function RecommendPageInner() {
                   addedId={addedId}
                   onAdd={handleAdd}
                   photoPreviewUrl={previewUrl}
+                  photoPreviewAlt={
+                    sharedWithoutPhoto
+                      ? "Photo omitted from shared link"
+                      : "Your uploaded photo"
+                  }
                 />
               </div>
 
@@ -1739,6 +1979,9 @@ function RecommendPageInner() {
                     googleStatus={placesGoogleStatus}
                     googleMessage={placesGoogleMessage}
                     photoPreviewUrl={previewUrl}
+                    sharedWithoutPhoto={sharedWithoutPhoto}
+                    storeFilter={storeFilter}
+                    onStoreFilterChange={setStoreFilter}
                     country={activeLocation.country}
                     geoLabel={geoOverride?.label ?? null}
                     disabled={vision.productIds.length === 0}
@@ -1749,6 +1992,21 @@ function RecommendPageInner() {
                       productNames: vision.picks.map((p) => p.product.name),
                     })}
                     favouriteStoreIds={favouriteStoreIds}
+                    askLeafyShare={{
+                      productIds: vision.productIds,
+                      summary: vision.summary,
+                      labels: vision.labels.map((l) => l.label),
+                      categoryHint: vision.categoryHint,
+                      cityId: geoOverride ? undefined : locationId,
+                      maxMiles,
+                      question:
+                        visionNote.trim() ||
+                        vision.labels
+                          .map((l) => l.label)
+                          .slice(0, 3)
+                          .join(", ") ||
+                        query,
+                    }}
                     onToggleFavourite={(store) => {
                       const { saved } = toggleLocalFavourite({
                         kind: "store",
@@ -1884,7 +2142,10 @@ function RecommendPageInner() {
                 </h2>
               </div>
               <AskLeafyShareButton
+                kind="text"
                 question={query}
+                summary={result.message}
+                productIds={result.picks.map((p) => p.product.id)}
                 matchCount={result.picks.length}
               />
             </div>
@@ -2017,12 +2278,16 @@ function VisionNearestStorePanel({
   googleStatus,
   googleMessage,
   photoPreviewUrl,
+  sharedWithoutPhoto = false,
+  storeFilter,
+  onStoreFilterChange,
   country,
   geoLabel,
   disabled,
   photoLabels,
   ecoMode = false,
   favouriteStoreIds,
+  askLeafyShare = null,
   onToggleFavourite,
   buyLocalHref = "/local",
   onLocationChange,
@@ -2039,12 +2304,24 @@ function VisionNearestStorePanel({
   googleStatus: "ok" | "not_configured" | "error" | "zero_results" | null;
   googleMessage: string | null;
   photoPreviewUrl?: string | null;
+  sharedWithoutPhoto?: boolean;
+  storeFilter: StoreFilterBucket;
+  onStoreFilterChange: (next: StoreFilterBucket) => void;
   country: "gb" | "us";
   geoLabel: string | null;
   disabled: boolean;
   photoLabels: string[];
   ecoMode?: boolean;
   favouriteStoreIds?: Set<string>;
+  askLeafyShare?: {
+    productIds?: string[];
+    summary?: string | null;
+    labels?: string[];
+    categoryHint?: string | null;
+    cityId?: string | null;
+    maxMiles?: number | null;
+    question?: string | null;
+  } | null;
   onToggleFavourite?: (store: NearbyStore) => void;
   buyLocalHref?: string;
   onLocationChange: (id: string) => void;
@@ -2052,7 +2329,6 @@ function VisionNearestStorePanel({
   onUseMyLocation: () => void;
   onFind: () => void;
 }) {
-  const [storeFilter, setStoreFilter] = useState<StoreFilterBucket>("all");
   const makerStores = (stores ?? []).filter((s) => s.source === "forest-buddies");
   const livePlaces =
     googleStatus === "ok" ||
@@ -2175,6 +2451,14 @@ function VisionNearestStorePanel({
             </p>
           </div>
         </div>
+      ) : sharedWithoutPhoto ? (
+        <div className="mt-4 rounded-2xl border border-sky-200/80 bg-sky-50/80 px-3.5 py-3 sm:px-4">
+          <p className="text-sm font-medium text-sky-950">Photo not shared</p>
+          <p className="mt-0.5 text-xs leading-snug text-sky-900/80">
+            This link reloads catalog matches only — the original Snap &amp;
+            Match photo stays private.
+          </p>
+        </div>
       ) : null}
 
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -2256,7 +2540,7 @@ function VisionNearestStorePanel({
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setStoreFilter(opt.id)}
+                    onClick={() => onStoreFilterChange(opt.id)}
                     className={`min-h-11 shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium transition-colors ${
                       active
                         ? "border-emerald-700 bg-emerald-800 text-cream"
@@ -2287,6 +2571,7 @@ function VisionNearestStorePanel({
                 featured
                 zeroWastePick={isZeroWastePick(nearest, ecoMode)}
                 saved={favouriteStoreIds?.has(nearest.id) ?? false}
+                askLeafyShare={askLeafyShare}
                 onToggleFavourite={
                   onToggleFavourite
                     ? () => onToggleFavourite(nearest)
@@ -2307,6 +2592,7 @@ function VisionNearestStorePanel({
                       compact
                       zeroWastePick={isZeroWastePick(store, ecoMode)}
                       saved={favouriteStoreIds?.has(store.id) ?? false}
+                      askLeafyShare={askLeafyShare}
                       onToggleFavourite={
                         onToggleFavourite
                           ? () => onToggleFavourite(store)
@@ -2353,7 +2639,7 @@ function VisionNearestStorePanel({
                   type="button"
                   variant="outline"
                   className="mt-3 min-h-10"
-                  onClick={() => setStoreFilter("all")}
+                  onClick={() => onStoreFilterChange("all")}
                 >
                   Show all stores
                 </Button>

@@ -7,15 +7,22 @@ import { Button } from "@/components/ui/button";
 import {
   buildAskLeafyShareText,
   buildAskLeafyShareUrl,
+  shareOrCopy,
+  type AskLeafyShareMatchInput,
 } from "@/lib/ask-leafy-share";
 
 export function AskLeafyShareButton({
   question,
   matchCount,
+  summary,
+  productIds,
+  categoryHint,
+  labels,
+  cityId,
+  maxMiles,
+  kind = "vision",
   className,
-}: {
-  question?: string | null;
-  matchCount?: number;
+}: AskLeafyShareMatchInput & {
   className?: string;
 }) {
   const [status, setStatus] = useState<"idle" | "copied" | "shared">("idle");
@@ -29,37 +36,24 @@ export function AskLeafyShareButton({
       origin,
       pathname,
       question,
+      summary,
+      productIds,
+      categoryHint,
+      labels,
+      cityId,
+      maxMiles,
+      kind,
     });
-    const text = buildAskLeafyShareText({ question, matchCount });
+    const text = buildAskLeafyShareText({ question, matchCount, summary });
     const title = "Ask Leafy · Forest Buddies";
 
-    try {
-      if (
-        typeof navigator !== "undefined" &&
-        typeof navigator.share === "function"
-      ) {
-        await navigator.share({ title, text, url });
-        setStatus("shared");
-        window.setTimeout(() => setStatus("idle"), 2000);
-        return;
-      }
-    } catch (err) {
-      // User cancel — stay idle; other errors fall through to clipboard
-      if (
-        err instanceof DOMException &&
-        (err.name === "AbortError" || err.name === "NotAllowedError")
-      ) {
-        return;
-      }
-    }
-
-    try {
-      await navigator.clipboard.writeText(`${text}\n${url}`);
+    const result = await shareOrCopy({ title, text, url });
+    if (result === "shared") {
+      setStatus("shared");
+      window.setTimeout(() => setStatus("idle"), 2000);
+    } else if (result === "copied") {
       setStatus("copied");
       window.setTimeout(() => setStatus("idle"), 2200);
-    } catch {
-      // Last resort: select via prompt is too intrusive; keep idle
-      setStatus("idle");
     }
   }
 
