@@ -55,6 +55,74 @@ describe("Ask Leafy share helpers", () => {
     assert.ok(parseAskLeafyQuestionParam("a".repeat(600)).length <= 500);
   });
 
+  it("encodes match ids/summary/city for recipients without embedding photos", async () => {
+    const {
+      buildAskLeafyShareUrl,
+      parseAskLeafyShareParams,
+      hydrateVisionFromShare,
+    } = await import("@/lib/ask-leafy-share");
+
+    const url = buildAskLeafyShareUrl({
+      origin: "https://forest.test",
+      kind: "vision",
+      question: "glass jar",
+      summary: "I spotted a refill jar",
+      productIds: ["1", "4", "9"],
+      categoryHint: "Kitchen",
+      labels: ["glass jar", "refill"],
+      cityId: "london",
+      maxMiles: 25,
+    });
+    const parsedUrl = new URL(url);
+    assert.equal(parsedUrl.searchParams.get("ids"), "1,4,9");
+    assert.equal(parsedUrl.searchParams.get("city"), "london");
+    assert.equal(parsedUrl.searchParams.get("r"), "25");
+    assert.equal(parsedUrl.searchParams.get("kind"), "vision");
+    assert.ok(parsedUrl.searchParams.get("sum"));
+    assert.doesNotMatch(url, /data:image|base64|,preview=/i);
+
+    const parsed = parseAskLeafyShareParams(parsedUrl.searchParams);
+    assert.equal(parsed.hasMatchPayload, true);
+    assert.deepEqual(parsed.productIds, ["1", "4", "9"]);
+    assert.equal(parsed.cityId, "london");
+    assert.equal(parsed.maxMiles, 25);
+    assert.equal(parsed.kind, "vision");
+
+    const vision = hydrateVisionFromShare(parsed);
+    assert.ok(vision);
+    assert.ok(vision.picks.length >= 1);
+    assert.match(vision.fallbackReason ?? "", /privacy|shared/i);
+    assert.equal(vision.sourceName, "shared match");
+  });
+
+  it("builds store share text with maps directions and optional Ask Leafy link", async () => {
+    const { buildStoreShareText, buildStoreSharePayload } = await import(
+      "@/lib/ask-leafy-share"
+    );
+    const text = buildStoreShareText({
+      name: "Grove Refill",
+      address: "1 High St",
+      city: "London",
+      directionsUrl: "https://maps.google.com/?q=Grove",
+    });
+    assert.match(text, /Grove Refill/);
+    assert.match(text, /1 High St/);
+    assert.match(text, /Directions:/);
+
+    const payload = buildStoreSharePayload({
+      store: {
+        name: "Grove Refill",
+        address: "1 High St",
+        city: "London",
+        directionsUrl: "https://maps.google.com/dir",
+        mapsUrl: "https://maps.google.com/maps",
+      },
+      askLeafyUrl: "https://example.com/recommend?ids=1",
+    });
+    assert.equal(payload.url, "https://maps.google.com/dir");
+    assert.match(payload.text, /Ask Leafy:/);
+  });
+
   it("share button never references uploaded photo state", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(
@@ -63,6 +131,20 @@ describe("Ask Leafy share helpers", () => {
     );
     assert.doesNotMatch(src, /previewUrl|photoFileRef|FileReader|FormData/);
     assert.match(src, /buildAskLeafyShareUrl/);
-    assert.match(src, /navigator\.share/);
+    assert.match(src, /shareOrCopy|navigator\.share/);
+    assert.match(src, /Link copied/);
+    assert.match(src, /productIds/);
+  });
+
+  it("store share button uses Web Share / clipboard fallback", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(
+      join(root, "src/components/local/store-share-button.tsx"),
+      "utf8"
+    );
+    assert.match(src, /shareOrCopy/);
+    assert.match(src, /Link copied/);
+    assert.match(src, /buildStoreSharePayload/);
+    assert.doesNotMatch(src, /previewUrl|data:image/);
   });
 });
