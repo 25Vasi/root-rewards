@@ -128,6 +128,18 @@ describe("Ask Leafy share helpers", () => {
     assert.match(vision.fallbackReason ?? "", /privacy|shared|private/i);
     assert.equal(vision.sourceName, "shared match");
     assert.equal(vision.summary, "I spotted a refill jar");
+    // Shared cards must carry catalog product images (never the user photo).
+    for (const pick of vision.picks) {
+      assert.ok(
+        pick.product.imageUrl && String(pick.product.imageUrl).trim(),
+        `hydrated pick ${pick.product.id} missing catalog imageUrl`
+      );
+      assert.doesNotMatch(
+        pick.product.imageUrl,
+        /^data:image\//i,
+        "shared picks must not embed uploaded photo data URLs"
+      );
+    }
 
     const bare = hydrateVisionFromShare(
       parseAskLeafyShareParams(
@@ -142,6 +154,31 @@ describe("Ask Leafy share helpers", () => {
     assert.ok(bare);
     assert.match(bare.summary, /Someone shared|catalog|Forest Buddies/i);
     assert.match(bare.summary, /gift|cart/i);
+    assert.equal(bare.picks.length, 2);
+    assert.ok(bare.picks.every((p) => p.product.imageUrl));
+  });
+
+  it("re-attaches catalog imageUrl even when the product row was stripped", async () => {
+    const {
+      withCatalogProductImage,
+      productsByIds,
+      resolveAskLeafyCardImageUrl,
+      isAskLeafyRenderableImageUrl,
+    } = await import("@/lib/vision/catalog-match");
+
+    const [full] = productsByIds(["1"]);
+    assert.ok(full?.imageUrl);
+    const stripped = { ...full, imageUrl: "" };
+    const restored = withCatalogProductImage(stripped);
+    assert.ok(restored.imageUrl);
+    assert.equal(restored.imageUrl, full.imageUrl);
+
+    const resolved = resolveAskLeafyCardImageUrl("1", "");
+    assert.ok(resolved);
+    assert.equal(isAskLeafyRenderableImageUrl(resolved), true);
+    assert.equal(resolved, full.imageUrl);
+
+    assert.equal(resolveAskLeafyCardImageUrl("no-such-id", ""), null);
   });
 
   it("builds store share text with maps directions, CTA, and optional Ask Leafy link", async () => {

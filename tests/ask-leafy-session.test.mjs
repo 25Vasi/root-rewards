@@ -105,9 +105,39 @@ describe("Ask Leafy session persistence", () => {
     const vision = visionFromPersisted(loaded);
     assert.ok(vision.picks.length >= 1);
     assert.equal(vision.productIds[0], products[0].id);
+    // serializePicks omits imageUrl — revive must re-attach catalog artwork.
+    assert.ok(
+      loaded.picks.every(
+        (row) => !("imageUrl" in row) || row.imageUrl == null
+      )
+    );
+    for (const pick of vision.picks) {
+      assert.ok(
+        pick.product.imageUrl && String(pick.product.imageUrl).trim(),
+        `revived pick ${pick.product.id} missing catalog imageUrl`
+      );
+    }
 
     clearAskLeafySession();
     assert.equal(loadAskLeafySession(), null);
+  });
+
+  it("revivePicks restores catalog images when stored product rows lack them", async () => {
+    const { revivePicks } = await import("@/lib/ask-leafy-session");
+    const { productsByIds } = await import("@/lib/vision/catalog-match");
+    const [full] = productsByIds(["9"]);
+    assert.ok(full?.imageUrl);
+
+    const revived = revivePicks([
+      {
+        id: "9",
+        score: 88,
+        reason: "Shared Ask Leafy match.",
+        matchTags: ["vision match"],
+      },
+    ]);
+    assert.equal(revived.length, 1);
+    assert.equal(revived[0].product.imageUrl, full.imageUrl);
   });
 
   it("rejects stale snapshots past TTL", async () => {

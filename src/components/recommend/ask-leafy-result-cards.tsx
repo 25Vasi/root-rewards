@@ -5,12 +5,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { isRenderableProductImageUrl } from "@/components/marketplace/marketplace-product-image";
 import { Button } from "@/components/ui/button";
 import {
   formatEcoBadge,
   formatMatchBadge,
 } from "@/lib/ask-leafy-badges";
+import {
+  resolveAskLeafyCardImageUrl,
+} from "@/lib/vision/catalog-match";
 import type { ProductRecommendation } from "@/lib/recommendation-agent";
 import type { Product } from "@/types";
 
@@ -26,12 +28,16 @@ const BADGE_CLASS =
 
 function ResultCardImage({
   imageUrl,
+  productId,
   name,
+  priority = false,
 }: {
   imageUrl?: string | null;
+  productId?: string | null;
   name: string;
+  priority?: boolean;
 }) {
-  const src = isRenderableProductImageUrl(imageUrl) ? imageUrl!.trim() : null;
+  const src = resolveAskLeafyCardImageUrl(productId, imageUrl);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -39,11 +45,14 @@ function ResultCardImage({
   }, [src]);
 
   const showImage = Boolean(src) && !failed;
+  const isDataUrl = Boolean(src?.startsWith("data:"));
+  const isSvg = Boolean(src && /\.svg(?:$|\?)/i.test(src));
+  const isRemoteHttps = Boolean(src?.startsWith("https://"));
 
   return (
     <div className="relative aspect-[4/3] w-full overflow-hidden bg-primary/5">
       {showImage ? (
-        src!.startsWith("data:") ? (
+        isDataUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={src!} alt={name} className="size-full object-cover" />
         ) : (
@@ -53,7 +62,10 @@ function ResultCardImage({
             fill
             className="object-cover"
             sizes="(max-width: 640px) 100vw, 320px"
-            unoptimized={src!.startsWith("https://")}
+            // Local SVGs + remote https must not go through the optimizer
+            // (SVG blocked by default; remote hosts need remotePatterns otherwise).
+            unoptimized={isRemoteHttps || isSvg}
+            priority={priority}
             onError={() => setFailed(true)}
           />
         )
@@ -125,8 +137,10 @@ export function AskLeafyResultCards({
           >
             <div className="relative">
               <ResultCardImage
+                productId={pick.product.id}
                 imageUrl={pick.product.imageUrl}
                 name={pick.product.name}
+                priority={i < 2}
               />
               <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap gap-1.5">
                 <span

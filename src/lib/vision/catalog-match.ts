@@ -1,7 +1,44 @@
-import { recommendationCatalog } from "@/lib/marketplace-catalog";
+import { preferListingImageUrl } from "@/lib/listing-photo-validation";
+import {
+  findCatalogProductById,
+  recommendationCatalog,
+} from "@/lib/marketplace-catalog";
 import type { ProductRecommendation } from "@/lib/recommendation-agent";
 import type { VisionLabel } from "@/lib/vision/types";
 import type { Product } from "@/types";
+
+/** Same rules as marketplace cards: local path, https, or data:image. */
+export function isAskLeafyRenderableImageUrl(
+  url: string | null | undefined
+): boolean {
+  const s = String(url ?? "").trim();
+  if (!s) return false;
+  if (s.startsWith("data:image/")) return true;
+  if (s.startsWith("/") && !s.startsWith("//")) return true;
+  try {
+    return new URL(s).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the catalog product image for a match card.
+ * Re-looks up by id so shared-link / session-revived picks still show artwork
+ * even when the in-memory product lost imageUrl.
+ */
+export function resolveAskLeafyCardImageUrl(
+  productId: string | null | undefined,
+  imageUrl?: string | null
+): string | null {
+  const fromCatalog = productId
+    ? findCatalogProductById(productId)?.imageUrl
+    : undefined;
+  const resolved = preferListingImageUrl(imageUrl, fromCatalog) ?? fromCatalog;
+  return isAskLeafyRenderableImageUrl(resolved)
+    ? String(resolved).trim()
+    : null;
+}
 
 export type CatalogSlice = {
   id: string;
@@ -11,6 +48,27 @@ export type CatalogSlice = {
   price: number;
   ecoScore: number;
 };
+
+/**
+ * Prefer a renderable catalog hero image for Ask Leafy cards.
+ * Used when share/session revive reloads products by id so cards always get
+ * the same catalog artwork as the normal results path (not the user photo).
+ */
+export function withCatalogProductImage(product: Product): Product {
+  const fresh = findCatalogProductById(product.id);
+  const fromFresh = String(fresh?.imageUrl ?? "").trim();
+  const fromProduct = String(product.imageUrl ?? "").trim();
+  const imageUrl = fromFresh || fromProduct;
+  if (!imageUrl) return product;
+  if (!fresh) {
+    return imageUrl === product.imageUrl ? product : { ...product, imageUrl };
+  }
+  if (imageUrl === product.imageUrl && imageUrl === fresh.imageUrl) {
+    return product;
+  }
+  // Catalog row supplies the durable image; keep pick identity/fields otherwise.
+  return { ...product, ...fresh, imageUrl };
+}
 
 /** Compact catalog for the vision model (keeps prompts lean). */
 export function catalogForVisionPrompt(limit = 40): CatalogSlice[] {
@@ -27,12 +85,20 @@ export function catalogForVisionPrompt(limit = 40): CatalogSlice[] {
     }));
 }
 
+/**
+ * Resolve products by id for Ask Leafy / share hydration.
+ * Uses live catalog first, then seed (`findCatalogProductById`), so shared
+ * links keep working when ids come from either source.
+ */
 export function productsByIds(ids: string[]): Product[] {
-  const map = new Map(recommendationCatalog().map((p) => [p.id, p]));
   const out: Product[] = [];
-  for (const id of ids) {
-    const p = map.get(id);
-    if (p && !out.some((x) => x.id === p.id)) out.push(p);
+  for (const raw of ids) {
+    const id = String(raw ?? "").trim();
+    if (!id) continue;
+    const p = findCatalogProductById(id);
+    if (p && !out.some((x) => x.id === p.id)) {
+      out.push(withCatalogProductImage(p));
+    }
   }
   return out;
 }
@@ -74,7 +140,8 @@ export function craftVisionPicks(
   matchScores?: number[]
 ): ProductRecommendation[] {
   const labelText = labels.map((l) => l.label).join(", ");
-  return products.map((product, i) => {
+  return products.map((raw, i) => {
+    const product = withCatalogProductImage(raw);
     const sameCat = categoryHint && product.category === categoryHint;
     const visualSimilarity = Math.max(
       48,

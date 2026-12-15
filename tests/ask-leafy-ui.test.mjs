@@ -325,7 +325,10 @@ describe("Ask Leafy results cards", () => {
 
   it("shows image, name, price, prominent eco/match badges, and actions", () => {
     assert.match(resultsSource, /function ResultCardImage/);
+    assert.match(resultsSource, /resolveAskLeafyCardImageUrl/);
     assert.match(resultsSource, /pick\.product\.imageUrl/);
+    assert.match(resultsSource, /productId=\{pick\.product\.id\}/);
+    assert.match(resultsSource, /priority=\{i < 2\}/);
     assert.match(resultsSource, /pick\.product\.name/);
     assert.match(resultsSource, /pick\.product\.price\.toFixed/);
     assert.match(resultsSource, /formatEcoBadge/);

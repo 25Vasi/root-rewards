@@ -9,6 +9,7 @@
 import {
   craftVisionPicks,
   productsByIds,
+  withCatalogProductImage,
 } from "@/lib/vision/catalog-match";
 import type { VisionLabel, VisionResult } from "@/lib/vision/types";
 import type { NearbyStore, StoreFilterBucket } from "@/lib/local-commerce";
@@ -147,8 +148,10 @@ export function revivePicks(stored: StoredPick[]): ProductRecommendation[] {
   const byId = new Map(products.map((p) => [p.id, p]));
   const out: ProductRecommendation[] = [];
   for (const row of stored) {
-    const product = byId.get(row.id);
-    if (!product) continue;
+    const found = byId.get(row.id);
+    if (!found) continue;
+    // Session blobs omit imageUrl — always re-attach catalog artwork.
+    const product = withCatalogProductImage(found);
     out.push({
       product,
       score: Number.isFinite(row.score) ? row.score : 70,
