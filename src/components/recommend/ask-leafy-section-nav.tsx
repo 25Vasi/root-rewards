@@ -181,7 +181,7 @@ export function AskLeafySectionNav({
             type="button"
             onClick={() => jump(meta.href)}
             aria-current={isActive ? "true" : undefined}
-            className={`inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors sm:min-h-10 sm:w-full sm:justify-start sm:px-3 motion-reduce:transition-none ${
+            className={`inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold transition-colors sm:min-h-10 sm:w-full sm:justify-start sm:rounded-xl sm:px-3 sm:text-xs motion-reduce:transition-none ${
               isActive
                 ? "bg-emerald-800 text-cream"
                 : "text-emerald-950 hover:bg-emerald-100/80"
@@ -199,7 +199,7 @@ export function AskLeafySectionNav({
             scrollToTop();
             setMobileOpen(false);
           }}
-          className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-emerald-950 transition-colors hover:bg-emerald-100/80 sm:min-h-10 sm:w-full sm:justify-start sm:border-t sm:border-emerald-200/70 sm:px-3 sm:pt-2 motion-reduce:transition-none"
+          className="inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold text-emerald-950 transition-colors hover:bg-emerald-100/80 sm:min-h-10 sm:w-full sm:justify-start sm:rounded-xl sm:border-t sm:border-emerald-200/70 sm:px-3 sm:pt-2 sm:text-xs motion-reduce:transition-none"
           aria-label="Back to top"
         >
           <ArrowUp className="size-3.5 shrink-0" aria-hidden />
@@ -213,19 +213,19 @@ export function AskLeafySectionNav({
     <nav
       ref={rootRef}
       aria-label="Ask Leafy sections"
-      className="pointer-events-none fixed z-40 max-sm:bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:left-[max(0.75rem,env(safe-area-inset-left))] sm:inset-x-auto sm:right-[max(0.75rem,env(safe-area-inset-right))] sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2"
+      className="pointer-events-none fixed z-40 max-sm:bottom-[max(5.25rem,calc(env(safe-area-inset-bottom)+4.25rem))] max-sm:left-[max(0.5rem,env(safe-area-inset-left))] sm:inset-x-auto sm:right-[max(0.75rem,env(safe-area-inset-right))] sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2"
     >
       {/* Desktop rail */}
       <div className="pointer-events-auto hidden sm:flex sm:flex-col sm:gap-1.5 sm:rounded-2xl sm:border sm:border-emerald-200/90 sm:bg-cream/95 sm:p-1.5 sm:shadow-[0_8px_28px_rgba(27,67,50,0.12)] sm:backdrop-blur-md">
         {links}
       </div>
 
-      {/* Mobile: collapsed control that expands upward, clear of SupportChat (right) */}
-      <div className="pointer-events-auto flex flex-col items-start gap-1.5 sm:hidden">
+      {/* Mobile: compact FAB above toast/support band, expands upward, left of SupportChat */}
+      <div className="pointer-events-auto flex flex-col items-start gap-1 sm:hidden">
         <div
           id={panelId}
           hidden={!mobileOpen}
-          className={`flex flex-col gap-1 rounded-2xl border border-emerald-200/90 bg-cream/95 p-1 shadow-[0_8px_28px_rgba(27,67,50,0.14)] backdrop-blur-md motion-safe:origin-bottom-left motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-reduce:transition-none ${
+          className={`flex flex-col gap-0.5 rounded-xl border border-emerald-200/90 bg-cream/95 p-1 shadow-[0_8px_28px_rgba(27,67,50,0.14)] backdrop-blur-md motion-safe:origin-bottom-left motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-reduce:transition-none ${
             mobileOpen
               ? "pointer-events-auto opacity-100 motion-safe:scale-100"
               : "pointer-events-none opacity-0 motion-safe:scale-95"
@@ -241,12 +241,12 @@ export function AskLeafySectionNav({
             mobileOpen ? "Close section navigation" : "Open section navigation"
           }
           onClick={() => setMobileOpen((open) => !open)}
-          className="inline-flex size-11 items-center justify-center rounded-full border border-emerald-200/90 bg-cream/95 text-emerald-950 shadow-[0_6px_20px_rgba(27,67,50,0.14)] backdrop-blur-md transition-colors hover:bg-emerald-100/80 motion-reduce:transition-none"
+          className="inline-flex size-9 items-center justify-center rounded-full border border-emerald-200/90 bg-cream/95 text-emerald-950 shadow-[0_4px_14px_rgba(27,67,50,0.12)] backdrop-blur-md transition-colors hover:bg-emerald-100/80 motion-reduce:transition-none"
         >
           {mobileOpen ? (
-            <X className="size-4" aria-hidden />
+            <X className="size-3.5" aria-hidden />
           ) : (
-            <List className="size-4" aria-hidden />
+            <List className="size-3.5" aria-hidden />
           )}
         </button>
       </div>

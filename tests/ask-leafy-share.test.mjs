@@ -231,6 +231,58 @@ describe("Ask Leafy share helpers", () => {
     );
   });
 
+  it("sanitizes optional sender notes and encodes them only when present", async () => {
+    const {
+      ASK_LEAFY_SENDER_NOTE_MAX,
+      sanitizeSenderNote,
+      buildAskLeafyShareUrl,
+      buildAskLeafyShareText,
+      parseAskLeafyShareParams,
+    } = await import("@/lib/ask-leafy-share");
+
+    assert.equal(ASK_LEAFY_SENDER_NOTE_MAX, 140);
+    assert.equal(sanitizeSenderNote("  hello  "), "hello");
+    assert.equal(sanitizeSenderNote("<b>hi</b> there"), "hi there");
+    assert.equal(sanitizeSenderNote("   "), null);
+    assert.equal(sanitizeSenderNote(null), null);
+    const long = "n".repeat(200);
+    assert.equal(sanitizeSenderNote(long)?.length, 140);
+
+    const without = buildAskLeafyShareUrl({
+      origin: "https://example.com",
+      productIds: ["1"],
+      senderNote: "   ",
+    });
+    assert.equal(new URL(without).searchParams.get("note"), null);
+
+    const withNote = buildAskLeafyShareUrl({
+      origin: "https://example.com",
+      productIds: ["1", "4"],
+      senderNote: 'Thought you\'d like this <script>x</script>',
+    });
+    const noteParam = new URL(withNote).searchParams.get("note");
+    assert.ok(noteParam);
+    assert.doesNotMatch(noteParam, /<|>|script/i);
+    assert.match(noteParam, /Thought you'd like this/);
+
+    const parsed = parseAskLeafyShareParams(new URL(withNote).searchParams);
+    assert.ok(parsed.senderNote);
+    assert.doesNotMatch(parsed.senderNote, /<|>/);
+
+    const text = buildAskLeafyShareText({
+      productNames: ["Bamboo Bottle"],
+      senderNote: "For the picnic",
+    });
+    assert.match(text, /Note from me/);
+    assert.match(text, /For the picnic/);
+
+    const noNoteText = buildAskLeafyShareText({
+      productNames: ["Bamboo Bottle"],
+      senderNote: "",
+    });
+    assert.doesNotMatch(noNoteText, /Note from me/);
+  });
+
   it("share button never references uploaded photo state and shows toast feedback", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(
@@ -245,6 +297,8 @@ describe("Ask Leafy share helpers", () => {
     assert.match(src, /productNames/);
     assert.match(src, /describeShareResult/);
     assert.match(src, /useAppToast|showSuccess/);
+    assert.match(src, /Add a note/);
+    assert.match(src, /ASK_LEAFY_SENDER_NOTE_MAX|sanitizeSenderNote/);
   });
 
   it("store share button uses Web Share / clipboard fallback with toast feedback", async () => {

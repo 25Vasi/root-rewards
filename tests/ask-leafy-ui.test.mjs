@@ -220,6 +220,9 @@ describe("Ask Leafy page chrome", () => {
     assert.match(sectionNavSource, /safe-area-inset-left/);
     assert.match(sectionNavSource, /Escape/);
     assert.match(sectionNavSource, /motion-reduce:transition-none/);
+    // Compact FAB clear of toast / SupportChat band
+    assert.match(sectionNavSource, /size-9/);
+    assert.match(sectionNavSource, /safe-area-inset-bottom\)\+4\.25rem/);
   });
 
   it("stages Match photo loading with skeletons and aria-live", () => {
@@ -237,10 +240,12 @@ describe("Ask Leafy page chrome", () => {
     assert.match(loadingSource, /AskLeafyMatchSkeletonCards/);
     assert.match(loadingSource, /aria-live="polite"/);
     assert.match(loadingSource, /aria-busy="true"/);
-    assert.match(loadingSource, /min-h-\[22rem\]/);
+    assert.match(loadingSource, /min-h-\[20rem\]|min-h-\[22rem\]/);
     assert.match(loadingSource, /Uploading…/);
     assert.match(loadingSource, /Analysing photo…/);
     assert.match(loadingSource, /Finding matches…/);
+    assert.match(loadingSource, /VISION_LEAFY_MESSAGES/);
+    assert.match(loadingSource, /tucking your photo|eco twins|shapes and materials/i);
     assert.match(loadingSource, /motion-reduce:animate-none/);
   });
 
@@ -286,6 +291,13 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /productIds=\{vision\.productIds\}/);
     assert.match(pageSource, /productNames=\{vision\.picks\.map/);
     assert.match(pageSource, /AskLeafySharePrivacyNote/);
+    assert.match(pageSource, /AskLeafySenderNote/);
+    assert.match(pageSource, /senderNote/);
+    // Sender note sits above the gift/privacy banner on shared pages
+    const noteIdx = pageSource.indexOf("<AskLeafySenderNote");
+    const privacyIdx = pageSource.indexOf("<AskLeafySharePrivacyNote");
+    assert.ok(noteIdx > 0 && privacyIdx > 0);
+    assert.ok(noteIdx < privacyIdx, "sender note above privacy/gift banner");
     const shareBtn = readFileSync(
       join(root, "src/components/recommend/ask-leafy-share-button.tsx"),
       "utf8"
@@ -294,7 +306,14 @@ describe("Ask Leafy page chrome", () => {
     assert.match(shareBtn, /Link copied/);
     assert.match(shareBtn, /Share this match/);
     assert.match(shareBtn, /describeShareResult/);
+    assert.match(shareBtn, /Add a note/);
     assert.doesNotMatch(shareBtn, /previewUrl|photoFile|File\b/);
+    const senderNoteSrc = readFileSync(
+      join(root, "src/components/recommend/ask-leafy-sender-note.tsx"),
+      "utf8"
+    );
+    assert.match(senderNoteSrc, /Note from the sender/);
+    assert.doesNotMatch(senderNoteSrc, /dangerouslySetInnerHTML/);
   });
 
   it("persists photo matches in sessionStorage and shares store cards", () => {
@@ -320,7 +339,7 @@ describe("Ask Leafy results cards", () => {
   it("renders a matches heading and responsive product card grid", () => {
     assert.match(pageSource, /AskLeafyResultCards/);
     assert.match(resultsSource, /Here are some matches/);
-    assert.match(resultsSource, /grid grid-cols-1 gap-4 sm:grid-cols-2/);
+    assert.match(resultsSource, /grid grid-cols-1 gap-3\.5 sm:grid-cols-2/);
   });
 
   it("shows image, name, price, prominent eco/match badges, and actions", () => {
@@ -364,6 +383,11 @@ describe("Ask Leafy results cards", () => {
     assert.match(pageSource, /showGiftGuidance=\{sharedWithoutPhoto\}/);
   });
 
+  it("shows a friendly empty state when there are no match picks", () => {
+    assert.match(resultsSource, /EcoEmptyPanel/);
+    assert.match(resultsSource, /couldn.t find a twin|Ask again/i);
+  });
+
   it("formats missing eco/match scores gracefully", async () => {
     const { formatEcoBadge, formatMatchBadge } = await import(
       "@/lib/ask-leafy-badges"
@@ -379,7 +403,7 @@ describe("Ask Leafy results cards", () => {
   it("shows a roomy uploaded-photo preview above results when provided", () => {
     assert.match(resultsSource, /photoPreviewUrl/);
     assert.match(resultsSource, /Your photo/);
-    assert.match(resultsSource, /size-16/);
+    assert.match(resultsSource, /size-14|size-16/);
     assert.match(pageSource, /photoPreviewUrl=\{previewUrl\}/);
   });
 

@@ -40,6 +40,7 @@ import {
 } from "@/components/recommend/ask-leafy-next-steps";
 import { AskLeafyResultCards } from "@/components/recommend/ask-leafy-result-cards";
 import { AskLeafySectionNav } from "@/components/recommend/ask-leafy-section-nav";
+import { AskLeafySenderNote } from "@/components/recommend/ask-leafy-sender-note";
 import { AskLeafyShareButton } from "@/components/recommend/ask-leafy-share-button";
 import { AskLeafySharePrivacyNote } from "@/components/recommend/ask-leafy-share-privacy-note";
 import { Badge } from "@/components/ui/badge";
@@ -234,6 +235,8 @@ function RecommendPageInner() {
   const [storeFilter, setStoreFilter] = useState<StoreFilterBucket>("all");
   /** Recipient opened a share link — original photo omitted for privacy */
   const [sharedWithoutPhoto, setSharedWithoutPhoto] = useState(false);
+  /** Optional plain-text note from the share link sender */
+  const [senderNote, setSenderNote] = useState<string | null>(null);
   /** True only on first open of a share URL (not session restore) */
   const [fromShareLink, setFromShareLink] = useState(false);
   const [sessionHydrated, setSessionHydrated] = useState(false);
@@ -300,6 +303,7 @@ function RecommendPageInner() {
         setVision(sharedVision);
         setSharedWithoutPhoto(true);
         setFromShareLink(true);
+        setSenderNote(parsed.senderNote);
         setPreviewUrl(null);
         setFileName(null);
         photoFileRef.current = null;
@@ -315,6 +319,11 @@ function RecommendPageInner() {
         setSessionHydrated(true);
         return;
       }
+    }
+
+    // Note-only deep link (rare): still surface q/note without matches
+    if (parsed.senderNote) {
+      setSenderNote(parsed.senderNote);
     }
 
     const snap = loadAskLeafySession();
@@ -443,22 +452,35 @@ function RecommendPageInner() {
     };
     const onPageShow = (event: PageTransitionEvent) => {
       // bfcache restore: React state is usually intact; if storage was the
-      // source of truth after a soft wipe, re-apply from disk.
+      // source of truth after a soft wipe, re-apply from disk. Also backfill
+      // nearby stores when matches survived but stores did not.
       if (!event.persisted) return;
-      if (vision) return;
       const snap = loadAskLeafySession();
       if (!snap) return;
       allowPersistRef.current = true;
-      setMode("vision");
-      setVision(visionFromPersisted(snap));
-      setSharedWithoutPhoto(Boolean(snap.sharedWithoutPhoto));
-      if (snap.previewDataUrl) {
-        compressedPreviewRef.current = snap.previewDataUrl;
-        setPreviewUrl(snap.previewDataUrl);
+      if (!vision) {
+        setMode("vision");
+        setVision(visionFromPersisted(snap));
+        setSharedWithoutPhoto(Boolean(snap.sharedWithoutPhoto));
+        if (snap.previewDataUrl) {
+          compressedPreviewRef.current = snap.previewDataUrl;
+          setPreviewUrl(snap.previewDataUrl);
+        }
+        if (snap.fileName) setFileName(snap.fileName);
       }
-      if (snap.fileName) setFileName(snap.fileName);
-      if (snap.nearbyStores) setNearbyStores(snap.nearbyStores);
+      if (snap.nearbyStores && (!nearbyStores || nearbyStores.length === 0)) {
+        setNearbyStores(snap.nearbyStores);
+      }
       if (snap.showLocal) setShowLocal(true);
+      if (snap.locationId) setLocationId(snap.locationId);
+      if (
+        DISTANCE_OPTIONS_MI.includes(
+          snap.maxMiles as (typeof DISTANCE_OPTIONS_MI)[number]
+        )
+      ) {
+        setMaxMiles(snap.maxMiles as (typeof DISTANCE_OPTIONS_MI)[number]);
+      }
+      if (snap.storeFilter) setStoreFilter(snap.storeFilter);
     };
 
     window.addEventListener("pagehide", onPageHide);
@@ -1022,6 +1044,7 @@ function RecommendPageInner() {
     setGeoOverride(null);
     setPlacesGoogleMessage(null);
     setSharedWithoutPhoto(false);
+    setSenderNote(null);
     setFromShareLink(false);
     setStoreFilter("all");
     clearAskLeafySession();
@@ -1056,6 +1079,7 @@ function RecommendPageInner() {
     setNearbyStores(null);
     setShowLocal(false);
     setSharedWithoutPhoto(false);
+    setSenderNote(null);
     setFromShareLink(false);
     clearAskLeafySession();
   }
@@ -1083,6 +1107,7 @@ function RecommendPageInner() {
     setNearbyStores(null);
     setShowLocal(false);
     setSharedWithoutPhoto(false);
+    setSenderNote(null);
     setFromShareLink(false);
 
     const usingDemoChip = Boolean(overrideName && !photoFileRef.current);
@@ -1287,9 +1312,9 @@ function RecommendPageInner() {
         showNearby={showNearbySection}
       />
 
-      <div className="relative mx-auto max-w-5xl px-4 py-7 pb-[max(4.75rem,calc(env(safe-area-inset-bottom)+3.75rem))] sm:px-6 sm:py-12 sm:pb-14">
+      <div className="relative mx-auto max-w-5xl px-3.5 py-5 pb-[max(5.5rem,calc(env(safe-area-inset-bottom)+4.5rem))] sm:px-6 sm:py-12 sm:pb-14">
         <header className="max-w-3xl">
-          <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
+          <div className="mb-2 flex flex-wrap items-center gap-2 sm:mb-2.5 sm:gap-2.5">
             <MarketplaceBrandBadge />
             <Badge className="gap-1 bg-emerald-800/10 font-normal text-emerald-900">
               <Wand2 className="size-3.5" />
@@ -1299,14 +1324,14 @@ function RecommendPageInner() {
           <h1 className="font-heading text-4xl font-semibold leading-[1.08] tracking-tight text-primary sm:text-5xl md:text-6xl lg:text-7xl">
             Ask Leafy
           </h1>
-          <p className="mt-2.5 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-3 sm:text-lg md:text-xl">
+          <p className="mt-2 max-w-xl text-base leading-relaxed text-muted-foreground sm:mt-3 sm:text-lg md:text-xl">
             Your friendly forest guide for eco swaps, local finds, and photo
             matches.
           </p>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground/90 sm:text-sm">
             Guidance only — not medical or legal advice.
           </p>
-          <div className="mt-3">
+          <div className="mt-2.5 sm:mt-3">
             <Button
               nativeButton={false}
               render={<Link href="/dashboard/my-forest" />}
@@ -1324,9 +1349,9 @@ function RecommendPageInner() {
         <section
           id="ask-leafy-ask"
           aria-label="Ask with a question or photo"
-          className="mt-6 scroll-mt-24 border-t border-emerald-200/70 pt-5 sm:mt-7 sm:pt-6"
+          className="mt-5 scroll-mt-24 border-t border-emerald-200/70 pt-4 sm:mt-7 sm:pt-6"
         >
-          <div className="mb-3 flex flex-wrap items-end justify-between gap-2 sm:mb-3.5">
+          <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 sm:mb-3.5">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
                 Start here
@@ -1340,9 +1365,9 @@ function RecommendPageInner() {
             </p>
           </div>
 
-          <div className="grid items-stretch gap-3 lg:grid-cols-2 lg:gap-4">
+          <div className="grid items-stretch gap-2.5 lg:grid-cols-2 lg:gap-4">
             <form
-              className="flex h-full flex-col space-y-3 rounded-2xl border border-emerald-200/80 bg-white/95 p-3.5 shadow-sm sm:space-y-3.5 sm:p-4"
+              className="flex h-full flex-col space-y-2.5 rounded-2xl border border-emerald-200/80 bg-white/95 p-3 shadow-sm sm:space-y-3.5 sm:p-4"
               onSubmit={(e) => {
                 e.preventDefault();
                 void runRecommend();
@@ -1429,7 +1454,7 @@ function RecommendPageInner() {
               </div>
             </form>
 
-            <div className="flex h-full flex-col space-y-3 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-3.5 shadow-sm sm:space-y-3.5 sm:p-4">
+            <div className="flex h-full flex-col space-y-2.5 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white/95 to-sky-50/40 p-3 shadow-sm sm:space-y-3.5 sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900 sm:size-9">
@@ -1807,7 +1832,7 @@ function RecommendPageInner() {
         {thinking && (
           <div
             ref={loadingSectionRef}
-            className="mt-8 animate-fb-fade-up motion-reduce:animate-none"
+            className="mt-5 animate-fb-fade-up motion-reduce:animate-none sm:mt-8"
           >
             <AskLeafyLoadingPanel
               mode={mode}
@@ -1821,9 +1846,9 @@ function RecommendPageInner() {
           <div
             ref={resultsSectionRef}
             id="ask-leafy-results"
-            className="mt-6 space-y-5 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-5 sm:mt-7 sm:space-y-6 sm:pt-6"
+            className="mt-5 space-y-4 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-4 sm:mt-7 sm:space-y-6 sm:pt-6"
           >
-            <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end justify-between gap-2.5 sm:gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
                   Results
@@ -1834,18 +1859,16 @@ function RecommendPageInner() {
                     : "Matches for your photo"}
                 </h2>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {(previewUrl || fileName) && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-sm"
-                    onClick={clearPhoto}
-                  >
-                    <X className="size-3.5" aria-hidden />
-                    Start over
-                  </Button>
-                )}
+              <div className="flex flex-wrap items-start gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-sm"
+                  onClick={clearPhoto}
+                >
+                  <X className="size-3.5" aria-hidden />
+                  Start over
+                </Button>
                 <AskLeafyShareButton
                   kind="vision"
                   question={
@@ -1865,10 +1888,11 @@ function RecommendPageInner() {
               </div>
             </div>
 
+            {senderNote ? <AskLeafySenderNote note={senderNote} /> : null}
             {sharedWithoutPhoto ? <AskLeafySharePrivacyNote /> : null}
 
             {/* Summary */}
-            <section className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-cream to-sky-50/40 px-4 py-4 sm:px-5">
+            <section className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-cream to-sky-50/40 px-3.5 py-3.5 sm:px-5 sm:py-4">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
                 Summary
               </p>
@@ -2008,7 +2032,7 @@ function RecommendPageInner() {
 
             {/* Matches → nearby as one connected block */}
             <div className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-gradient-to-b from-white/95 via-emerald-50/25 to-cream/80 shadow-sm">
-              <div className="space-y-4 p-3.5 sm:space-y-5 sm:p-5">
+              <div className="space-y-3.5 p-3 sm:space-y-5 sm:p-5">
                 <AskLeafyResultCards
                   picks={vision.picks}
                   addedId={addedId}
@@ -2027,7 +2051,7 @@ function RecommendPageInner() {
                 <section
                   id="ask-leafy-nearest-store"
                   aria-label="Nearest store for your photo"
-                  className="scroll-mt-24 space-y-2.5 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-3.5 py-4 sm:space-y-3 sm:px-5 sm:py-5"
+                  className="scroll-mt-24 space-y-2 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-3 py-3.5 sm:space-y-3 sm:px-5 sm:py-5"
                 >
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
@@ -2202,7 +2226,7 @@ function RecommendPageInner() {
           <div
             ref={resultsSectionRef}
             id="ask-leafy-results"
-            className="mt-6 space-y-5 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-5 sm:mt-7 sm:space-y-6 sm:pt-6"
+            className="mt-5 space-y-4 scroll-mt-24 animate-fb-fade-up border-t border-emerald-200/70 pt-4 sm:mt-7 sm:space-y-6 sm:pt-6"
           >
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
