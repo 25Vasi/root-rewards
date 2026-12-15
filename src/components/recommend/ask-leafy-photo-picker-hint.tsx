@@ -6,8 +6,8 @@
 export function AskLeafyPhotoPickerHint() {
   return (
     <p className="max-w-md text-xs leading-snug text-muted-foreground sm:text-[0.8125rem] sm:leading-relaxed">
-      Take a new photo or pick one from your gallery. If your phone asks about
-      Google Photos, you can dismiss it and choose from your device.
+      Take a photo or choose one from your gallery. If a Google Photos account
+      prompt appears, dismiss it and pick from your device.
     </p>
   );
 }
