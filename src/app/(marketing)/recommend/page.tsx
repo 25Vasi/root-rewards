@@ -239,6 +239,11 @@ function RecommendPageInner() {
   const [sessionHydrated, setSessionHydrated] = useState(false);
   const sessionHydrateRef = useRef(false);
   const autoNearbyFromShareRef = useRef(false);
+  /** Last compressed preview that successfully fit in storage */
+  const compressedPreviewRef = useRef<string | null>(null);
+  const persistGenerationRef = useRef(0);
+  /** Cleared on Start over / Remove photo so effect cleanup cannot re-save */
+  const allowPersistRef = useRef(true);
   const activeLocation = getLocationOption(locationId);
 
   useEffect(() => {
@@ -318,7 +323,10 @@ function RecommendPageInner() {
       setMode("vision");
       setVision(restored);
       setSharedWithoutPhoto(Boolean(snap.sharedWithoutPhoto));
-      if (snap.previewDataUrl) setPreviewUrl(snap.previewDataUrl);
+      if (snap.previewDataUrl) {
+        compressedPreviewRef.current = snap.previewDataUrl;
+        setPreviewUrl(snap.previewDataUrl);
+      }
       if (snap.fileName) setFileName(snap.fileName);
       if (snap.visionNote) setVisionNote(snap.visionNote);
       if (snap.query) setQuery((prev) => (prev.trim() ? prev : snap.query!));
@@ -355,53 +363,115 @@ function RecommendPageInner() {
     setSessionHydrated(true);
   }, [searchParams]);
 
-  // Persist last photo-match so Buy Local → back restores results
+  // Persist last photo-match so Buy Local / cart / back restores results.
+  // Do not cancel in-flight saves on unmount (that raced navigation). Flush a
+  // sync snapshot on pagehide / tab hide so bfcache and hard navigations keep state.
   useEffect(() => {
     if (!sessionHydrated || mode !== "vision" || !vision) return;
-    let cancelled = false;
+
+    allowPersistRef.current = true;
+    const generation = ++persistGenerationRef.current;
+
+    const buildPayload = (previewDataUrl: string | null) => ({
+      mode: "vision" as const,
+      query,
+      visionNote,
+      fileName,
+      previewDataUrl: sharedWithoutPhoto ? null : previewDataUrl,
+      summary: vision.summary,
+      labels: vision.labels,
+      categoryHint: vision.categoryHint,
+      productIds: vision.productIds,
+      picks: serializePicks(vision.picks),
+      engine: vision.engine,
+      confidence: vision.confidence,
+      sourceName: vision.sourceName,
+      fallback: vision.fallback,
+      fallbackReason: vision.fallbackReason,
+      locationId,
+      maxMiles,
+      storeFilter,
+      showLocal,
+      nearbyStores,
+      placesEngine,
+      placesGoogleStatus,
+      placesGoogleMessage,
+      sharedWithoutPhoto,
+    });
+
+    const flushSync = () => {
+      if (!allowPersistRef.current) return;
+      if (mode !== "vision" || !vision) return;
+      const preview =
+        sharedWithoutPhoto
+          ? null
+          : compressedPreviewRef.current ??
+            (previewUrl?.startsWith("data:") && previewUrl.length <= 48_000
+              ? previewUrl
+              : null);
+      saveAskLeafySession(buildPayload(preview));
+    };
 
     void (async () => {
-      let previewDataUrl: string | null = null;
-      if (previewUrl?.startsWith("data:")) {
-        previewDataUrl =
-          previewUrl.length <= 48_000
-            ? previewUrl
-            : await compressAskLeafyPreview(previewUrl);
-      } else if (previewUrl && !sharedWithoutPhoto) {
-        previewDataUrl = await compressAskLeafyPreview(previewUrl);
+      let previewDataUrl: string | null = compressedPreviewRef.current;
+      if (!sharedWithoutPhoto && previewUrl) {
+        if (previewUrl.startsWith("data:") && previewUrl.length <= 48_000) {
+          previewDataUrl = previewUrl;
+        } else if (
+          previewUrl.startsWith("data:") ||
+          previewUrl.startsWith("blob:")
+        ) {
+          previewDataUrl =
+            (await compressAskLeafyPreview(previewUrl)) ?? previewDataUrl;
+        }
+      } else if (sharedWithoutPhoto) {
+        previewDataUrl = null;
       }
-      if (cancelled) return;
 
-      saveAskLeafySession({
-        mode: "vision",
-        query,
-        visionNote,
-        fileName,
-        previewDataUrl,
-        summary: vision.summary,
-        labels: vision.labels,
-        categoryHint: vision.categoryHint,
-        productIds: vision.productIds,
-        picks: serializePicks(vision.picks),
-        engine: vision.engine,
-        confidence: vision.confidence,
-        sourceName: vision.sourceName,
-        fallback: vision.fallback,
-        fallbackReason: vision.fallbackReason,
-        locationId,
-        maxMiles,
-        storeFilter,
-        showLocal,
-        nearbyStores,
-        placesEngine,
-        placesGoogleStatus,
-        placesGoogleMessage,
-        sharedWithoutPhoto,
-      });
+      // Only skip if a newer state-change effect superseded this one — never
+      // skip solely because the component unmounted mid-compress.
+      if (generation !== persistGenerationRef.current) return;
+      if (!allowPersistRef.current) return;
+
+      if (previewDataUrl) compressedPreviewRef.current = previewDataUrl;
+      saveAskLeafySession(buildPayload(previewDataUrl));
     })();
 
+    const onPageHide = () => flushSync();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushSync();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      // bfcache restore: React state is usually intact; if storage was the
+      // source of truth after a soft wipe, re-apply from disk.
+      if (!event.persisted) return;
+      if (vision) return;
+      const snap = loadAskLeafySession();
+      if (!snap) return;
+      allowPersistRef.current = true;
+      setMode("vision");
+      setVision(visionFromPersisted(snap));
+      setSharedWithoutPhoto(Boolean(snap.sharedWithoutPhoto));
+      if (snap.previewDataUrl) {
+        compressedPreviewRef.current = snap.previewDataUrl;
+        setPreviewUrl(snap.previewDataUrl);
+      }
+      if (snap.fileName) setFileName(snap.fileName);
+      if (snap.nearbyStores) setNearbyStores(snap.nearbyStores);
+      if (snap.showLocal) setShowLocal(true);
+    };
+
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onPageShow);
+
     return () => {
-      cancelled = true;
+      // Flush once more on cleanup (navigating to Buy Local / cart) so we
+      // never rely only on the async compress path finishing after unmount.
+      flushSync();
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, [
     sessionHydrated,
@@ -935,11 +1005,14 @@ function RecommendPageInner() {
   function clearPhoto() {
     clearVisionProgressTimers();
     setVisionProgress(null);
+    allowPersistRef.current = false;
+    persistGenerationRef.current += 1;
     if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setFileName(null);
     setFileSize(undefined);
     photoFileRef.current = null;
+    compressedPreviewRef.current = null;
     setVision(null);
     setVisionError(null);
     setVisionNote("");
@@ -970,7 +1043,10 @@ function RecommendPageInner() {
       return;
     }
     if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
+    allowPersistRef.current = false;
+    persistGenerationRef.current += 1;
     photoFileRef.current = file;
+    compressedPreviewRef.current = null;
     setPreviewUrl(URL.createObjectURL(file));
     setFileName(file.name);
     setFileSize(file.size);
@@ -1753,7 +1829,9 @@ function RecommendPageInner() {
                   Results
                 </p>
                 <h2 className="font-heading mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
-                  Matches for your photo
+                  {sharedWithoutPhoto
+                    ? "Shared matches to gift"
+                    : "Matches for your photo"}
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1941,6 +2019,7 @@ function RecommendPageInner() {
                       ? "Photo omitted from shared link"
                       : "Your uploaded photo"
                   }
+                  showGiftGuidance={sharedWithoutPhoto}
                 />
               </div>
 

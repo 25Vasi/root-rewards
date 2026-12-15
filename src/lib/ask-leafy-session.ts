@@ -1,7 +1,9 @@
 /**
- * Ask Leafy photo-match session persistence (sessionStorage).
+ * Ask Leafy photo-match session persistence.
  *
- * Survives in-tab navigation to Buy Local and back. Photo previews are
+ * Survives in-tab navigation to Buy Local / cart / product pages and back.
+ * Primary store is sessionStorage; localStorage is a same-origin TTL fallback
+ * when sessionStorage is missing, cleared, or over quota. Photo previews are
  * downscaled/compressed; never written into share URLs. Stale entries expire
  * via TTL. All APIs are SSR-safe (no-ops / null on the server).
  */
@@ -17,10 +19,14 @@ import type { ProductRecommendation } from "@/lib/recommendation-agent";
 
 export const ASK_LEAFY_SESSION_KEY = "ask-leafy:last-photo-match:v1";
 
+/** Same-origin durable fallback (still TTL-bound). */
+export const ASK_LEAFY_SESSION_LOCAL_KEY =
+  "ask-leafy:last-photo-match:local:v1";
+
 /** Drop persisted matches after this many ms (default 2 hours). */
 export const ASK_LEAFY_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
-/** Soft cap for the compressed preview data URL in sessionStorage. */
+/** Soft cap for the compressed preview data URL in storage. */
 export const ASK_LEAFY_PREVIEW_MAX_CHARS = 48_000;
 
 /** Target max edge for the persisted thumbnail. */
@@ -66,6 +72,10 @@ export type AskLeafyPersistedMatch = {
 
 function canUseSessionStorage(): boolean {
   return typeof window !== "undefined" && typeof sessionStorage !== "undefined";
+}
+
+function canUseLocalStorage(): boolean {
+  return typeof window !== "undefined" && typeof localStorage !== "undefined";
 }
 
 function isQuotaError(err: unknown): boolean {
@@ -189,46 +199,101 @@ export function visionFromPersisted(
   };
 }
 
-export function clearAskLeafySession(): void {
-  if (!canUseSessionStorage()) return;
-  try {
-    sessionStorage.removeItem(ASK_LEAFY_SESSION_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-export function loadAskLeafySession(
-  now = Date.now()
+function parseStored(
+  raw: string | null,
+  now: number,
+  onStale?: () => void
 ): AskLeafyPersistedMatch | null {
-  if (!canUseSessionStorage()) return null;
+  if (!raw) return null;
   try {
-    const raw = sessionStorage.getItem(ASK_LEAFY_SESSION_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as AskLeafyPersistedMatch;
     if (!parsed || parsed.v !== 1 || parsed.mode !== "vision") {
-      clearAskLeafySession();
+      onStale?.();
       return null;
     }
     if (
       typeof parsed.savedAt !== "number" ||
       now - parsed.savedAt > ASK_LEAFY_SESSION_TTL_MS
     ) {
-      clearAskLeafySession();
+      onStale?.();
       return null;
     }
     if (!Array.isArray(parsed.productIds) || parsed.productIds.length === 0) {
-      clearAskLeafySession();
+      onStale?.();
       return null;
     }
     return parsed;
   } catch {
-    clearAskLeafySession();
+    onStale?.();
     return null;
   }
 }
 
-function writeRaw(payload: AskLeafyPersistedMatch): boolean {
+function removeKey(storage: Storage | undefined, key: string): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+export function clearAskLeafySession(): void {
+  if (canUseSessionStorage()) {
+    removeKey(sessionStorage, ASK_LEAFY_SESSION_KEY);
+  }
+  if (canUseLocalStorage()) {
+    removeKey(localStorage, ASK_LEAFY_SESSION_LOCAL_KEY);
+  }
+}
+
+/**
+ * Read without preferring a store. Used to protect an owner photo session
+ * from being overwritten by a shared-link hydrate.
+ */
+export function peekAskLeafySession(
+  now = Date.now()
+): AskLeafyPersistedMatch | null {
+  if (canUseSessionStorage()) {
+    const fromSession = parseStored(
+      sessionStorage.getItem(ASK_LEAFY_SESSION_KEY),
+      now
+    );
+    if (fromSession) return fromSession;
+  }
+  if (canUseLocalStorage()) {
+    return parseStored(localStorage.getItem(ASK_LEAFY_SESSION_LOCAL_KEY), now);
+  }
+  return null;
+}
+
+export function loadAskLeafySession(
+  now = Date.now()
+): AskLeafyPersistedMatch | null {
+  let fromSession: AskLeafyPersistedMatch | null = null;
+  if (canUseSessionStorage()) {
+    fromSession = parseStored(
+      sessionStorage.getItem(ASK_LEAFY_SESSION_KEY),
+      now,
+      () => removeKey(sessionStorage, ASK_LEAFY_SESSION_KEY)
+    );
+  }
+  if (fromSession) return fromSession;
+
+  if (!canUseLocalStorage()) return null;
+  const fromLocal = parseStored(
+    localStorage.getItem(ASK_LEAFY_SESSION_LOCAL_KEY),
+    now,
+    () => removeKey(localStorage, ASK_LEAFY_SESSION_LOCAL_KEY)
+  );
+  if (!fromLocal) return null;
+
+  // Re-seed sessionStorage so in-tab navigation stays fast.
+  writeRawSession(fromLocal);
+  return fromLocal;
+}
+
+function writeRawSession(payload: AskLeafyPersistedMatch): boolean {
   if (!canUseSessionStorage()) return false;
   try {
     sessionStorage.setItem(ASK_LEAFY_SESSION_KEY, JSON.stringify(payload));
@@ -239,16 +304,62 @@ function writeRaw(payload: AskLeafyPersistedMatch): boolean {
   }
 }
 
+function writeRawLocal(payload: AskLeafyPersistedMatch): boolean {
+  if (!canUseLocalStorage()) return false;
+  try {
+    localStorage.setItem(ASK_LEAFY_SESSION_LOCAL_KEY, JSON.stringify(payload));
+    return true;
+  } catch (err) {
+    if (!isQuotaError(err)) return false;
+    return false;
+  }
+}
+
+function writeLadder(payload: AskLeafyPersistedMatch): boolean {
+  const attempts: AskLeafyPersistedMatch[] = [
+    payload,
+    { ...payload, previewDataUrl: null },
+    { ...payload, previewDataUrl: null, nearbyStores: null },
+  ];
+
+  let sessionOk = false;
+  let localOk = false;
+
+  for (const attempt of attempts) {
+    if (!sessionOk) sessionOk = writeRawSession(attempt);
+    if (!localOk) localOk = writeRawLocal(attempt);
+    if (sessionOk && localOk) return true;
+  }
+
+  // Success if either store accepted a (possibly slimmed) payload.
+  return sessionOk || localOk;
+}
+
 /**
- * Persist the latest photo-match snapshot. On quota pressure, drops the
- * preview thumbnail and retries once.
+ * True when an existing owner photo session should not be replaced by a
+ * shared-link snapshot (keeps preview + matches for the original uploader).
+ */
+export function shouldPreserveOwnerPhotoSession(
+  incoming: Pick<AskLeafyPersistedMatch, "sharedWithoutPhoto" | "previewDataUrl">,
+  existing: AskLeafyPersistedMatch | null
+): boolean {
+  if (!incoming.sharedWithoutPhoto) return false;
+  if (!existing || existing.sharedWithoutPhoto) return false;
+  return Boolean(existing.previewDataUrl);
+}
+
+/**
+ * Persist the latest photo-match snapshot.
+ * On quota pressure, drops the preview thumbnail then nearby stores.
+ * Shared-link snapshots do not overwrite an owner session that still has a photo.
  */
 export function saveAskLeafySession(
   input: Omit<AskLeafyPersistedMatch, "v" | "savedAt"> & {
     savedAt?: number;
   }
 ): boolean {
-  if (!canUseSessionStorage()) return false;
+  if (!canUseSessionStorage() && !canUseLocalStorage()) return false;
+
   const payload: AskLeafyPersistedMatch = {
     ...input,
     v: 1,
@@ -256,19 +367,10 @@ export function saveAskLeafySession(
     mode: "vision",
   };
 
-  if (writeRaw(payload)) return true;
+  if (shouldPreserveOwnerPhotoSession(payload, peekAskLeafySession())) {
+    // Keep owner photo session intact; shared view stays in memory / URL only.
+    return true;
+  }
 
-  // Quota: strip preview and retry
-  const slim: AskLeafyPersistedMatch = {
-    ...payload,
-    previewDataUrl: null,
-  };
-  if (writeRaw(slim)) return true;
-
-  // Still failing — drop nearby stores too
-  const bare: AskLeafyPersistedMatch = {
-    ...slim,
-    nearbyStores: null,
-  };
-  return writeRaw(bare);
+  return writeLadder(payload);
 }

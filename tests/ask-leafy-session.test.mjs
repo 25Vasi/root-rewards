@@ -13,10 +13,10 @@ register(new URL("./helpers/ts-alias-hooks.mjs", import.meta.url));
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Minimal in-memory sessionStorage for Node tests. */
-function installMemorySessionStorage() {
+/** Minimal in-memory Storage for Node tests. */
+function makeMemoryStorage() {
   const store = new Map();
-  globalThis.sessionStorage = {
+  return {
     getItem(key) {
       return store.has(key) ? store.get(key) : null;
     },
@@ -29,9 +29,15 @@ function installMemorySessionStorage() {
     clear() {
       store.clear();
     },
+    _store: store,
   };
+}
+
+function installMemorySessionStorage() {
+  globalThis.sessionStorage = makeMemoryStorage();
+  globalThis.localStorage = makeMemoryStorage();
   globalThis.window = globalThis.window ?? globalThis;
-  return store;
+  return globalThis.sessionStorage._store;
 }
 
 describe("Ask Leafy session persistence", () => {
@@ -165,6 +171,102 @@ describe("Ask Leafy session persistence", () => {
     assert.equal(loadAskLeafySession(), null);
   });
 
+  it("falls back to localStorage when sessionStorage is empty", async () => {
+    const {
+      saveAskLeafySession,
+      loadAskLeafySession,
+      clearAskLeafySession,
+      ASK_LEAFY_SESSION_KEY,
+      ASK_LEAFY_SESSION_LOCAL_KEY,
+    } = await import("@/lib/ask-leafy-session");
+
+    saveAskLeafySession({
+      mode: "vision",
+      summary: "local fallback",
+      labels: [],
+      categoryHint: null,
+      productIds: ["1"],
+      picks: [{ id: "1", score: 80, reason: "x", matchTags: [] }],
+      engine: "mock",
+      sourceName: "tote.jpg",
+      locationId: "london",
+      maxMiles: 25,
+      showLocal: false,
+      previewDataUrl: "data:image/jpeg;base64,abc",
+      sharedWithoutPhoto: false,
+    });
+
+    assert.ok(sessionStorage.getItem(ASK_LEAFY_SESSION_KEY));
+    assert.ok(localStorage.getItem(ASK_LEAFY_SESSION_LOCAL_KEY));
+
+    sessionStorage.removeItem(ASK_LEAFY_SESSION_KEY);
+    const loaded = loadAskLeafySession();
+    assert.ok(loaded);
+    assert.equal(loaded.summary, "local fallback");
+    assert.ok(loaded.previewDataUrl);
+    // Re-seeds sessionStorage from local
+    assert.ok(sessionStorage.getItem(ASK_LEAFY_SESSION_KEY));
+
+    clearAskLeafySession();
+    assert.equal(sessionStorage.getItem(ASK_LEAFY_SESSION_KEY), null);
+    assert.equal(localStorage.getItem(ASK_LEAFY_SESSION_LOCAL_KEY), null);
+  });
+
+  it("does not let shared-link saves overwrite an owner photo session", async () => {
+    const {
+      saveAskLeafySession,
+      loadAskLeafySession,
+      shouldPreserveOwnerPhotoSession,
+    } = await import("@/lib/ask-leafy-session");
+
+    saveAskLeafySession({
+      mode: "vision",
+      summary: "owner tote",
+      labels: [{ label: "tote", confidence: 0.9 }],
+      categoryHint: "Accessories",
+      productIds: ["1"],
+      picks: [{ id: "1", score: 90, reason: "mine", matchTags: [] }],
+      engine: "mock",
+      sourceName: "mine.jpg",
+      locationId: "london",
+      maxMiles: 25,
+      showLocal: true,
+      previewDataUrl: "data:image/jpeg;base64,owner",
+      sharedWithoutPhoto: false,
+    });
+
+    const existing = loadAskLeafySession();
+    assert.equal(
+      shouldPreserveOwnerPhotoSession(
+        { sharedWithoutPhoto: true, previewDataUrl: null },
+        existing
+      ),
+      true
+    );
+
+    const ok = saveAskLeafySession({
+      mode: "vision",
+      summary: "shared view",
+      labels: [],
+      categoryHint: null,
+      productIds: ["4"],
+      picks: [{ id: "4", score: 70, reason: "shared", matchTags: [] }],
+      engine: "mock",
+      sourceName: "shared match",
+      locationId: "london",
+      maxMiles: 25,
+      showLocal: false,
+      previewDataUrl: null,
+      sharedWithoutPhoto: true,
+    });
+    assert.equal(ok, true);
+
+    const stillOwner = loadAskLeafySession();
+    assert.equal(stillOwner?.summary, "owner tote");
+    assert.equal(stillOwner?.previewDataUrl, "data:image/jpeg;base64,owner");
+    assert.equal(stillOwner?.sharedWithoutPhoto, false);
+  });
+
   it("page clears session on Remove photo / Start over and restores on mount", async () => {
     const { readFileSync } = await import("node:fs");
     const pageSource = readFileSync(
@@ -179,6 +281,11 @@ describe("Ask Leafy session persistence", () => {
     assert.match(pageSource, /parseAskLeafyShareParams/);
     assert.match(pageSource, /sharedWithoutPhoto/);
     assert.match(pageSource, /AskLeafySharePrivacyNote/);
+    assert.match(pageSource, /pagehide/);
+    assert.match(pageSource, /visibilitychange/);
+    assert.match(pageSource, /pageshow/);
+    assert.match(pageSource, /allowPersistRef/);
+    assert.match(pageSource, /showGiftGuidance=\{sharedWithoutPhoto\}/);
 
     const clearFn = pageSource.slice(
       pageSource.indexOf("function clearPhoto"),
@@ -186,5 +293,6 @@ describe("Ask Leafy session persistence", () => {
     );
     assert.match(clearFn, /clearAskLeafySession/);
     assert.match(clearFn, /setSharedWithoutPhoto\(false\)/);
+    assert.match(clearFn, /allowPersistRef\.current = false/);
   });
 });

@@ -78,6 +78,9 @@ function ResultCardImage({
   );
 }
 
+/** How many top shared-link cards get Gift this guidance. */
+export const ASK_LEAFY_GIFT_GUIDANCE_TOP = 3;
+
 export function AskLeafyResultCards({
   picks,
   addedId,
@@ -85,6 +88,8 @@ export function AskLeafyResultCards({
   heading = "Here are some matches",
   photoPreviewUrl,
   photoPreviewAlt = "Your uploaded photo",
+  /** Shared-link recipients: badge + gift CTA on top matches only */
+  showGiftGuidance = false,
 }: {
   picks: ProductRecommendation[];
   addedId: string | null;
@@ -92,6 +97,7 @@ export function AskLeafyResultCards({
   heading?: string;
   photoPreviewUrl?: string | null;
   photoPreviewAlt?: string;
+  showGiftGuidance?: boolean;
 }) {
   if (picks.length === 0) return null;
 
@@ -129,71 +135,95 @@ export function AskLeafyResultCards({
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
-        {picks.map((pick, i) => (
-          <article
-            key={pick.product.id}
-            className="flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm"
-            style={{ animationDelay: `${i * 60}ms` }}
-          >
-            <div className="relative">
-              <ResultCardImage
-                productId={pick.product.id}
-                imageUrl={pick.product.imageUrl}
-                name={pick.product.name}
-                priority={i < 2}
-              />
-              <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap gap-1.5">
-                <span
-                  className={`${BADGE_CLASS} bg-cream/95 text-emerald-950 ring-1 ring-emerald-900/15`}
-                  title="Eco / sustainability score"
-                >
-                  {formatEcoBadge(pick.product.sustainabilityScore)}
-                </span>
-                <span
-                  className={`${BADGE_CLASS} bg-emerald-800 text-cream`}
-                  title="Match percentage"
-                >
-                  {formatMatchBadge(pick.score)}
-                </span>
-              </div>
-            </div>
+        {picks.map((pick, i) => {
+          const giftThis =
+            showGiftGuidance && i < ASK_LEAFY_GIFT_GUIDANCE_TOP;
+          const addLabel =
+            addedId === pick.product.id
+              ? "Added!"
+              : giftThis
+                ? "Add to cart - gift this"
+                : "Add to cart";
 
-            <div className="flex flex-1 flex-col gap-3 p-4 sm:p-5">
-              <div className="flex items-start justify-between gap-3">
-                <h3 className="font-heading text-lg font-semibold leading-snug text-primary sm:text-xl">
-                  {pick.product.name}
-                </h3>
-                <p className="shrink-0 font-heading text-xl font-semibold tabular-nums text-primary">
-                  £{pick.product.price.toFixed(2)}
+          return (
+            <article
+              key={pick.product.id}
+              className="flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm"
+              style={{ animationDelay: `${i * 60}ms` }}
+            >
+              <div className="relative">
+                <ResultCardImage
+                  productId={pick.product.id}
+                  imageUrl={pick.product.imageUrl}
+                  name={pick.product.name}
+                  priority={i < 2}
+                />
+                <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-start gap-1.5">
+                  <span
+                    className={`${BADGE_CLASS} bg-cream/95 text-emerald-950 ring-1 ring-emerald-900/15`}
+                    title="Eco / sustainability score"
+                  >
+                    {formatEcoBadge(pick.product.sustainabilityScore)}
+                  </span>
+                  <span
+                    className={`${BADGE_CLASS} bg-emerald-800 text-cream`}
+                    title="Match percentage"
+                  >
+                    {formatMatchBadge(pick.score)}
+                  </span>
+                  {giftThis ? (
+                    <span
+                      className="inline-flex h-8 items-center rounded-full bg-amber-50/95 px-2.5 text-xs font-bold tracking-tight text-emerald-950 ring-1 ring-emerald-900/12 sm:h-9 sm:px-3 sm:text-sm"
+                      title="Gift this match"
+                    >
+                      Gift this
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex flex-1 flex-col gap-3 p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <h3 className="font-heading text-lg font-semibold leading-snug text-primary sm:text-xl">
+                    {pick.product.name}
+                  </h3>
+                  <p className="shrink-0 font-heading text-xl font-semibold tabular-nums text-primary">
+                    £{pick.product.price.toFixed(2)}
+                  </p>
+                </div>
+
+                <p className="line-clamp-3 text-sm leading-relaxed text-emerald-950/90">
+                  {pick.reason}
                 </p>
-              </div>
 
-              <p className="line-clamp-3 text-sm leading-relaxed text-emerald-950/90">
-                {pick.reason}
-              </p>
-
-              <div className="mt-auto flex flex-col gap-2.5 pt-1 sm:flex-row sm:gap-2">
-                <Button
-                  variant="outline"
-                  className="min-h-11 w-full flex-none sm:flex-1"
-                  nativeButton={false}
-                  render={
-                    <Link href={productDetailsHref(pick.product)} />
-                  }
-                >
-                  View details
-                </Button>
-                <Button
-                  className="min-h-11 w-full flex-none gap-1.5 sm:flex-1"
-                  onClick={() => onAdd(pick.product)}
-                >
-                  <ShoppingBag className="size-3.5" />
-                  {addedId === pick.product.id ? "Added!" : "Add to cart"}
-                </Button>
+                <div className="mt-auto flex flex-col gap-2.5 pt-1 sm:flex-row sm:gap-2">
+                  <Button
+                    variant="outline"
+                    className="min-h-11 w-full flex-none sm:flex-1"
+                    nativeButton={false}
+                    render={
+                      <Link href={productDetailsHref(pick.product)} />
+                    }
+                  >
+                    View details
+                  </Button>
+                  <Button
+                    className="min-h-11 w-full flex-none gap-1.5 sm:flex-1"
+                    onClick={() => onAdd(pick.product)}
+                    aria-label={
+                      giftThis
+                        ? `Add ${pick.product.name} to cart to gift this`
+                        : undefined
+                    }
+                  >
+                    <ShoppingBag className="size-3.5 shrink-0" />
+                    <span className="text-pretty">{addLabel}</span>
+                  </Button>
+                </div>
               </div>
-            </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
       </div>
     </section>
   );
