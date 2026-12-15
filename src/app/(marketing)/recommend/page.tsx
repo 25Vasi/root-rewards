@@ -29,6 +29,7 @@ import {
   type AskLeafyExample,
 } from "@/components/recommend/ask-leafy-examples";
 import { AskLeafyHowItWorks } from "@/components/recommend/ask-leafy-how-it-works";
+import { AskLeafyPhotoPickerHint } from "@/components/recommend/ask-leafy-photo-picker-hint";
 import {
   AskLeafyLoadingPanel,
   VISION_PROGRESS_STAGES,
@@ -1607,38 +1608,41 @@ function RecommendPageInner() {
                 </p>
               )}
 
-              <div className="mt-auto flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
-                {!previewUrl && (
+              <div className="mt-auto flex flex-col gap-2">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
+                  {!previewUrl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-11 min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-12 sm:min-h-12"
+                      onClick={() => fileRef.current?.click()}
+                    >
+                      <Camera className="size-5" />
+                      Choose photo
+                    </Button>
+                  )}
                   <Button
                     type="button"
-                    variant="outline"
-                    className="h-11 min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-12 sm:min-h-12"
-                    onClick={() => fileRef.current?.click()}
+                    size="lg"
+                    className="h-12 min-h-12 w-full flex-1 gap-2 rounded-2xl bg-emerald-800 text-base font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-12 sm:min-h-12 sm:text-lg"
+                    disabled={thinking || (!fileName && !previewUrl)}
+                    aria-busy={thinking && mode === "vision"}
+                    onClick={() => void runVision()}
                   >
-                    <Camera className="size-5" />
-                    Choose photo
+                    {thinking && mode === "vision" ? (
+                      <Loader2
+                        className="size-5 animate-spin motion-reduce:animate-none"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Camera className="size-5" />
+                    )}
+                    {thinking && mode === "vision"
+                      ? visionProgress ?? "Leafy is looking…"
+                      : "Match photo"}
                   </Button>
-                )}
-                <Button
-                  type="button"
-                  size="lg"
-                  className="h-12 min-h-12 w-full flex-1 gap-2 rounded-2xl bg-emerald-800 text-base font-semibold text-cream shadow-lg hover:bg-emerald-900 hover:shadow-xl sm:h-12 sm:min-h-12 sm:text-lg"
-                  disabled={thinking || (!fileName && !previewUrl)}
-                  aria-busy={thinking && mode === "vision"}
-                  onClick={() => void runVision()}
-                >
-                  {thinking && mode === "vision" ? (
-                    <Loader2
-                      className="size-5 animate-spin motion-reduce:animate-none"
-                      aria-hidden
-                    />
-                  ) : (
-                    <Camera className="size-5" />
-                  )}
-                  {thinking && mode === "vision"
-                    ? visionProgress ?? "Leafy is looking…"
-                    : "Match photo"}
-                </Button>
+                </div>
+                {!previewUrl && <AskLeafyPhotoPickerHint />}
               </div>
             </div>
           </div>

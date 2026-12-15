@@ -21,8 +21,8 @@ export function AskLeafyHowItWorks() {
       </summary>
       <ol className="space-y-1.5 border-t border-emerald-200/60 px-3 py-2.5 text-sm leading-snug text-emerald-950/90">
         <li>
-          <span className="font-semibold text-emerald-900">1.</span> Snap or
-          choose a product photo (JPG/PNG).
+          <span className="font-semibold text-emerald-900">1.</span> Add a clear
+          product photo (JPG/PNG).
         </li>
         <li>
           <span className="font-semibold text-emerald-900">2.</span> Tap{" "}

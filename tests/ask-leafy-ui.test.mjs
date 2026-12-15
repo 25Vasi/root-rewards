@@ -2,7 +2,8 @@
  * Ask Leafy (/recommend) UI regressions: compact ask/photo, closed voice help,
  * collapsible mobile section nav, match-photo loading, how-it-works tip,
  * clear photo / start over, share, connected matches→nearby, eco/match badges,
- * photo input without capture (mobile gallery + camera).
+ * photo input without capture (mobile gallery + camera),
+ * and always-visible photo picker helper (gallery + Google Photos note).
  *
  * Run: npx mocha tests/ask-leafy-ui.test.mjs --timeout 10000
  */
@@ -208,6 +209,36 @@ describe("Ask Leafy page chrome", () => {
     assert.equal(input.getAttribute("capture"), null);
   });
 
+  it("shows an always-visible photo picker hint under Choose photo", () => {
+    assert.match(pageSource, /AskLeafyPhotoPickerHint/);
+    assert.match(pageSource, /Choose photo/);
+    // Hint must not gate the picker click (synchronous fileRef.click in handler).
+    assert.match(
+      pageSource,
+      /onClick=\{\(\) => fileRef\.current\?\.click\(\)\}/
+    );
+    assert.doesNotMatch(pageSource, /setTimeout\([^)]*fileRef/);
+
+    const hintSource = readFileSync(
+      join(root, "src/components/recommend/ask-leafy-photo-picker-hint.tsx"),
+      "utf8"
+    );
+    assert.match(hintSource, /Take a new photo or pick one from your gallery/);
+    assert.match(hintSource, /Google Photos/);
+    assert.match(hintSource, /dismiss it and choose from your device/);
+    // Always visible — not a blocking modal / details gate.
+    assert.doesNotMatch(hintSource, /<details|<dialog|modal/i);
+
+    const chooseIdx = pageSource.indexOf("Choose photo");
+    const hintIdx = pageSource.indexOf("<AskLeafyPhotoPickerHint");
+    assert.ok(chooseIdx > 0, "Choose photo button required");
+    assert.ok(hintIdx > 0, "photo picker hint required");
+    assert.ok(
+      hintIdx > chooseIdx,
+      "hint should sit under / after Choose photo"
+    );
+  });
+
   it("groups results, nearest store, and next steps with anchors", () => {
     assert.match(pageSource, /id="ask-leafy-results"/);
     assert.match(pageSource, /id="ask-leafy-nearest-store"/);
@@ -309,6 +340,10 @@ describe("Ask Leafy page chrome", () => {
     assert.match(howSource, /<details/);
     assert.match(howSource, /Match photo/);
     assert.match(howSource, /Grok Vision/);
+    // Trimmed so gallery / Google Photos guidance lives in the always-visible hint.
+    assert.match(howSource, /Add a clear\s+product photo/);
+    assert.doesNotMatch(howSource, /Google Photos/);
+    assert.doesNotMatch(howSource, /Snap or\s+choose/);
     const photoIdx = pageSource.indexOf("Product photo");
     const howIdx = pageSource.indexOf("<AskLeafyHowItWorks");
     const matchIdx = pageSource.indexOf('"Match photo"');
