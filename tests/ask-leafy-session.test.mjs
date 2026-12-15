@@ -286,6 +286,8 @@ describe("Ask Leafy session persistence", () => {
     assert.match(pageSource, /pageshow/);
     assert.match(pageSource, /allowPersistRef/);
     assert.match(pageSource, /showGiftGuidance=\{sharedWithoutPhoto\}/);
+    assert.match(pageSource, /event\.persisted/);
+    assert.match(pageSource, /nearbyStores && \(!nearbyStores/);
 
     const clearFn = pageSource.slice(
       pageSource.indexOf("function clearPhoto"),
@@ -293,6 +295,7 @@ describe("Ask Leafy session persistence", () => {
     );
     assert.match(clearFn, /clearAskLeafySession/);
     assert.match(clearFn, /setSharedWithoutPhoto\(false\)/);
+    assert.match(clearFn, /setSenderNote\(null\)/);
     assert.match(clearFn, /allowPersistRef\.current = false/);
   });
 });

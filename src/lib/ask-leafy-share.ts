@@ -17,6 +17,8 @@ const Q_MAX = 180;
 const SUM_MAX = 160;
 const LABELS_MAX = 120;
 const IDS_MAX = 12;
+/** Optional personal note on share links (query `note`). */
+export const ASK_LEAFY_SENDER_NOTE_MAX = 140;
 
 export type AskLeafyShareMatchInput = {
   question?: string | null;
@@ -31,6 +33,8 @@ export type AskLeafyShareMatchInput = {
   matchCount?: number;
   /** vision | text — affects hydration on open */
   kind?: "vision" | "text";
+  /** Optional short personal message for the recipient (plain text only) */
+  senderNote?: string | null;
 };
 
 export type ParsedAskLeafyShare = {
@@ -44,12 +48,35 @@ export type ParsedAskLeafyShare = {
   kind: "vision" | "text";
   /** True when the link carries enough to rebuild product matches */
   hasMatchPayload: boolean;
+  /** Sanitized optional note from the sender (plain text) */
+  senderNote: string | null;
 };
 
 function clip(value: string, max: number): string {
   const t = value.trim();
   if (t.length <= max) return t;
   return `${t.slice(0, Math.max(0, max - 1))}…`;
+}
+
+/**
+ * Sanitize an optional sender note for share URLs and plain-text rendering.
+ * Strips tags/control chars, collapses whitespace, and length-caps.
+ * Never treat the result as HTML — render as text only.
+ */
+export function sanitizeSenderNote(
+  value: string | null | undefined,
+  max = ASK_LEAFY_SENDER_NOTE_MAX
+): string | null {
+  if (value == null) return null;
+  let t = String(value);
+  // Drop tags / angle-bracket payloads before other cleanup
+  t = t.replace(/<[^>]*>/g, " ");
+  // Control chars + bidi overrides (keep newlines as spaces)
+  t = t.replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, " ");
+  t = t.replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  if (t.length > max) t = t.slice(0, max);
+  return t;
 }
 
 /**
@@ -68,6 +95,8 @@ export function buildAskLeafyShareUrl(opts: {
   cityId?: string | null;
   maxMiles?: number | null;
   kind?: "vision" | "text";
+  /** Optional personal note — only encoded when non-empty after sanitize */
+  senderNote?: string | null;
 }): string {
   const path = opts.pathname?.startsWith("/") ? opts.pathname : "/recommend";
   const base = `${opts.origin.replace(/\/$/, "")}${path}`;
@@ -109,6 +138,9 @@ export function buildAskLeafyShareUrl(opts: {
   ) {
     url.searchParams.set("r", String(Math.round(opts.maxMiles)));
   }
+
+  const note = sanitizeSenderNote(opts.senderNote);
+  if (note) url.searchParams.set("note", note);
 
   // Guard: never allow accidental photo-ish params
   url.searchParams.delete("photo");
@@ -152,6 +184,7 @@ export function buildAskLeafyShareText(opts: {
   matchCount?: number;
   summary?: string | null;
   productNames?: string[] | null;
+  senderNote?: string | null;
 }): string {
   const q = (opts.question ?? "").trim();
   const names = formatShareNameList(opts.productNames);
@@ -161,27 +194,29 @@ export function buildAskLeafyShareText(opts: {
   const sum = (opts.summary ?? "").trim();
   const qShort = q.length > 80 ? `${q.slice(0, 77)}...` : q;
   const sumShort = sum.length > 80 ? `${sum.slice(0, 77)}...` : sum;
+  const note = sanitizeSenderNote(opts.senderNote);
+  const noteLine = note ? ` Note from me: "${note}"` : "";
 
   if (names) {
     if (qShort) {
-      return `I found these eco-friendly matches for "${qShort}" on Forest Buddies: ${names}. ${SHARE_MATCH_CTA}`;
+      return `I found these eco-friendly matches for "${qShort}" on Forest Buddies: ${names}.${noteLine} ${SHARE_MATCH_CTA}`;
     }
-    return `I found these eco-friendly matches on Forest Buddies: ${names}. ${SHARE_MATCH_CTA}`;
+    return `I found these eco-friendly matches on Forest Buddies: ${names}.${noteLine} ${SHARE_MATCH_CTA}`;
   }
 
   if (q) {
     return count > 0
-      ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} for "${qShort}" on Forest Buddies. ${SHARE_MATCH_CTA}`
-      : `I found eco-friendly ideas for "${qShort}" on Forest Buddies. ${SHARE_MATCH_CTA}`;
+      ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} for "${qShort}" on Forest Buddies.${noteLine} ${SHARE_MATCH_CTA}`
+      : `I found eco-friendly ideas for "${qShort}" on Forest Buddies.${noteLine} ${SHARE_MATCH_CTA}`;
   }
   if (sum) {
     return count > 0
-      ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} on Forest Buddies (${sumShort}). ${SHARE_MATCH_CTA}`
-      : `I found eco-friendly ideas on Forest Buddies (${sumShort}). ${SHARE_MATCH_CTA}`;
+      ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} on Forest Buddies (${sumShort}).${noteLine} ${SHARE_MATCH_CTA}`
+      : `I found eco-friendly ideas on Forest Buddies (${sumShort}).${noteLine} ${SHARE_MATCH_CTA}`;
   }
   return count > 0
-    ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} on Forest Buddies. ${SHARE_MATCH_CTA}`
-    : `I found eco-friendly matches on Forest Buddies. ${SHARE_MATCH_CTA}`;
+    ? `I found ${count} eco-friendly match${count === 1 ? "" : "es"} on Forest Buddies.${noteLine} ${SHARE_MATCH_CTA}`
+    : `I found eco-friendly matches on Forest Buddies.${noteLine} ${SHARE_MATCH_CTA}`;
 }
 
 export function parseAskLeafyQuestionParam(
@@ -220,6 +255,7 @@ export function parseAskLeafyShareParams(
     maxMiles: null,
     kind: "text",
     hasMatchPayload: false,
+    senderNote: null,
   };
   if (!params) return empty;
 
@@ -246,6 +282,7 @@ export function parseAskLeafyShareParams(
       : productIds.length > 0 || Boolean(summary)
         ? "vision"
         : "text";
+  const senderNote = sanitizeSenderNote(params.get("note"));
 
   return {
     question,
@@ -257,6 +294,7 @@ export function parseAskLeafyShareParams(
     maxMiles,
     kind,
     hasMatchPayload: productIds.length > 0,
+    senderNote,
   };
 }
 

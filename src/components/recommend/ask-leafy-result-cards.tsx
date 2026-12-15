@@ -1,11 +1,12 @@
 "use client";
 
-import { Leaf, ShoppingBag } from "lucide-react";
+import { Leaf, ShoppingBag, Sparkles } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { EcoEmptyPanel } from "@/components/ui/eco-empty-panel";
 import {
   formatEcoBadge,
   formatMatchBadge,
@@ -99,17 +100,15 @@ export function AskLeafyResultCards({
   photoPreviewAlt?: string;
   showGiftGuidance?: boolean;
 }) {
-  if (picks.length === 0) return null;
-
   return (
-    <section className="space-y-4" aria-labelledby="ask-leafy-matches-heading">
+    <section className="space-y-3.5 sm:space-y-4" aria-labelledby="ask-leafy-matches-heading">
       {photoPreviewUrl ? (
-        <div className="flex items-center gap-3.5 rounded-2xl border border-emerald-200/80 bg-white/90 px-3.5 py-3 sm:gap-4 sm:px-4 sm:py-3">
+        <div className="flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-white/90 px-3 py-2.5 sm:gap-4 sm:px-4 sm:py-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={photoPreviewUrl}
             alt={photoPreviewAlt}
-            className="size-16 shrink-0 rounded-xl object-cover ring-1 ring-emerald-200/80 sm:size-[4.5rem]"
+            className="size-14 shrink-0 rounded-xl object-cover ring-1 ring-emerald-200/80 sm:size-[4.5rem]"
           />
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
@@ -125,7 +124,7 @@ export function AskLeafyResultCards({
       <div>
         <h2
           id="ask-leafy-matches-heading"
-          className="font-heading text-xl font-semibold text-primary sm:text-2xl"
+          className="font-heading text-lg font-semibold text-primary sm:text-2xl"
         >
           {heading}
         </h2>
@@ -134,7 +133,17 @@ export function AskLeafyResultCards({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
+      {picks.length === 0 ? (
+        <EcoEmptyPanel
+          icon={Sparkles}
+          title="Leafy couldn’t find a twin yet"
+          description="Try another photo angle, a clearer product shot, or ask with a typed question — Leafy’s happier with a little more to go on."
+          className="py-7 sm:py-9"
+          primaryAction={{ href: "#ask-leafy-ask", label: "Ask again" }}
+        />
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4">
         {picks.map((pick, i) => {
           const giftThis =
             showGiftGuidance && i < ASK_LEAFY_GIFT_GUIDANCE_TOP;
@@ -182,12 +191,12 @@ export function AskLeafyResultCards({
                 </div>
               </div>
 
-              <div className="flex flex-1 flex-col gap-3 p-4 sm:p-5">
+              <div className="flex flex-1 flex-col gap-2.5 p-3.5 sm:gap-3 sm:p-5">
                 <div className="flex items-start justify-between gap-3">
-                  <h3 className="font-heading text-lg font-semibold leading-snug text-primary sm:text-xl">
+                  <h3 className="font-heading text-base font-semibold leading-snug text-primary sm:text-xl">
                     {pick.product.name}
                   </h3>
-                  <p className="shrink-0 font-heading text-xl font-semibold tabular-nums text-primary">
+                  <p className="shrink-0 font-heading text-lg font-semibold tabular-nums text-primary sm:text-xl">
                     £{pick.product.price.toFixed(2)}
                   </p>
                 </div>
@@ -196,7 +205,7 @@ export function AskLeafyResultCards({
                   {pick.reason}
                 </p>
 
-                <div className="mt-auto flex flex-col gap-2.5 pt-1 sm:flex-row sm:gap-2">
+                <div className="mt-auto flex flex-col gap-2 pt-1 sm:flex-row sm:gap-2">
                   <Button
                     variant="outline"
                     className="min-h-11 w-full flex-none sm:flex-1"
