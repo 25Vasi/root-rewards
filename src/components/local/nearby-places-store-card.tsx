@@ -93,7 +93,7 @@ export function NearbyPlacesStoreCard({
     return (
       <div
         className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-white/80 px-3.5 py-3",
+          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-white/80 px-2.5 py-2.5 sm:px-3.5 sm:py-3",
           zeroWastePick && "border-emerald-300/90 bg-emerald-50/50",
           className
         )}
@@ -170,15 +170,15 @@ export function NearbyPlacesStoreCard({
   return (
     <article
       className={cn(
-        "rounded-2xl border border-primary/20 bg-white/90 p-4 shadow-sm",
+        "rounded-2xl border border-primary/20 bg-white/90 p-3 shadow-sm sm:p-4",
         featured && "ring-1 ring-emerald-200/80",
         zeroWastePick && "border-emerald-400/80 bg-emerald-50/40 ring-1 ring-emerald-300/70",
         className
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {featured ? (
               <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800/70">
                 Closest match
@@ -211,10 +211,10 @@ export function NearbyPlacesStoreCard({
               </Badge>
             ) : null}
           </div>
-          <h3 className="font-heading mt-1 text-xl font-semibold text-primary">
+          <h3 className="font-heading mt-1 text-lg font-semibold text-primary sm:text-xl">
             {store.name}
           </h3>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground sm:mt-1">
             <span className="inline-flex items-center gap-1 font-medium text-emerald-900">
               <MapPin className="size-3.5" />
               {distance} away

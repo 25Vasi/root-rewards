@@ -389,6 +389,8 @@ describe("Ask Leafy page chrome", () => {
 
   it("clears photo + photo results via Remove photo / Start over", () => {
     assert.match(pageSource, /function clearPhoto/);
+    assert.match(pageSource, /function startOver/);
+    assert.match(pageSource, /AskLeafyStartOverButton/);
     assert.match(pageSource, /fileRef\.current\.value = ""/);
     assert.match(pageSource, /Remove photo/);
     assert.match(pageSource, /Start over/);
@@ -403,6 +405,41 @@ describe("Ask Leafy page chrome", () => {
     assert.doesNotMatch(clearFn, /setQuery\(/);
     assert.match(clearFn, /fileRef\.current\.value = ""/);
     assert.match(clearFn, /clearAskLeafySession/);
+    // Start over clears session-backed results and scrolls to ask
+    const startOverFn = pageSource.slice(
+      pageSource.indexOf("function startOver"),
+      pageSource.indexOf("function onFileChosen")
+    );
+    assert.match(startOverFn, /clearPhoto\(\)/);
+    assert.match(startOverFn, /setResult\(null\)/);
+    assert.match(startOverFn, /ask-leafy-ask/);
+    // Visible in results header and sticky near Nearby (vision + text)
+    assert.match(
+      pageSource,
+      /sticky top-16[\s\S]*?AskLeafyStartOverButton[\s\S]*?onClick=\{startOver\}/
+    );
+    assert.ok(
+      (pageSource.match(/<AskLeafyStartOverButton/g) || []).length >= 4,
+      "Start over should appear in results + nearby for vision and text"
+    );
+  });
+
+  it("shows an Added to cart toast for match and gift add buttons", () => {
+    assert.match(pageSource, /function handleAdd/);
+    assert.match(pageSource, /function confirmAdded/);
+    assert.match(pageSource, /showSuccess\("Added to cart"/);
+    assert.match(pageSource, /accent:\s*"cart"/);
+    const handleAddFn = pageSource.slice(
+      pageSource.indexOf("function handleAdd"),
+      pageSource.indexOf("function fillExampleQuestion")
+    );
+    assert.match(handleAddFn, /showSuccess\("Added to cart"/);
+    assert.match(handleAddFn, /accent:\s*"cart"/);
+    const confirmFn = pageSource.slice(
+      pageSource.indexOf("function confirmAdded"),
+      pageSource.indexOf("function handleVoiceTranscript")
+    );
+    assert.match(confirmFn, /showSuccess\("Added to cart"/);
   });
 
   it("shares matches via Web Share API with clipboard fallback", () => {
@@ -460,7 +497,7 @@ describe("Ask Leafy results cards", () => {
   it("renders a matches heading and responsive product card grid", () => {
     assert.match(pageSource, /AskLeafyResultCards/);
     assert.match(resultsSource, /Here are some matches/);
-    assert.match(resultsSource, /grid grid-cols-1 gap-3\.5 sm:grid-cols-2/);
+    assert.match(resultsSource, /grid grid-cols-1 gap-2\.5 sm:grid-cols-2/);
   });
 
   it("shows image, name, price, prominent eco/match badges, and actions", () => {
@@ -506,7 +543,13 @@ describe("Ask Leafy results cards", () => {
 
   it("shows a friendly empty state when there are no match picks", () => {
     assert.match(resultsSource, /EcoEmptyPanel/);
-    assert.match(resultsSource, /couldn.t find a twin|Ask again/i);
+    assert.match(resultsSource, /No twin this time/);
+    assert.match(
+      resultsSource,
+      /Try another photo, or rephrase your question/
+    );
+    assert.match(resultsSource, /Try again/);
+    assert.match(resultsSource, /#ask-leafy-ask/);
   });
 
   it("formats missing eco/match scores gracefully", async () => {
@@ -524,8 +567,15 @@ describe("Ask Leafy results cards", () => {
   it("shows a roomy uploaded-photo preview above results when provided", () => {
     assert.match(resultsSource, /photoPreviewUrl/);
     assert.match(resultsSource, /Your photo/);
-    assert.match(resultsSource, /size-14|size-16/);
+    assert.match(resultsSource, /size-12|size-14|size-16/);
     assert.match(pageSource, /photoPreviewUrl=\{previewUrl\}/);
+  });
+
+  it("tightens match-card spacing on small screens without changing desktop", () => {
+    assert.match(resultsSource, /space-y-2\.5 sm:space-y-4/);
+    assert.match(resultsSource, /gap-2\.5 sm:grid-cols-2 sm:gap-4/);
+    assert.match(resultsSource, /gap-2 p-3 sm:gap-3 sm:p-5/);
+    assert.match(pageSource, /space-y-2\.5 p-2\.5 sm:space-y-5 sm:p-5/);
   });
 
   it("recommendation catalog falls back to seed products for picks", async () => {
