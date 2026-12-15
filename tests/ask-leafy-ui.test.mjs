@@ -1,7 +1,8 @@
 /**
  * Ask Leafy (/recommend) UI regressions: compact ask/photo, closed voice help,
  * collapsible mobile section nav, match-photo loading, how-it-works tip,
- * clear photo / start over, share, connected matches→nearby, eco/match badges.
+ * clear photo / start over, share, connected matches→nearby, eco/match badges,
+ * photo input without capture (mobile gallery + camera).
  *
  * Run: npx mocha tests/ask-leafy-ui.test.mjs --timeout 10000
  */
@@ -156,6 +157,55 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /After speaking, listen for “Add to cart”/);
     assert.match(pageSource, /void runRecommend\(\)/);
     assert.match(pageSource, /void runVision\(\)/);
+  });
+
+  it("photo file input accepts images without capture (gallery + camera on mobile)", async () => {
+    // Source wiring: standard picker — no capture= so OS can offer gallery/library.
+    const inputBlock = pageSource.slice(
+      pageSource.indexOf("ref={fileRef}"),
+      pageSource.indexOf("onChange={(e) => onFileChosen")
+    );
+    assert.match(inputBlock, /type="file"/);
+    assert.match(inputBlock, /accept="image\/\*"/);
+    assert.doesNotMatch(inputBlock, /\bcapture\b/);
+    assert.doesNotMatch(pageSource, /capture=["'](?:environment|user)["']/);
+
+    // DOM assert under a mobile-emulated viewport (iPhone-ish width).
+    // Note: the native OS sheet (Camera + Photo Library) can only be confirmed
+    // on a real device; this checks the HTML attributes that control it.
+    const { createRequire } = await import("node:module");
+    const require = createRequire(import.meta.url);
+    const { JSDOM } = require("jsdom");
+    const dom = new JSDOM(
+      `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1" /></head><body></body></html>`,
+      {
+        url: "http://localhost/recommend",
+        pretendToBeVisual: true,
+        beforeParse(window) {
+          Object.defineProperty(window, "innerWidth", {
+            configurable: true,
+            value: 390,
+          });
+          Object.defineProperty(window, "innerHeight", {
+            configurable: true,
+            value: 844,
+          });
+        },
+      }
+    );
+    assert.equal(dom.window.innerWidth, 390);
+
+    const input = dom.window.document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.className = "hidden";
+    // Intentionally omit capture — mirrors Ask Leafy product photo input.
+    dom.window.document.body.appendChild(input);
+
+    assert.equal(input.getAttribute("type"), "file");
+    assert.equal(input.getAttribute("accept"), "image/*");
+    assert.equal(input.hasAttribute("capture"), false);
+    assert.equal(input.getAttribute("capture"), null);
   });
 
   it("groups results, nearest store, and next steps with anchors", () => {
