@@ -356,6 +356,14 @@ describe("Ask Leafy results cards", () => {
     );
   });
 
+  it("shows Gift this guidance on shared-link top matches only", () => {
+    assert.match(resultsSource, /showGiftGuidance/);
+    assert.match(resultsSource, /ASK_LEAFY_GIFT_GUIDANCE_TOP/);
+    assert.match(resultsSource, /Gift this/);
+    assert.match(resultsSource, /Add to cart - gift this/);
+    assert.match(pageSource, /showGiftGuidance=\{sharedWithoutPhoto\}/);
+  });
+
   it("formats missing eco/match scores gracefully", async () => {
     const { formatEcoBadge, formatMatchBadge } = await import(
       "@/lib/ask-leafy-badges"
