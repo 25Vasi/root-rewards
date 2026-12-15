@@ -1515,8 +1515,7 @@ function RecommendPageInner() {
                 <input
                   ref={fileRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/*"
-                  capture="environment"
+                  accept="image/*"
                   className="hidden"
                   onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
                 />
