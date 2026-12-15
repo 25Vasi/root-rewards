@@ -101,14 +101,14 @@ export function AskLeafyResultCards({
   showGiftGuidance?: boolean;
 }) {
   return (
-    <section className="space-y-3.5 sm:space-y-4" aria-labelledby="ask-leafy-matches-heading">
+    <section className="space-y-2.5 sm:space-y-4" aria-labelledby="ask-leafy-matches-heading">
       {photoPreviewUrl ? (
-        <div className="flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-white/90 px-3 py-2.5 sm:gap-4 sm:px-4 sm:py-3">
+        <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-200/80 bg-white/90 px-2.5 py-2 sm:gap-4 sm:px-4 sm:py-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={photoPreviewUrl}
             alt={photoPreviewAlt}
-            className="size-14 shrink-0 rounded-xl object-cover ring-1 ring-emerald-200/80 sm:size-[4.5rem]"
+            className="size-12 shrink-0 rounded-xl object-cover ring-1 ring-emerald-200/80 sm:size-[4.5rem]"
           />
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
@@ -136,14 +136,14 @@ export function AskLeafyResultCards({
       {picks.length === 0 ? (
         <EcoEmptyPanel
           icon={Sparkles}
-          title="Leafy couldn’t find a twin yet"
-          description="Try another photo angle, a clearer product shot, or ask with a typed question — Leafy’s happier with a little more to go on."
-          className="py-7 sm:py-9"
-          primaryAction={{ href: "#ask-leafy-ask", label: "Ask again" }}
+          title="No twin this time"
+          description="Leafy couldn’t match that to the catalog. Try another photo, or rephrase your question — a clearer shot or a few more details usually helps."
+          className="py-6 sm:py-9"
+          primaryAction={{ href: "#ask-leafy-ask", label: "Try again" }}
         />
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-4">
         {picks.map((pick, i) => {
           const giftThis =
             showGiftGuidance && i < ASK_LEAFY_GIFT_GUIDANCE_TOP;
@@ -167,7 +167,7 @@ export function AskLeafyResultCards({
                   name={pick.product.name}
                   priority={i < 2}
                 />
-                <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-start gap-1.5">
+                <div className="absolute top-2 left-2 right-2 flex flex-wrap items-start gap-1.5 sm:top-2.5 sm:left-2.5 sm:right-2.5">
                   <span
                     className={`${BADGE_CLASS} bg-cream/95 text-emerald-950 ring-1 ring-emerald-900/15`}
                     title="Eco / sustainability score"
@@ -191,8 +191,8 @@ export function AskLeafyResultCards({
                 </div>
               </div>
 
-              <div className="flex flex-1 flex-col gap-2.5 p-3.5 sm:gap-3 sm:p-5">
-                <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-1 flex-col gap-2 p-3 sm:gap-3 sm:p-5">
+                <div className="flex items-start justify-between gap-2.5 sm:gap-3">
                   <h3 className="font-heading text-base font-semibold leading-snug text-primary sm:text-xl">
                     {pick.product.name}
                   </h3>
@@ -205,7 +205,7 @@ export function AskLeafyResultCards({
                   {pick.reason}
                 </p>
 
-                <div className="mt-auto flex flex-col gap-2 pt-1 sm:flex-row sm:gap-2">
+                <div className="mt-auto flex flex-col gap-1.5 pt-0.5 sm:flex-row sm:gap-2 sm:pt-1">
                   <Button
                     variant="outline"
                     className="min-h-11 w-full flex-none sm:flex-1"

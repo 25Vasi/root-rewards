@@ -10,6 +10,7 @@ import {
   MessageSquareText,
   Mic,
   Navigation,
+  RotateCcw,
   Sparkles,
   Square,
   Store,
@@ -114,6 +115,7 @@ import {
   type RecommendResult,
 } from "@/lib/recommendation-agent";
 import { consumeRateLimit } from "@/lib/rate-limit";
+import { cn } from "@/lib/utils";
 import {
   handleSiteVoiceTranscript,
   isSiteNavigationCommand,
@@ -714,6 +716,7 @@ function RecommendPageInner() {
     addToCart(product);
     setAddedId(product.id);
     window.setTimeout(() => setAddedId(null), 1600);
+    showSuccess("Added to cart", product.name, { accent: "cart" });
     const line = `Added ${product.name} to your cart. About £${product.price.toFixed(0)}.`;
     setVoiceStatus(line);
     setVoiceError(null);
@@ -1056,6 +1059,22 @@ function RecommendPageInner() {
     if (fileRef.current) fileRef.current.value = "";
   }
 
+  /**
+   * Full results reset after matches (photo or typed). Clears session /
+   * persisted state and returns focus to the ask area — keeps question + budget.
+   */
+  function startOver() {
+    clearPhoto();
+    setResult(null);
+    setAddedId(null);
+    window.requestAnimationFrame(() => {
+      document.getElementById("ask-leafy-ask")?.scrollIntoView({
+        behavior: smoothScrollBehavior(),
+        block: "start",
+      });
+    });
+  }
+
   function onFileChosen(file: File | null) {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
@@ -1242,6 +1261,7 @@ function RecommendPageInner() {
     addToCart(product);
     setAddedId(product.id);
     window.setTimeout(() => setAddedId(null), 1600);
+    showSuccess("Added to cart", product.name, { accent: "cart" });
     if (opts?.speak) {
       const line = `Added ${product.name} to your cart.`;
       setVoiceStatus(line);
@@ -1863,15 +1883,7 @@ function RecommendPageInner() {
                 </h2>
               </div>
               <div className="flex flex-wrap items-start gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-sm"
-                  onClick={clearPhoto}
-                >
-                  <X className="size-3.5" aria-hidden />
-                  Start over
-                </Button>
+                <AskLeafyStartOverButton onClick={startOver} />
                 <AskLeafyShareButton
                   kind="vision"
                   question={
@@ -2035,7 +2047,7 @@ function RecommendPageInner() {
 
             {/* Matches → nearby as one connected block */}
             <div className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-gradient-to-b from-white/95 via-emerald-50/25 to-cream/80 shadow-sm">
-              <div className="space-y-3.5 p-3 sm:space-y-5 sm:p-5">
+              <div className="space-y-2.5 p-2.5 sm:space-y-5 sm:p-5">
                 <AskLeafyResultCards
                   picks={vision.picks}
                   addedId={addedId}
@@ -2054,19 +2066,25 @@ function RecommendPageInner() {
                 <section
                   id="ask-leafy-nearest-store"
                   aria-label="Nearest store for your photo"
-                  className="scroll-mt-24 space-y-2 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-3 py-3.5 sm:space-y-3 sm:px-5 sm:py-5"
+                  className="scroll-mt-24 space-y-2 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-2.5 py-3 sm:space-y-3 sm:px-5 sm:py-5"
                 >
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                      Nearby · continue from your matches
-                    </p>
-                    <h2 className="font-heading mt-0.5 text-lg font-semibold text-emerald-950 sm:text-xl">
-                      Shop these nearby
-                    </h2>
-                    <p className="mt-0.5 text-sm text-muted-foreground">
-                      Same photo matches — find a store that stocks similar eco
-                      finds.
-                    </p>
+                  <div className="sticky top-16 z-[12] -mx-2.5 flex flex-wrap items-start justify-between gap-2 border-b border-emerald-200/50 bg-emerald-50/95 px-2.5 py-2 backdrop-blur-sm sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:backdrop-blur-none">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                        Nearby · continue from your matches
+                      </p>
+                      <h2 className="font-heading mt-0.5 text-lg font-semibold text-emerald-950 sm:text-xl">
+                        Shop these nearby
+                      </h2>
+                      <p className="mt-0.5 text-sm text-muted-foreground">
+                        Same photo matches — find a store that stocks similar eco
+                        finds.
+                      </p>
+                    </div>
+                    <AskLeafyStartOverButton
+                      onClick={startOver}
+                      className="shrink-0"
+                    />
                   </div>
                   <VisionNearestStorePanel
                     showLocal={showLocal}
@@ -2240,14 +2258,17 @@ function RecommendPageInner() {
                   Leafy’s picks for you
                 </h2>
               </div>
-              <AskLeafyShareButton
-                kind="text"
-                question={query}
-                summary={result.message}
-                productIds={result.picks.map((p) => p.product.id)}
-                productNames={result.picks.map((p) => p.product.name)}
-                matchCount={result.picks.length}
-              />
+              <div className="flex flex-wrap items-start gap-2">
+                <AskLeafyStartOverButton onClick={startOver} />
+                <AskLeafyShareButton
+                  kind="text"
+                  question={query}
+                  summary={result.message}
+                  productIds={result.picks.map((p) => p.product.id)}
+                  productNames={result.picks.map((p) => p.product.name)}
+                  matchCount={result.picks.length}
+                />
+              </div>
             </div>
 
             {/* Summary */}
@@ -2305,7 +2326,7 @@ function RecommendPageInner() {
             </section>
 
             <div className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-gradient-to-b from-white/95 via-emerald-50/25 to-cream/80 shadow-sm">
-              <div className="space-y-4 p-3.5 sm:space-y-5 sm:p-5">
+              <div className="space-y-2.5 p-2.5 sm:space-y-5 sm:p-5">
                 <AskLeafyResultCards
                   picks={result.picks}
                   addedId={addedId}
@@ -2317,18 +2338,24 @@ function RecommendPageInner() {
                 <section
                   id="ask-leafy-nearest-store"
                   aria-label="Find local stores"
-                  className="scroll-mt-24 space-y-2.5 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-3.5 py-4 sm:space-y-3 sm:px-5 sm:py-5"
+                  className="scroll-mt-24 space-y-2 border-t border-dashed border-emerald-300/70 bg-emerald-50/30 px-2.5 py-3 sm:space-y-3 sm:px-5 sm:py-5"
                 >
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-                      Nearby · continue from your matches
-                    </p>
-                    <h2 className="font-heading mt-0.5 text-lg font-semibold text-emerald-950 sm:text-xl">
-                      Shop these nearby
-                    </h2>
-                    <p className="mt-0.5 text-sm text-muted-foreground">
-                      Check makers near you for similar eco picks.
-                    </p>
+                  <div className="sticky top-16 z-[12] -mx-2.5 flex flex-wrap items-start justify-between gap-2 border-b border-emerald-200/50 bg-emerald-50/95 px-2.5 py-2 backdrop-blur-sm sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:backdrop-blur-none">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
+                        Nearby · continue from your matches
+                      </p>
+                      <h2 className="font-heading mt-0.5 text-lg font-semibold text-emerald-950 sm:text-xl">
+                        Shop these nearby
+                      </h2>
+                      <p className="mt-0.5 text-sm text-muted-foreground">
+                        Check makers near you for similar eco picks.
+                      </p>
+                    </div>
+                    <AskLeafyStartOverButton
+                      onClick={startOver}
+                      className="shrink-0"
+                    />
                   </div>
                   <LocalStoresPanel
                     showLocal={showLocal}
@@ -2365,6 +2392,31 @@ function RecommendPageInner() {
         )}
       </div>
     </div>
+  );
+}
+
+/** Clearer Start over control — used in results header and near Nearby. */
+function AskLeafyStartOverButton({
+  onClick,
+  className,
+}: {
+  onClick: () => void;
+  className?: string;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className={cn(
+        "min-h-11 gap-1.5 rounded-2xl border-2 border-emerald-700/35 bg-white text-sm font-semibold text-emerald-950 shadow-sm hover:border-emerald-700/55 hover:bg-emerald-50",
+        className
+      )}
+      onClick={onClick}
+      aria-label="Start over — clear matches and try again"
+    >
+      <RotateCcw className="size-3.5 shrink-0" aria-hidden />
+      Start over
+    </Button>
   );
 }
 
@@ -2485,10 +2537,10 @@ function VisionNearestStorePanel({
     (stores?.length ?? 0) > 0 && filtered.length === 0 && storeFilter !== "all";
 
   return (
-    <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-white via-emerald-50/40 to-cream p-4 shadow-sm sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-white via-emerald-50/40 to-cream p-3 shadow-sm sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 font-heading text-lg font-semibold text-primary">
+          <p className="flex items-center gap-2 font-heading text-base font-semibold text-primary sm:text-lg">
             <Navigation className="size-5 shrink-0 text-emerald-800" />
             Nearest store for your photo
           </p>
@@ -2537,12 +2589,12 @@ function VisionNearestStorePanel({
       </div>
 
       {photoPreviewUrl ? (
-        <div className="mt-4 flex items-center gap-3.5 rounded-2xl border border-emerald-200/80 bg-white/90 px-3.5 py-3 sm:gap-4 sm:px-4">
+        <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-emerald-200/80 bg-white/90 px-2.5 py-2 sm:mt-4 sm:gap-4 sm:px-4 sm:py-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={photoPreviewUrl}
             alt="Your uploaded photo"
-            className="size-[4.25rem] shrink-0 rounded-xl object-cover sm:size-20"
+            className="size-14 shrink-0 rounded-xl object-cover sm:size-20"
           />
           <div className="min-w-0">
             <p className="text-sm font-medium text-primary">Your photo</p>
@@ -2552,7 +2604,7 @@ function VisionNearestStorePanel({
           </div>
         </div>
       ) : sharedWithoutPhoto ? (
-        <div className="mt-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-3 sm:px-4">
+        <div className="mt-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-2.5 py-2.5 sm:mt-4 sm:px-4 sm:py-3">
           <p className="text-sm font-medium text-emerald-950">
             Browsing without a photo
           </p>
@@ -2564,7 +2616,7 @@ function VisionNearestStorePanel({
         </div>
       ) : null}
 
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+      <div className="mt-3 flex flex-col gap-2.5 sm:mt-4 sm:flex-row sm:items-end sm:gap-3">
         <div className="flex-1">
           <label className="mb-1 block text-xs font-medium text-muted-foreground">
             Near
@@ -2611,11 +2663,13 @@ function VisionNearestStorePanel({
       </div>
 
       {showLocal && finding && (
-        <p className="mt-4 text-sm text-muted-foreground">Searching nearby…</p>
+        <p className="mt-3 text-sm text-muted-foreground sm:mt-4">
+          Searching nearby…
+        </p>
       )}
 
       {showLocal && !finding && stores && (
-        <div className="mt-4 space-y-3">
+        <div className="mt-3 space-y-2.5 sm:mt-4 sm:space-y-3">
           {showStatusBanner && googleMessage ? (
             <div
               role="status"
@@ -2789,10 +2843,10 @@ function LocalStoresPanel({
     localMatches?.[0]?.matchingProducts[0]?.product.id;
 
   return (
-    <div className="rounded-2xl border border-border/70 bg-white/90 p-5 shadow-sm sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="rounded-2xl border border-border/70 bg-white/90 p-3 shadow-sm sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
         <div>
-          <p className="flex items-center gap-2 font-heading text-lg font-semibold text-primary">
+          <p className="flex items-center gap-2 font-heading text-base font-semibold text-primary sm:text-lg">
             <Store className="size-5 text-emerald-800" />
             Find local stores
           </p>
