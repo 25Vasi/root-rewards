@@ -95,7 +95,7 @@ export function sellerApplicationReceivedEmailHtml(opts: {
   const bodyHtml = `
     ${paragraph(`Hi ${escapeHtml(name)},`)}
     ${paragraph(
-      `Thanks for applying to sell on Forest Buddies. We&#39;ve received your application for <strong>${escapeHtml(shop)}</strong> and it&#39;s now in our review queue.`
+      `Thanks for applying to sell on Forest Buddies. We&#39;ve received your seller application for <strong>${escapeHtml(shop)}</strong> and it&#39;s now in our review queue.`
     )}
     ${detailsTable(details)}
     ${sectionHeading("What happens next")}
@@ -119,7 +119,7 @@ export function sellerApplicationReceivedEmailHtml(opts: {
 
   const text = `Hi ${name},
 
-Thanks for applying to sell on Forest Buddies. We've received your application for ${shop} and it's now in our review queue.
+Thanks for applying to sell on Forest Buddies. We've received your seller application for ${shop} and it's now in our review queue.
 
 ${detailsText(details)}
 
@@ -166,7 +166,7 @@ export function sellerApprovedEmailHtml(opts: {
   const bodyHtml = `
     ${paragraph(`Hi ${escapeHtml(name)},`)}
     ${paragraph(
-      `Great news — your seller application for <strong>${escapeHtml(shop)}</strong> has been <strong>approved</strong>. Welcome to the Forest Buddies seller community.`
+      `Great news — your seller application for <strong>${escapeHtml(shop)}</strong> has been <strong>approved</strong>. You can now create your shop and list products. Welcome to the Forest Buddies seller community.`
     )}
     ${sectionHeading("Your next steps")}
     ${listHtml(
@@ -188,7 +188,7 @@ export function sellerApprovedEmailHtml(opts: {
 
   const text = `Hi ${name},
 
-Great news — your seller application for ${shop} has been approved. Welcome to the Forest Buddies seller community.
+Great news — your seller application for ${shop} has been approved. You can now create your shop and list products. Welcome to the Forest Buddies seller community.
 
 Your next steps:
 1. Open the Seller Hub and check your shop profile: ${sellerHubUrl}

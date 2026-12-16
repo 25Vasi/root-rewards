@@ -109,7 +109,18 @@ export async function POST(request: Request) {
     });
   }
 
-  const to = (existing.email || tokenEmail).trim().toLowerCase();
+  const storedEmail = existing.email.trim().toLowerCase();
+  // The signed-in applicant wins over a stored address that does not match.
+  const to = tokenEmail || storedEmail;
+  if (tokenEmail && storedEmail && tokenEmail !== storedEmail) {
+    logSellerApplicationEmail("attempt", {
+      to: tokenEmail,
+      ignored: storedEmail,
+      applicationId: existing.id,
+      kind: "seller_application",
+      reason: "stored_email_mismatch",
+    });
+  }
   if (!to.includes("@")) {
     logSellerApplicationEmail("failed", {
       applicationId: existing.id,
@@ -127,7 +138,11 @@ export async function POST(request: Request) {
     label: "Name",
   });
 
-  logSellerApplicationEmail("attempt", { to, applicationId: existing.id });
+  logSellerApplicationEmail("attempt", {
+    to,
+    kind: "seller_application",
+    applicationId: existing.id,
+  });
   const result = await sendSellerApplicationReceivedEmail({
     to,
     name: (nameResult.ok && nameResult.value) || existing.shopName,

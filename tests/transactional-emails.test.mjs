@@ -114,6 +114,7 @@ describe("transactional emails", function () {
       assert.ok(email.text.includes("Moss & Fern"));
       assert.match(email.text, /1–3 business days/);
       assert.match(email.text, /What happens next/);
+      assert.match(email.text, /We've received your seller application/);
       assert.match(email.text, /Individual \/ self-employed/);
       assert.match(email.text, /10 December 2026/);
       assert.ok(email.html.includes(`${APP_URL}/seller`));
@@ -140,6 +141,9 @@ describe("transactional emails", function () {
       assert.ok(email.html.includes(`href="${APP_URL}/seller?add=product"`));
       assert.ok(email.text.includes(`${APP_URL}/seller?add=product`));
       assert.match(email.text, /Add your first listing/);
+      assert.match(email.text, /your seller application for .+ has been approved/i);
+      assert.match(email.text, /You can now create your shop and list products/);
+      assert.ok(!kinds.isWelcomeEmailSubject(email.subject));
     });
   });
 
@@ -329,18 +333,137 @@ describe("transactional emails", function () {
       );
       assert.deepEqual(sent.map((s) => s.to), ["applicant@example.com"]);
       assert.equal(sent[0].kind, "seller_application");
+      assert.match(sent[0].subject, /We've received your seller application/);
+      assert.ok(!kinds.isWelcomeEmailSubject(sent[0].subject));
     });
 
-    it("backup routes take the recipient from the stored application, not the body", function () {
+    it("approval → applicant address, not the welcome email", async function () {
+      const { sent } = await captureSends(() =>
+        messages.sendSellerApprovedEmail({
+          to: "Applicant@Example.com",
+          shopName: "Moss & Fern",
+        })
+      );
+      assert.deepEqual(sent.map((s) => s.to), ["applicant@example.com"]);
+      assert.equal(sent[0].kind, "seller_approved");
+      assert.match(sent[0].subject, /Your seller application has been approved/);
+      assert.match(sent[0].text, /You can now create your shop and list products/);
+      assert.ok(!kinds.isWelcomeEmailSubject(sent[0].subject));
+    });
+
+    it("backup routes mail the applicant, not a body address", function () {
       const received = read("src/app/api/email/seller-application/route.ts");
       assert.match(received, /verifyFirebaseIdToken/);
-      assert.match(received, /existing\.email \|\| tokenEmail/);
+      assert.match(received, /const to = tokenEmail \|\| storedEmail/);
       assert.doesNotMatch(received, /raw\.email/);
       const approved = read("src/app/api/email/seller-approved/route.ts");
       assert.match(approved, /isAdminUser\(verified\.email\)/);
       assert.doesNotMatch(approved, /x-admin-email/);
       assert.match(approved, /const to = existing\.email/);
       assert.match(approved, /existing\.status !== "approved"/);
+      assert.match(approved, /body_email_mismatch/);
+    });
+
+    it("shop submit and approve do not send welcome or trust a body recipient", function () {
+      const route = read("src/app/api/shop-applications/route.ts");
+      assert.doesNotMatch(route, /sendWelcomeEmail/);
+      assert.doesNotMatch(route, /\/api\/email\/welcome/);
+      assert.doesNotMatch(route, /result\.email \|\| emailHint/);
+      assert.match(route, /ownsDoc \? tokenEmail : bodyEmail/);
+      assert.match(route, /syncStoredApplicantEmail/);
+      assert.match(route, /ignored body recipient/);
+      const welcome = read("src/lib/email/sendWelcomeEmail.ts");
+      assert.match(welcome, /to: \[to\]/);
+      assert.doesNotMatch(welcome, /bcc:/);
+      assert.match(welcome, /kind: "welcome"/);
+      const send = read("src/lib/email/send.ts");
+      assert.match(send, /personalFromProductionError/);
+      assert.match(send, /to: \[to\]/);
+      assert.doesNotMatch(send, /bcc:/);
+      const status = read("src/app/api/email/status/route.ts");
+      assert.match(status, /fromIsTestOrPersonal/);
+      assert.doesNotMatch(status, /from: from/);
+    });
+  });
+
+  describe("production From cannot pin delivery to the account owner", function () {
+    const envKeys = ["RESEND_API_KEY", "VERCEL_ENV", "EMAIL_FROM", "RESEND_FROM_EMAIL"];
+    const saved = {};
+
+    beforeEach(function () {
+      for (const key of envKeys) saved[key] = process.env[key];
+    });
+
+    afterEach(function () {
+      for (const key of envKeys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    });
+
+    it("refuses Gmail and resend.dev From in production", async function () {
+      const config = await import("@/lib/email/config");
+      process.env.VERCEL_ENV = "production";
+      assert.match(
+        config.personalFromProductionError("Owner <cvasi.crisan@gmail.com>") ?? "",
+        /personal\/test sender/
+      );
+      assert.match(
+        config.personalFromProductionError("Forest Buddies <onboarding@resend.dev>") ?? "",
+        /personal\/test sender/
+      );
+      assert.equal(
+        config.personalFromProductionError(
+          "Forest Buddies <noreply@forestbuddies.com>"
+        ),
+        null
+      );
+      delete process.env.VERCEL_ENV;
+      assert.equal(
+        config.personalFromProductionError("owner@gmail.com"),
+        null
+      );
+      assert.equal(config.normalizeSingleRecipient("Applicant@Example.com"), "applicant@example.com");
+      assert.equal(
+        config.normalizeSingleRecipient("applicant@example.com, admin@gmail.com"),
+        null
+      );
+    });
+
+    it("does not send seller mail when From is a personal address", async function () {
+      process.env.RESEND_API_KEY = "re_unit_test_key";
+      process.env.VERCEL_ENV = "production";
+      process.env.EMAIL_FROM = "Owner <cvasi.crisan@gmail.com>";
+      const logs = [];
+      const originalInfo = console.info;
+      const originalError = console.error;
+      console.info = (...args) => {
+        logs.push(args);
+      };
+      console.error = (...args) => {
+        logs.push(args);
+      };
+      try {
+        const result = await messages.sendSellerApprovedEmail({
+          to: "Applicant@Example.com",
+          shopName: "Moss & Fern",
+        });
+        assert.equal(result.ok, false);
+        assert.match(result.error, /personal\/test sender/);
+        assert.match(result.error, /gmail\.com/);
+        const attempt = logs.find((args) => args[0] === "[email] attempt");
+        const refused = logs.find((args) => args[0] === "[email] refused");
+        assert.ok(attempt, "attempt log");
+        assert.equal(attempt[1].to, "applicant@example.com");
+        assert.equal(attempt[1].kind, "seller_approved");
+        assert.ok(refused, "refused log");
+        assert.equal(refused[1].to, "applicant@example.com");
+        assert.equal(refused[1].kind, "seller_approved");
+        assert.doesNotMatch(JSON.stringify(logs), /re_unit_test_key/);
+      } finally {
+        console.info = originalInfo;
+        console.error = originalError;
+      }
     });
   });
 });

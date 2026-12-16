@@ -108,7 +108,17 @@ export async function POST(request: Request) {
     });
   }
 
+  const hinted = String(raw.email ?? "").trim().toLowerCase();
   const to = existing.email.trim().toLowerCase();
+  if (hinted && hinted !== to) {
+    logSellerApprovedEmail("attempt", {
+      to: to || null,
+      ignored: hinted,
+      kind: "seller_approved",
+      applicationId: existing.id,
+      reason: "body_email_mismatch",
+    });
+  }
   if (!to.includes("@")) {
     logSellerApprovedEmail("failed", {
       applicationId: existing.id,
@@ -120,7 +130,11 @@ export async function POST(request: Request) {
     );
   }
 
-  logSellerApprovedEmail("attempt", { to, applicationId: existing.id });
+  logSellerApprovedEmail("attempt", {
+    to,
+    kind: "seller_approved",
+    applicationId: existing.id,
+  });
   const result = await sendSellerApprovedEmail({
     to,
     name: existing.shopName,

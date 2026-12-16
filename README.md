@@ -107,6 +107,21 @@ After a photo match, **Buy Local** opens `/local?from=ask-leafy&city=…&radius=
 
 With a city or geolocation set, Buy Local calls the same `POST /api/places/nearby` module and shared store card fields. Catalog/chain pins are a labelled fallback only when Places is missing, failed, or empty — stock is never claimed as live.
 
+### Transactional email (Resend)
+
+Welcome, seller-application, and approval mail are sent server-side with Resend. Each message has one recipient: the person who signed up, the applicant, or (for the separate admin review note) the admin inbox.
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `RESEND_API_KEY` | For live send | Resend API key (`re_…`). Server-only — never `NEXT_PUBLIC_`. |
+| `EMAIL_FROM` | For live send | From address on a domain verified in Resend, e.g. `Forest Buddies <noreply@forestbuddies.com>`. |
+| `RESEND_FROM_EMAIL` | Optional | Used only when `EMAIL_FROM` is empty. Same verified-domain rule. |
+| `ADMIN_NOTIFICATION_EMAIL` | Optional | Inbox for the distinct admin review note. Not the welcome or applicant recipient. |
+
+In production, a personal Gmail or `onboarding@resend.dev` From is refused. Resend only delivers those test senders to the account owner, so a correct `to` would still land in the wrong inbox. Do not set `WELCOME_EMAIL_TO`, `EMAIL_TO`, or `RESEND_TO` — production refuses those so welcome mail cannot be redirected.
+
+`GET /api/email/status` reports whether the key and From are set (`fromIsTestOrPersonal`) and never returns the key or the From address.
+
 ### Suggested Firestore collections
 
 - `users/{uid}` — profile: `email`, `displayName`, `role`, `affiliateCode`, `updatedAt`
