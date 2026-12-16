@@ -2007,6 +2007,36 @@ async function resetCancelledShopApplicationRest(
   return { ok: true };
 }
 
+/**
+ * Point a stored application at the signed-in applicant's address.
+ * Admin SDK only — Firestore rules do not allow an email-only client update.
+ * Returns true when the stored email now matches `email`.
+ */
+export async function syncStoredApplicantEmail(
+  id: string,
+  email: string
+): Promise<boolean> {
+  const clean = cleanApplicationId(id);
+  const to = email.trim().toLowerCase();
+  if (!clean || !to.includes("@")) return false;
+  const adminDb = getAdminFirestore();
+  if (!adminDb) return false;
+  try {
+    await adminDb.collection(SHOP_APPLICATIONS_COLLECTION).doc(clean).update({
+      email: to,
+    });
+    return true;
+  } catch (err) {
+    console.warn("[email] applicant email sync failed", {
+      applicationId: clean,
+      to,
+      kind: "seller_application",
+      error: err instanceof Error ? err.message : "sync_failed",
+    });
+    return false;
+  }
+}
+
 export async function approveStoredShopApplication(
   id: string,
   auth?: ShopApplicationAuth | null

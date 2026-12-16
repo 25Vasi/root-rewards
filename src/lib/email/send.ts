@@ -5,8 +5,12 @@ import path from "path";
 import { Resend } from "resend";
 
 import {
+  emailDomain,
+  extractEmailAddress,
   getEmailFrom,
   hasResendApiKey,
+  normalizeSingleRecipient,
+  personalFromProductionError,
   type EmailSendResult,
 } from "@/lib/email/config";
 import {
@@ -22,6 +26,17 @@ function getResend(): Resend {
     resendSingleton = new Resend(process.env.RESEND_API_KEY!.trim());
   }
   return resendSingleton;
+}
+
+function logEmail(
+  level: "info" | "error",
+  event: "attempt" | "sent" | "failed" | "refused",
+  payload: Record<string, unknown>
+): void {
+  // Exact `to` + kind/template for Vercel. Never include the API key.
+  const line = `[email] ${event}`;
+  if (level === "error") console.error(line, payload);
+  else console.info(line, payload);
 }
 
 function logDemoEmail(payload: {
@@ -64,12 +79,18 @@ export async function sendTransactionalEmail(opts: {
   template?: string;
   replyTo?: string;
 }): Promise<EmailSendResult> {
-  const to = opts.to.trim().toLowerCase();
-  if (!to || !to.includes("@")) {
+  const to = normalizeSingleRecipient(opts.to);
+  const template = opts.template ?? opts.kind;
+  if (!to) {
+    logEmail("error", "refused", {
+      to: null,
+      kind: opts.kind,
+      template,
+      error: "Invalid recipient email.",
+    });
     return { ok: false, error: "Invalid recipient email." };
   }
 
-  const template = opts.template ?? opts.kind;
   const sellerKind =
     opts.kind === "seller_application" ||
     opts.kind === "seller_approved" ||
@@ -104,15 +125,26 @@ export async function sendTransactionalEmail(opts: {
     return { ok: false, error };
   }
 
+  const from = getEmailFrom();
+  // One line per attempt: exact recipient + email type. No API key, no cc/bcc.
+  logEmail("info", "attempt", {
+    to,
+    kind: opts.kind,
+    template,
+    fromDomain: from ? emailDomain(extractEmailAddress(from)) : null,
+  });
+
   // Demo path when Resend is not configured (local / preview without keys).
   // Never silently "succeed" in production — that durable-marks welcome as demo
   // with no inbox delivery and blocks later live retries once an id is stored.
   if (!hasResendApiKey()) {
     if (process.env.VERCEL_ENV === "production") {
-      console.error(
-        "[email] RESEND_API_KEY missing in production — refusing send",
-        { kind: opts.kind, template, to }
-      );
+      logEmail("error", "failed", {
+        to,
+        kind: opts.kind,
+        template,
+        error: "RESEND_API_KEY missing in production",
+      });
       return {
         ok: false,
         error:
@@ -125,7 +157,7 @@ export async function sendTransactionalEmail(opts: {
       text: opts.text,
       kind: opts.kind,
     });
-    console.info("[email] sent", {
+    logEmail("info", "sent", {
       kind: opts.kind,
       template,
       id,
@@ -135,11 +167,13 @@ export async function sendTransactionalEmail(opts: {
     return { ok: true, mode: "demo", id };
   }
 
-  const from = getEmailFrom();
   if (!from) {
-    console.error(
-      "[email] EMAIL_FROM is missing — refusing to send. Set EMAIL_FROM to e.g. Forest Buddies <noreply@forestbuddies.com> (RESEND_FROM_EMAIL is optional fallback)."
-    );
+    logEmail("error", "failed", {
+      to,
+      kind: opts.kind,
+      template,
+      error: "EMAIL_FROM is missing",
+    });
     return {
       ok: false,
       error:
@@ -147,8 +181,21 @@ export async function sendTransactionalEmail(opts: {
     };
   }
 
+  const personalFrom = personalFromProductionError(from);
+  if (personalFrom) {
+    logEmail("error", "refused", {
+      to,
+      kind: opts.kind,
+      template,
+      fromDomain: emailDomain(extractEmailAddress(from)),
+      error: personalFrom,
+    });
+    return { ok: false, error: personalFrom };
+  }
+
   try {
     const resend = getResend();
+    // Single recipient. Never cc/bcc an admin or any other address.
     const { data, error } = await resend.emails.send({
       from,
       to: [to],
@@ -163,14 +210,18 @@ export async function sendTransactionalEmail(opts: {
     });
 
     if (error || !data?.id) {
-      console.error("[email] Resend error", { error, template, to });
-      return {
-        ok: false,
-        error: error?.message ?? "Email provider rejected the message.",
-      };
+      const message = error?.message ?? "Email provider rejected the message.";
+      logEmail("error", "failed", {
+        to,
+        kind: opts.kind,
+        template,
+        error: message,
+        name: error?.name ?? null,
+      });
+      return { ok: false, error: message };
     }
 
-    console.info("[email] sent", {
+    logEmail("info", "sent", {
       kind: opts.kind,
       template,
       id: data.id,
@@ -179,10 +230,13 @@ export async function sendTransactionalEmail(opts: {
     });
     return { ok: true, mode: "live", id: data.id };
   } catch (err) {
-    console.error("[email] send failed", { err, template, to });
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Email send failed.",
-    };
+    const message = err instanceof Error ? err.message : "Email send failed.";
+    logEmail("error", "failed", {
+      to,
+      kind: opts.kind,
+      template,
+      error: message,
+    });
+    return { ok: false, error: message };
   }
 }

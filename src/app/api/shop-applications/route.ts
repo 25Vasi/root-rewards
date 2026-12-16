@@ -39,6 +39,7 @@ import {
   markSellerApprovalEmailSent,
   markSellerReceivedEmailSent,
   setStoredShopListingStatus,
+  syncStoredApplicantEmail,
   shopApplicationErrorHint,
   updateStoredShopListingImage,
   upsertStoredShopListing,
@@ -587,10 +588,24 @@ export async function POST(request: Request) {
   const slug = typeof raw.slug === "string" ? raw.slug : undefined;
   const name =
     typeof raw.name === "string" ? raw.name.trim().slice(0, 80) : "";
+  const tokenEmail = (verified.email ?? "").trim().toLowerCase();
+  const bodyEmail = email.trim().toLowerCase();
+  // The person who just applied is the ID token email. A body address is
+  // ignored for owner docs so this cannot be copied to admin or a hardcoded inbox.
+  const applicantEmail = ownsDoc ? tokenEmail : bodyEmail || tokenEmail;
+  if (ownsDoc && bodyEmail && tokenEmail && bodyEmail !== tokenEmail) {
+    console.info("[email] seller-application ignored body recipient", {
+      to: tokenEmail,
+      ignored: bodyEmail,
+      kind: "seller_application",
+      template: SELLER_APPLICATION_TEMPLATE,
+      reason: "body_email_mismatch",
+    });
+  }
 
   logSellerApplication("attempt", {
     uid: id,
-    email: email || verified.email || null,
+    email: applicantEmail || null,
     shopName,
     slug: slug || null,
   });
@@ -602,7 +617,7 @@ export async function POST(request: Request) {
       sellerType,
       companyName,
       servicesOffered,
-      email: email || verified.email || "",
+      email: applicantEmail,
       slug,
       appliedAt: typeof raw.appliedAt === "string" ? raw.appliedAt : undefined,
     },
@@ -621,7 +636,7 @@ export async function POST(request: Request) {
     );
     logSellerApplication("failed", {
       uid: id,
-      email: email || verified.email || null,
+      email: applicantEmail || null,
       shopName,
       backend: save.backend,
       detail: save.error?.detail ?? save.error?.message ?? null,
@@ -645,10 +660,26 @@ export async function POST(request: Request) {
     );
   }
 
-  const saved = save.application;
+  let saved = save.application;
+  if (
+    ownsDoc &&
+    tokenEmail &&
+    saved.email.trim().toLowerCase() !== tokenEmail
+  ) {
+    const synced = await syncStoredApplicantEmail(saved.id, tokenEmail);
+    if (synced) saved = { ...saved, email: tokenEmail };
+    console.info("[email] seller-application stored recipient corrected", {
+      to: tokenEmail,
+      ignored: save.application.email.trim().toLowerCase() || null,
+      kind: "seller_application",
+      template: SELLER_APPLICATION_TEMPLATE,
+      applicationId: saved.id,
+      synced,
+    });
+  }
   logSellerApplication("succeeded", {
     uid: saved.id,
-    email: saved.email || email || verified.email || null,
+    email: (ownsDoc && tokenEmail ? tokenEmail : saved.email) || null,
     shopName: saved.shopName,
     backend: save.backend,
     existed: Boolean(save.existed),
@@ -656,20 +687,34 @@ export async function POST(request: Request) {
 
   // Primary path for application-received email (awaited). Failures do not
   // fail submit. Client may also call /api/email/seller-application as backup.
+  // Owner mail goes to the signed-in applicant, never the request body.
+  const to =
+    ownsDoc && tokenEmail
+      ? tokenEmail
+      : saved.email.trim().toLowerCase();
   let receivedEmailSent = Boolean(saved.receivedEmailSentAt);
   let receivedEmailId: string | undefined;
   let receivedEmailMode: "live" | "demo" | "skipped" | undefined;
-  if (saved.email && !saved.receivedEmailSentAt) {
-    const to = saved.email.trim().toLowerCase();
+  if (!saved.receivedEmailSentAt && (!to || !to.includes("@"))) {
+    console.warn("[email] seller-application failed", {
+      to: null,
+      kind: "seller_application",
+      template: SELLER_APPLICATION_TEMPLATE,
+      error: "missing_recipient",
+      applicationId: saved.id,
+      source: "shop-applications-post",
+    });
+  } else if (to && !saved.receivedEmailSentAt) {
     console.info("[email] seller-application attempt", {
       to,
+      kind: "seller_application",
       template: SELLER_APPLICATION_TEMPLATE,
       applicationId: saved.id,
       source: "shop-applications-post",
     });
     try {
       const mail = await sendSellerApplicationReceivedEmail({
-        to: saved.email,
+        to,
         name: name || saved.shopName,
         shopName: saved.shopName,
         sellerType: saved.sellerType,
@@ -712,7 +757,7 @@ export async function POST(request: Request) {
   } else if (saved.receivedEmailSentAt) {
     receivedEmailMode = "skipped";
     console.info("[email] seller-application succeeded", {
-      to: saved.email.trim().toLowerCase() || null,
+      to: to || null,
       template: SELLER_APPLICATION_TEMPLATE,
       skipped: true,
       reason: "already_sent",
@@ -734,7 +779,7 @@ export async function POST(request: Request) {
         applicationId: saved.id,
         shopName: saved.shopName,
         applicantName: name || null,
-        applicantEmail: saved.email || verified.email || null,
+        applicantEmail: (ownsDoc && tokenEmail ? tokenEmail : saved.email) || null,
         sellerType: saved.sellerType,
         companyName: saved.companyName,
         servicesOffered: saved.servicesOffered || null,
@@ -1145,13 +1190,37 @@ export async function PATCH(request: Request) {
   }
 
   // Primary approval email path — awaited; failures do not roll back approval.
+  // Recipient is the stored applicant only. The PATCH body hint is for lookup.
   let approvalEmailSent = result.approvalEmailSent;
   let approvalEmailId: string | undefined;
   let approvalEmailMode: "live" | "demo" | "skipped" | undefined;
-  const to = (result.email || emailHint).trim().toLowerCase();
-  if (to && !result.approvalEmailSent) {
+  const storedTo = (result.email || "").trim().toLowerCase();
+  const hintedTo = emailHint.trim().toLowerCase();
+  if (hintedTo && hintedTo !== storedTo) {
+    console.info("[email] seller-approved ignored body recipient", {
+      to: storedTo || null,
+      ignored: hintedTo,
+      kind: "seller_approved",
+      template: SELLER_APPROVED_TEMPLATE,
+      applicationId: result.id,
+      reason: "body_email_mismatch",
+      source: "shop-applications-patch",
+    });
+  }
+  const to = storedTo;
+  if (!result.approvalEmailSent && (!to || !to.includes("@"))) {
+    console.warn("[email] seller-approved failed", {
+      to: null,
+      kind: "seller_approved",
+      template: SELLER_APPROVED_TEMPLATE,
+      error: "missing_recipient",
+      applicationId: result.id,
+      source: "shop-applications-patch",
+    });
+  } else if (to && !result.approvalEmailSent) {
     console.info("[email] seller-approved attempt", {
       to,
+      kind: "seller_approved",
       template: SELLER_APPROVED_TEMPLATE,
       applicationId: result.id,
       source: "shop-applications-patch",
@@ -1215,7 +1284,7 @@ export async function PATCH(request: Request) {
       approvalEmailSent,
       approvalEmailId,
       approvalEmailMode,
-      email: result.email || emailHint,
+      email: result.email,
       shopName: result.shopName || shopNameHint,
       sellerType: result.sellerType,
       configured: isEmailConfigured(),

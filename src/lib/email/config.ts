@@ -65,6 +65,39 @@ export function isTestOrPersonalFromAddress(from: string): boolean {
   return false;
 }
 
+/**
+ * One mailbox. Rejects display names, lists, and header injection so a
+ * send cannot be copied to a second address (admin, hardcoded, or otherwise).
+ */
+export function normalizeSingleRecipient(raw: string): string | null {
+  const to = raw.trim().toLowerCase();
+  if (!to || to.length > 320) return null;
+  if (/[\s,;<>()[\]"]/.test(to)) return null;
+  const at = to.indexOf("@");
+  if (at <= 0 || at !== to.lastIndexOf("@")) return null;
+  const domain = to.slice(at + 1);
+  if (!domain.includes(".") || domain.startsWith(".") || domain.endsWith(".")) {
+    return null;
+  }
+  return to;
+}
+
+export function emailDomain(address: string): string | null {
+  const at = address.lastIndexOf("@");
+  return at >= 0 ? address.slice(at + 1).toLowerCase() : null;
+}
+
+/**
+ * Resend delivers a personal Gmail or onboarding@resend.dev From only to the
+ * account owner. Refuse that in production for every live send.
+ * Returns null when the From may be used.
+ */
+export function personalFromProductionError(from: string): string | null {
+  if (process.env.VERCEL_ENV !== "production") return null;
+  if (!isTestOrPersonalFromAddress(from)) return null;
+  return `EMAIL_FROM (${extractEmailAddress(from)}) is a personal/test sender. Resend will only deliver to the account owner inbox. Set EMAIL_FROM to a verified domain address such as Forest Buddies <noreply@forestbuddies.com>.`;
+}
+
 export function getAppUrlForEmail(): string {
   return getAppUrl();
 }

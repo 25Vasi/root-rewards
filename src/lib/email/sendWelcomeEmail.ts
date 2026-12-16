@@ -3,11 +3,14 @@ import "server-only";
 import { Resend } from "resend";
 
 import {
+  emailDomain,
   extractEmailAddress,
   getEmailFrom,
   getEmailFromSource,
   hasResendApiKey,
   isTestOrPersonalFromAddress,
+  normalizeSingleRecipient,
+  personalFromProductionError,
 } from "@/lib/email/config";
 import {
   SELLER_APPLICATION_SUBJECT,
@@ -40,11 +43,6 @@ const FORBIDDEN_RECIPIENT_OVERRIDE_ENVS = [
   "RESEND_TO",
   "FORCE_EMAIL_TO",
 ] as const;
-
-function emailDomain(email: string): string {
-  const at = email.lastIndexOf("@");
-  return at >= 0 ? email.slice(at + 1).toLowerCase() : "unknown";
-}
 
 function logLine(
   event: "attempt" | "succeeded" | "failed" | "skipped" | "config",
@@ -89,8 +87,8 @@ export function resolveWelcomeRecipient(signupEmail: string): {
     };
   }
 
-  const to = signupEmail.trim().toLowerCase();
-  if (!to || !to.includes("@")) {
+  const to = normalizeSingleRecipient(signupEmail);
+  if (!to) {
     return { ok: false, error: "Invalid recipient email.", status: 400 };
   }
 
@@ -134,6 +132,7 @@ export async function sendWelcomeEmail(opts: {
   logLine("attempt", {
     userId: userId || null,
     to,
+    kind: "welcome",
     emailDomain: emailDomain(to),
     signupMethod: opts.signupMethod,
     template: WELCOME_TEMPLATE,
@@ -202,20 +201,17 @@ export async function sendWelcomeEmail(opts: {
   // Personal Gmail / resend.dev From → Resend only delivers to the account
   // owner. Refuse in production so we never silently "succeed" only for that
   // one inbox while other signups get 403s (or look like a hardcoded to).
-  if (
-    process.env.VERCEL_ENV === "production" &&
-    isTestOrPersonalFromAddress(from)
-  ) {
-    const message =
-      `EMAIL_FROM (${extractEmailAddress(from)}) is a personal/test sender. Resend will only deliver to the account owner inbox. Set EMAIL_FROM to a verified domain address such as Forest Buddies <noreply@forestbuddies.com>.`;
+  const personalFrom = personalFromProductionError(from);
+  if (personalFrom) {
     logLine("failed", {
       to,
+      kind: "welcome",
       userId,
-      fromAddress: from,
-      error: message,
+      fromDomain: emailDomain(extractEmailAddress(from)),
+      error: personalFrom,
       status: 503,
     });
-    return { ok: false, error: message, status: 503 };
+    return { ok: false, error: personalFrom, status: 503 };
   }
 
   try {
