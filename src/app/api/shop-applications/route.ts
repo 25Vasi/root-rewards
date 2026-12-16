@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { isAdminUser } from "@/lib/admin";
+import { PRIVATE_NO_STORE_HEADERS } from "@/lib/fresh-fetch";
 import {
   getAppUrlForEmail,
   isEmailConfigured,
@@ -51,8 +52,10 @@ import { firebaseConfig } from "@/lib/firebase/config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
-const noStore = { "Cache-Control": "no-store" };
+const noStore = PRIVATE_NO_STORE_HEADERS;
 
 function resolvedProjectId(): string | null {
   return firebaseConfig.projectId?.trim() || SHOP_APPLICATIONS_PROJECT_ID || null;

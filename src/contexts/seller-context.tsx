@@ -16,7 +16,14 @@ import {
   deleteAdminCatalogProduct,
   saveSellerFirstPartyListing,
 } from "@/lib/admin-catalog-products";
-import { watchShopApplications } from "@/lib/admin-seller-shops";
+import {
+  adoptSignedInShopApplication,
+  pickOwnShopApplication,
+  watchShopApplications,
+  type AdminShopApplication,
+} from "@/lib/admin-seller-shops";
+import { freshFetch } from "@/lib/fresh-fetch";
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
 import { saveNewLeaValleyHireListing } from "@/lib/lea-valley-hire-listings";
 import { isLeaValleySeller } from "@/lib/lea-valley-guest";
 import {
@@ -442,6 +449,7 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
   >(null);
 
   const readStudio = useRef<SellerProfile | null>(null);
+  const [shopSyncGeneration, setShopSyncGeneration] = useState(0);
   const postedListings = useRef(new Set<string>());
   const sharedTeeApproved = useRef(false);
   const syncedPendingApplications = useRef(new Set<string>());
@@ -493,12 +501,20 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     setSeller(withApprovedTee(local));
   }, [user, withApprovedTee]);
 
+  // Background the tab (mobile Safari) and come back after Admin approves.
+  useForegroundRefresh(() => setShopSyncGeneration((n) => n + 1));
+
   useEffect(() => {
     // Soft-launch demos + any approved shops — seed even when logged out so
     // /marketplace and /shop match Admin Sellers on the same device.
     let cancelled = false;
-    setLoading(true);
     ensureDemoShops();
+    const localProfile = user ? loadAllSellers()[user.uid] : null;
+    const localReady = Boolean(
+      localProfile && localProfile.status && localProfile.status !== "none"
+    );
+    // Block the hub only when this device has nothing to show yet.
+    if (!localReady) setLoading(true);
     refreshSellers();
     if (!user) {
       readStudio.current = null;
@@ -510,15 +526,51 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
     }
     setApplicationSynced(syncedPendingApplications.current.has(user.uid));
     setApplicationSyncError(null);
-    if (!isStudioAccount(user.email)) {
-      setLoading(false);
-      return;
-    }
-    fetch("/api/shop-applications", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : { applications: [] }))
-      .then((body: { applications?: StudioApplication[] }) => {
+    // Every signed-in account, not only Studio. A phone has its own
+    // localStorage, so the approved shop has to be read from Firestore.
+    void (async () => {
+      try {
+        const token = await user.getIdToken().catch(() => null);
+        const headers: HeadersInit = {};
+        if (token) {
+          (headers as Record<string, string>).Authorization = `Bearer ${token}`;
+        }
+        const res = await freshFetch("/api/shop-applications", { headers });
+        const body = (
+          res.ok ? await res.json() : { applications: [] }
+        ) as { applications?: AdminShopApplication[] };
         if (cancelled) return;
         const applications = body.applications ?? [];
+        if (!isStudioAccount(user.email)) {
+          const match = pickOwnShopApplication(applications, {
+            uid: user.uid,
+            email: user.email,
+          });
+          if (!match) return;
+          const all = loadAllSellers();
+          const local = all[user.uid] ? normalizeSeller(all[user.uid]) : null;
+          // A phone with no shop (or only a pending application) adopts the
+          // Firestore row. An approved or paused shop already on this device
+          // is left as-is so desktop localStorage is not rewritten.
+          if (
+            local &&
+            (local.status === "approved" || local.status === "paused") &&
+            local.shopName.trim().length > 0
+          ) {
+            return;
+          }
+          const next = adoptSignedInShopApplication(
+            local,
+            match,
+            user.uid,
+            user.email
+          );
+          if (!next) return;
+          all[user.uid] = next;
+          saveAllSellers(all);
+          refreshSellers();
+          return;
+        }
         const tee = applications
           .map((application) =>
             studioProductFromApplication({
@@ -569,17 +621,16 @@ export function SellerProvider({ children }: { children: React.ReactNode }) {
             )
           );
         }
-      })
-      .catch(() => {
-        readStudio.current = null;
-      })
-      .finally(() => {
+      } catch {
+        if (isStudioAccount(user.email)) readStudio.current = null;
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, [user, refreshSellers]);
+  }, [user, refreshSellers, shopSyncGeneration, withApprovedTee]);
 
   useEffect(() => {
     if (!user || !isStudioAccount(user.email)) return;

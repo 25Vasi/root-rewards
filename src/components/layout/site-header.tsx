@@ -124,17 +124,16 @@ export function SiteHeader() {
   }, [pathname]);
 
   useEffect(() => {
-    document.body.dataset.navDrawerOpen = menuOpen ? "1" : "";
+    // The sheet already locks scroll. Setting overflow here makes Base UI
+    // snapshot `hidden` and restore it after the menu closes, which freezes
+    // the page. Only the flag is ours — it hides the support chat button.
     if (!menuOpen) {
-      return () => {
-        delete document.body.dataset.navDrawerOpen;
-      };
+      delete document.body.dataset.navDrawerOpen;
+      return;
     }
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    document.body.dataset.navDrawerOpen = "1";
     return () => {
       delete document.body.dataset.navDrawerOpen;
-      document.body.style.overflow = previousOverflow;
     };
   }, [menuOpen]);
 
@@ -277,7 +276,8 @@ export function SiteHeader() {
               side="right"
               aria-labelledby={menuTitleId}
               aria-describedby={menuDescId}
-              className="flex h-dvh max-h-dvh w-[min(100%,22.5rem)] max-w-full flex-col gap-0 overflow-hidden p-0"
+              closeButtonClassName="size-11 min-h-11 min-w-11"
+              className="flex h-dvh max-h-dvh w-[min(100%,22.5rem)] max-w-full flex-col gap-0 overflow-hidden bg-cream p-0"
             >
               <SheetHeader className="shrink-0 space-y-1 border-b border-border/70 bg-cream px-4 py-3.5 pr-14 text-left sm:px-5">
                 <SheetTitle
@@ -294,7 +294,7 @@ export function SiteHeader() {
                 </SheetDescription>
               </SheetHeader>
 
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pt-3 sm:px-5 [-webkit-overflow-scrolling:touch] pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))]">
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3.5 pt-4 [-webkit-overflow-scrolling:touch] pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))] sm:px-4">
                 {!user ? (
                   <div className="mb-3 grid grid-cols-2 gap-2">
                     <Button
@@ -319,7 +319,7 @@ export function SiteHeader() {
                   </div>
                 ) : null}
 
-                <div className="mb-5">
+                <div>
                   <VoiceNavControl
                     variant="menu"
                     onAfterNavigate={closeMenu}

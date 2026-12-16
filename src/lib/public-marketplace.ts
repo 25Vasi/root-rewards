@@ -4,7 +4,12 @@
  * Pending / rejected listings are never included.
  */
 
-import { resolvePublicListingImage } from "@/lib/listing-photo-validation";
+import { freshFetch } from "@/lib/fresh-fetch";
+import {
+  LISTING_PLACEHOLDER_IMAGE,
+  preferListingImageUrl,
+  resolvePublicListingImage,
+} from "@/lib/listing-photo-validation";
 import { dedupeShopsBySellerIdentity } from "@/lib/shop-dedupe";
 import type {
   BookableSlots,
@@ -161,7 +166,7 @@ function listingHeroImage(listing: {
   imageUrl?: string;
   gallery?: string[];
 }): string {
-  return resolvePublicListingImage(listing);
+  return resolvePublicListingImage(listing) || LISTING_PLACEHOLDER_IMAGE;
 }
 
 /** Filter durable applications down to public-safe shops + approved listings. */
@@ -171,12 +176,16 @@ export function publicShopsFromApplications(
   type ShopWithEmail = PublicMarketplaceShop & { email?: string };
   const shops: ShopWithEmail[] = [];
   for (const application of applications) {
-    if (application.status !== "approved") continue;
+    const status = String(application.status ?? "").trim().toLowerCase();
+    if (status !== "approved") continue;
     if (application.id.startsWith("studio-product-")) continue;
     const shopName = application.shopName?.trim();
     if (!shopName) continue;
     const listings = (application.listings ?? [])
-      .filter((row) => row.status === "approved")
+      .filter((row) => {
+        const listingStatus = String(row.status ?? "").trim().toLowerCase();
+        return listingStatus === "approved" || row.status === "approved";
+      })
       .map(
         (row): PublicMarketplaceListing => ({
           id: row.id,
@@ -365,26 +374,74 @@ export function publicProductsFromShops(
   return out;
 }
 
-/** Client fetch — durable approved shops/products for every visitor. */
-export async function fetchPublicMarketplace(): Promise<{
+export type PublicMarketplaceFetch = {
+  /** False when the network failed. Callers should keep the previous list. */
+  ok: boolean;
   shops: PublicMarketplaceShop[];
   products: PublicMarketplaceProduct[];
-}> {
+};
+
+/**
+ * Merge two catalog rows. A later row wins, but a cache or Firestore
+ * snapshot must not erase shop identity (that drops the row from the
+ * default eco filter and hides a newly approved shop).
+ */
+export function mergeCatalogProduct(prev: Product | undefined, row: Product): Product {
+  if (!prev) return row;
+  return {
+    ...prev,
+    ...row,
+    sellerUid: row.sellerUid?.trim() || prev.sellerUid,
+    sellerId: row.sellerId?.trim() || prev.sellerId,
+    shopName: row.shopName?.trim() || prev.shopName,
+    shopSlug: row.shopSlug?.trim() || prev.shopSlug,
+    imageUrl:
+      preferListingImageUrl(row.imageUrl, prev.imageUrl) ||
+      prev.imageUrl ||
+      row.imageUrl ||
+      "",
+    materials: row.materials || prev.materials,
+    tags: row.tags?.length ? row.tags : prev.tags,
+    description:
+      row.description?.trim() && row.description.trim() !== (row.shopName || "")
+        ? row.description
+        : prev.description || row.description,
+    sustainabilityScore:
+      row.sustainabilityScore > 0
+        ? row.sustainabilityScore
+        : prev.sustainabilityScore ?? row.sustainabilityScore,
+  };
+}
+
+export function mergeCatalogProducts(groups: Product[][]): Product[] {
+  const byId = new Map<string, Product>();
+  for (const group of groups) {
+    for (const row of group) {
+      if (!row?.id) continue;
+      byId.set(row.id, mergeCatalogProduct(byId.get(row.id), row));
+    }
+  }
+  return Array.from(byId.values());
+}
+
+/** Client fetch — durable approved shops/products for every visitor. */
+export async function fetchPublicMarketplace(): Promise<PublicMarketplaceFetch> {
   try {
-    const res = await fetch("/api/marketplace/public", { cache: "no-store" });
+    const res = await freshFetch("/api/marketplace/public");
     if (!res.ok) {
-      return { shops: [], products: [] };
+      return { ok: false, shops: [], products: [] };
     }
     const body = (await res.json().catch(() => ({}))) as {
       shops?: PublicMarketplaceShop[];
       products?: PublicMarketplaceProduct[];
     };
     return {
+      ok: true,
       shops: Array.isArray(body.shops) ? body.shops : [],
       products: Array.isArray(body.products) ? body.products : [],
     };
   } catch (err) {
     console.warn("[marketplace] public fetch failed", err);
-    return { shops: [], products: [] };
+    return { ok: false, shops: [], products: [] };
   }
 }

@@ -378,7 +378,7 @@ describe("shop dedupe by seller identity", () => {
     assert.match(publicLib, /dedupeShopsBySellerIdentity/);
 
     const shopIndex = readFileSync(
-      join(root, "src/app/(marketing)/shop/page.tsx"),
+      join(root, "src/app/(marketing)/shop/shops-index-client.tsx"),
       "utf8"
     );
     assert.match(shopIndex, /mergeLocalAndDurableShops/);

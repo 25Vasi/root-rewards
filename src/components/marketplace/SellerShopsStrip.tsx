@@ -2,9 +2,10 @@
 
 import { Store } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
 import {
   isForestBuddiesStudio,
   loadApprovedStudioShop,
@@ -12,6 +13,7 @@ import {
 import {
   fetchPublicMarketplace,
   publicShopToSellerProfile,
+  type PublicMarketplaceShop,
 } from "@/lib/public-marketplace";
 import { mergeLocalAndDurableShops } from "@/lib/shop-dedupe";
 import {
@@ -25,40 +27,57 @@ function shopLabel(shop: SellerProfile): string {
   return shop.tradingName?.trim() || shop.shopName;
 }
 
+function sortShops(shops: SellerProfile[]): SellerProfile[] {
+  return [...shops].sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)));
+}
+
 /** All approved shops (same six Admin Sellers shows) — hide paused/rejected. */
-export function SellerShopsStrip() {
-  const [shops, setShops] = useState<SellerProfile[]>([]);
+export function SellerShopsStrip({
+  initialShops = [],
+}: {
+  initialShops?: PublicMarketplaceShop[];
+}) {
+  const [shops, setShops] = useState<SellerProfile[]>(() =>
+    sortShops(initialShops.map(publicShopToSellerProfile))
+  );
+  const initialRef = useRef(initialShops);
+  initialRef.current = initialShops;
+  const loadSeq = useRef(0);
+
+  const refresh = useCallback(() => {
+    const seq = ++loadSeq.current;
+    const stale = () => seq !== loadSeq.current;
+    ensureDemoShops();
+    const local = listPublicShops();
+    const seeded = initialRef.current.map(publicShopToSellerProfile);
+    if (!stale()) {
+      setShops(sortShops(mergeLocalAndDurableShops(local, seeded)));
+    }
+    void Promise.all([
+      loadApprovedStudioShop().catch((err) => {
+        console.warn("[marketplace] Studio shop was not listed", err);
+        return null;
+      }),
+      fetchPublicMarketplace(),
+    ]).then(([studio, durable]) => {
+      if (stale()) return;
+      // A failed fetch must not wipe the server snapshot or this device's shops.
+      const durableShops = durable.ok
+        ? durable.shops.map(publicShopToSellerProfile)
+        : seeded;
+      let next = mergeLocalAndDurableShops(local, durableShops);
+      if (
+        studio &&
+        (studio.products?.length ?? 0) > 0 &&
+        !next.some((shop) => isForestBuddiesStudio(shop))
+      ) {
+        next = mergeLocalAndDurableShops([...next, studio], []);
+      }
+      setShops(sortShops(next));
+    });
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    function refresh() {
-      ensureDemoShops();
-      const local = listPublicShops().sort((a, b) =>
-        shopLabel(a).localeCompare(shopLabel(b))
-      );
-      setShops(local);
-      void Promise.all([
-        loadApprovedStudioShop().catch((err) => {
-          console.warn("[marketplace] Studio shop was not listed", err);
-          return null;
-        }),
-        fetchPublicMarketplace(),
-      ]).then(([studio, durable]) => {
-        if (cancelled) return;
-        const durableShops = durable.shops.map(publicShopToSellerProfile);
-        let next = mergeLocalAndDurableShops(local, durableShops);
-        if (
-          studio &&
-          (studio.products?.length ?? 0) > 0 &&
-          !next.some((shop) => isForestBuddiesStudio(shop))
-        ) {
-          next = mergeLocalAndDurableShops([...next, studio], []);
-        }
-        setShops(
-          next.sort((a, b) => shopLabel(a).localeCompare(shopLabel(b)))
-        );
-      });
-    }
     refresh();
     const onStorage = (e: StorageEvent) => {
       if (e.key === SELLERS_STORAGE_KEY || e.key === null) refresh();
@@ -67,11 +86,13 @@ export function SellerShopsStrip() {
     window.addEventListener("storage", onStorage);
     window.addEventListener("forest-buddies-sellers-updated", onCustom);
     return () => {
-      cancelled = true;
+      loadSeq.current += 1;
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("forest-buddies-sellers-updated", onCustom);
     };
-  }, []);
+  }, [refresh]);
+
+  useForegroundRefresh(refresh);
 
   if (shops.length === 0) return null;
 
@@ -101,7 +122,7 @@ export function SellerShopsStrip() {
           <Link
             key={shop.uid}
             href={`/shop/${shop.slug}`}
-            className="inline-flex min-h-10 items-center rounded-full border border-emerald-200 bg-white px-4 py-2 text-sm font-medium text-emerald-950 hover:bg-emerald-100"
+            className="inline-flex min-h-11 items-center rounded-full border border-emerald-200 bg-white px-4 py-2 text-sm font-medium text-emerald-950 hover:bg-emerald-100"
           >
             {shopLabel(shop)}
           </Link>

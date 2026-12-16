@@ -279,9 +279,34 @@ function MoreNavMenu({
 
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
-    <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+    <h2 className="px-2 text-[0.7rem] font-semibold tracking-[0.16em] text-emerald-900/80 uppercase">
       {children}
-    </p>
+    </h2>
+  );
+}
+
+function NavGroup({
+  label,
+  children,
+  tone = "default",
+}: {
+  label: string;
+  children: ReactNode;
+  tone?: "default" | "leafy";
+}) {
+  return (
+    <section
+      aria-label={label}
+      className={cn(
+        "rounded-2xl p-2",
+        tone === "leafy"
+          ? "bg-emerald-50/90 ring-1 ring-emerald-800/15"
+          : "bg-white/80 ring-1 ring-emerald-950/10"
+      )}
+    >
+      <SectionLabel>{label}</SectionLabel>
+      <ul className="mt-1.5 flex flex-col gap-1">{children}</ul>
+    </section>
   );
 }
 
@@ -307,14 +332,14 @@ function SheetLink({
       aria-current={active ? "page" : undefined}
       onClick={() => onNavigate?.()}
       className={cn(
-        "flex min-h-12 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-12 w-full touch-manipulation items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         emphasize
           ? active
             ? "border border-emerald-700/40 bg-emerald-800 text-cream shadow-sm"
-            : "border border-emerald-200/80 bg-emerald-50/60 text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50"
+            : "border border-emerald-200/80 bg-white text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50"
           : active
-            ? "bg-primary/10 text-primary"
-            : "text-foreground/85 hover:bg-muted hover:text-primary"
+            ? "bg-emerald-800/10 text-emerald-950"
+            : "text-foreground/90 hover:bg-emerald-50/80 hover:text-emerald-950"
       )}
     >
       {Icon ? (
@@ -333,11 +358,11 @@ function SheetLink({
       ) : null}
       <span className="min-w-0 flex-1 text-left">
         <span className="block leading-tight">{item.label}</span>
-        {item.description && emphasize ? (
+        {item.description ? (
           <span
             className={cn(
               "mt-0.5 block text-xs font-normal leading-snug",
-              active ? "text-cream/80" : "text-emerald-900/70"
+              emphasize && active ? "text-cream/80" : "text-emerald-900/65"
             )}
           >
             {item.description}
@@ -408,108 +433,62 @@ export function MainNav({
 
   return (
     <nav
-      className={cn("flex flex-col gap-6", className)}
+      className={cn("flex flex-col gap-4", className)}
       aria-label="Main menu"
     >
-      <div>
-        <SectionLabel>Primary</SectionLabel>
-        <ul className="mt-2.5 space-y-2">
-          {primaryItems.map((item) => (
+      <NavGroup label="Primary">
+        {primaryItems.map((item) => (
+          <li key={item.href}>
+            <SheetLink
+              item={item}
+              pathname={pathname}
+              onNavigate={onNavigate}
+              emphasize
+              badge={
+                item.href === "/cart" && cartCount > 0
+                  ? cartCount > 9
+                    ? "9+"
+                    : String(cartCount)
+                  : undefined
+              }
+            />
+          </li>
+        ))}
+      </NavGroup>
+
+      {signedIn ? (
+        <NavGroup label="Account">
+          {accountNavItems.map((item) => (
             <li key={item.href}>
               <SheetLink
                 item={item}
                 pathname={pathname}
                 onNavigate={onNavigate}
-                emphasize
-                badge={
-                  item.href === "/cart" && cartCount > 0
-                    ? cartCount > 9
-                      ? "9+"
-                      : String(cartCount)
-                    : undefined
-                }
               />
             </li>
           ))}
-        </ul>
-      </div>
-
-      {signedIn ? (
-        <div>
-          <SectionLabel>Account</SectionLabel>
-          <ul className="mt-2 space-y-1">
-            {accountNavItems.map((item) => (
-              <li key={item.href}>
-                <SheetLink
-                  item={item}
-                  pathname={pathname}
-                  onNavigate={onNavigate}
-                />
-              </li>
-            ))}
-          </ul>
-        </div>
+        </NavGroup>
       ) : null}
 
-      <div>
-        <p className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-800/70">
-          <HeartHandshake className="size-3.5" aria-hidden />
-          Leafy tools
-        </p>
-        <ul className="mt-2.5 space-y-2">
-          {LEAFY_NAV_ITEMS.map((item) => {
-            const active = isActivePath(pathname, item.href);
-            const Icon = item.icon;
-            return (
-              <li key={item.href}>
-                <Link
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => onNavigate?.()}
-                  className={cn(
-                    "flex min-h-[3.25rem] items-center gap-3 rounded-xl border px-3.5 py-3 transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    active
-                      ? "border-emerald-700/40 bg-emerald-800 text-cream shadow-sm"
-                      : "border-emerald-200/80 bg-emerald-50/50 text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50"
-                  )}
-                >
-                  {Icon && (
-                    <span
-                      className={cn(
-                        "flex size-10 shrink-0 items-center justify-center rounded-lg",
-                        active
-                          ? "bg-cream/15 text-cream"
-                          : "bg-emerald-800/90 text-cream"
-                      )}
-                    >
-                      <Icon className="size-4" aria-hidden />
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1 text-left">
-                    <span className="block text-sm font-semibold leading-tight">
-                      {item.label}
-                    </span>
-                    {item.description && (
-                      <span
-                        className={cn(
-                          "mt-0.5 block text-xs leading-snug",
-                          active ? "text-cream/80" : "text-emerald-900/70"
-                        )}
-                      >
-                        {item.description}
-                      </span>
-                    )}
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+      <NavGroup label="Leafy tools" tone="leafy">
+        {LEAFY_NAV_ITEMS.map((item) => (
+          <li key={item.href}>
+            <SheetLink
+              item={item}
+              pathname={pathname}
+              onNavigate={onNavigate}
+              emphasize
+            />
+          </li>
+        ))}
+      </NavGroup>
 
-      <div>
+      <section
+        aria-label="Explore"
+        className="rounded-2xl bg-white/80 p-2 ring-1 ring-emerald-950/10"
+      >
         <SectionLabel>Explore</SectionLabel>
-        <ul className="mt-2 flex flex-wrap gap-1.5">
+        <ul className="mt-1.5 grid grid-cols-2 gap-1.5">
           {exploreNavItems.map((item) => {
             const active = isActivePath(pathname, item.href);
             return (
@@ -519,10 +498,10 @@ export function MainNav({
                   aria-current={active ? "page" : undefined}
                   onClick={() => onNavigate?.()}
                   className={cn(
-                    "inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex min-h-12 touch-manipulation items-center rounded-xl px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
-                      ? "bg-primary/10 text-primary"
-                      : "text-foreground/80 hover:bg-muted"
+                      ? "bg-emerald-800 text-cream"
+                      : "text-emerald-950 hover:bg-emerald-50"
                   )}
                 >
                   {item.label}
@@ -531,22 +510,19 @@ export function MainNav({
             );
           })}
         </ul>
-      </div>
+      </section>
 
-      <div>
-        <SectionLabel>Support</SectionLabel>
-        <ul className="mt-2 space-y-1">
-          {supportNavItems.map((item) => (
-            <li key={item.href}>
-              <SheetLink
-                item={item}
-                pathname={pathname}
-                onNavigate={onNavigate}
-              />
-            </li>
-          ))}
-        </ul>
-      </div>
+      <NavGroup label="Support">
+        {supportNavItems.map((item) => (
+          <li key={item.href}>
+            <SheetLink
+              item={item}
+              pathname={pathname}
+              onNavigate={onNavigate}
+            />
+          </li>
+        ))}
+      </NavGroup>
     </nav>
   );
 }
