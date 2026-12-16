@@ -2,7 +2,8 @@
  * Ask Leafy (/recommend) UI regressions: compact ask/photo, closed voice help,
  * collapsible mobile section nav, match-photo loading, how-it-works tip,
  * clear photo / start over, share, connected matches→nearby, eco/match badges,
- * photo input without capture (mobile gallery + camera),
+ * separate mobile camera and gallery file inputs (shared handler),
+ * desktop file picker without capture,
  * and always-visible photo picker helper (gallery + Google Photos note).
  *
  * Run: npx mocha tests/ask-leafy-ui.test.mjs --timeout 10000
@@ -160,7 +161,7 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /void runVision\(\)/);
   });
 
-  it("every Ask Leafy photo file input accepts image/* with no capture", async () => {
+  it("uses a camera input and a gallery input that share one handler", async () => {
     // All <input …> tags on the page that are type=file (including multiline JSX).
     const fileInputs = [];
     const inputTagRe = /<input\b[\s\S]*?>/g;
@@ -171,40 +172,107 @@ describe("Ask Leafy page chrome", () => {
     }
     assert.equal(
       fileInputs.length,
-      1,
-      "Ask Leafy should expose exactly one file input (shared by drop zone + Choose photo)"
+      2,
+      "Ask Leafy should expose a camera input and a gallery input"
     );
+
+    const cameraTags = fileInputs.filter((tag) =>
+      /capture="environment"/.test(tag)
+    );
+    const galleryTags = fileInputs.filter((tag) => !/\bcapture\b/.test(tag));
+    assert.equal(cameraTags.length, 1, "one camera-first file input");
+    assert.equal(galleryTags.length, 1, "one gallery file input without capture");
 
     for (const tag of fileInputs) {
       assert.match(tag, /type="file"/);
       assert.match(tag, /accept="image\/\*"/);
-      assert.doesNotMatch(tag, /\bcapture\b/);
+      assert.match(tag, /onChange=\{onPhotoInputChange\}/);
       assert.doesNotMatch(tag, /\bmultiple\b/);
       assert.doesNotMatch(tag, /\bwebkitdirectory\b/);
     }
+    assert.match(cameraTags[0], /ref=\{cameraInputRef\}/);
+    assert.match(galleryTags[0], /ref=\{galleryInputRef\}/);
+    assert.doesNotMatch(galleryTags[0], /\bcapture\b/);
 
-    // No camera-forcing attributes / APIs anywhere in the Ask Leafy page module.
-    assert.doesNotMatch(pageSource, /capture=["'](?:environment|user|microphone)?["']/);
-    assert.doesNotMatch(pageSource, /\bcapture\s*=/);
+    // Only the rear-camera capture attribute. No getUserMedia / directory picker.
+    assert.equal(
+      (pageSource.match(/capture="environment"/g) || []).length,
+      1
+    );
+    assert.doesNotMatch(pageSource, /capture=["'](?:user|microphone)["']/);
     assert.doesNotMatch(pageSource, /getUserMedia|mediaDevices|showOpenFilePicker/);
     assert.doesNotMatch(pageSource, /webkitdirectory/);
 
-    // Both upload entry points must open the same standard file input.
+    const handlerStart = pageSource.indexOf("function onPhotoInputChange");
+    assert.ok(handlerStart > 0, "shared photo input handler required");
+    const handler = pageSource.slice(handlerStart, handlerStart + 500);
+    assert.match(handler, /onFileChosen\(/);
+    assert.doesNotMatch(handler, /classifyPhotoAsync|compressAskLeafyPreview/);
+
+    // Mobile: two synchronous actions. Take a photo is hidden from sm up.
+    assert.match(pageSource, /Take a photo/);
+    assert.match(pageSource, /Choose from gallery/);
     assert.match(
       pageSource,
-      /onClick=\{\(\) => fileRef\.current\?\.click\(\)\}/
+      /onClick=\{\(\) => cameraInputRef\.current\?\.click\(\)\}/
     );
-    const clickHandlers = pageSource.match(
-      /fileRef\.current\?\.click\(\)/g
+    assert.match(
+      pageSource,
+      /onClick=\{\(\) => galleryInputRef\.current\?\.click\(\)\}/
+    );
+    const galleryClicks = pageSource.match(
+      /galleryInputRef\.current\?\.click\(\)/g
     );
     assert.ok(
-      clickHandlers && clickHandlers.length >= 2,
-      "drop zone and Choose photo should both trigger fileRef.click()"
+      galleryClicks && galleryClicks.length >= 2,
+      "gallery input is opened by Choose from gallery and the desktop picker"
+    );
+    assert.equal(
+      (pageSource.match(/cameraInputRef\.current\?\.click\(\)/g) || []).length,
+      1,
+      "only Take a photo opens the camera input"
+    );
+    assert.doesNotMatch(
+      pageSource,
+      /setTimeout\([^)]*(?:cameraInputRef|galleryInputRef)/
     );
 
+    const takeIdx = pageSource.indexOf("Take a photo");
+    const galleryLabelIdx = pageSource.indexOf("Choose from gallery");
+    const mobileBlock = pageSource.slice(
+      pageSource.lastIndexOf("sm:hidden", takeIdx),
+      galleryLabelIdx + "Choose from gallery".length
+    );
+    assert.match(mobileBlock, /sm:hidden/);
+    assert.match(mobileBlock, /cameraInputRef\.current\?\.click\(\)/);
+    assert.match(mobileBlock, /Choose from gallery/);
+    assert.match(mobileBlock, /galleryInputRef\.current\?\.click\(\)/);
+    assert.ok(
+      mobileBlock.indexOf("Take a photo") < mobileBlock.indexOf("Choose from gallery"),
+      "Take a photo is listed before Choose from gallery"
+    );
+
+    // Desktop drop zone + Choose photo stay on the gallery input (no capture).
+    const dropIdx = pageSource.indexOf("Drop or choose a photo");
+    const dropBlock = pageSource.slice(
+      pageSource.lastIndexOf("<button", dropIdx),
+      dropIdx
+    );
+    assert.match(dropBlock, /sm:flex/);
+    assert.match(dropBlock, /galleryInputRef\.current\?\.click\(\)/);
+    assert.doesNotMatch(dropBlock, /cameraInputRef/);
+    const chooseIdx = pageSource.indexOf("Choose photo");
+    const chooseBlock = pageSource.slice(
+      pageSource.lastIndexOf("hidden sm:block", chooseIdx),
+      chooseIdx
+    );
+    assert.match(chooseBlock, /hidden sm:block/);
+    assert.match(chooseBlock, /galleryInputRef\.current\?\.click\(\)/);
+    assert.doesNotMatch(chooseBlock, /cameraInputRef/);
+
     // DOM assert under a mobile-emulated viewport (iPhone-ish width).
-    // Note: the native OS sheet (Camera + Photo Library) can only be confirmed
-    // on a real device; this checks the HTML attributes that control it.
+    // The native OS sheet can only be confirmed on a real device; this checks
+    // the HTML attributes that choose camera-first vs gallery.
     const { createRequire } = await import("node:module");
     const require = createRequire(import.meta.url);
     const { JSDOM } = require("jsdom");
@@ -227,28 +295,46 @@ describe("Ask Leafy page chrome", () => {
     );
     assert.equal(dom.window.innerWidth, 390);
 
-    const input = dom.window.document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*";
-    input.className = "hidden";
-    // Intentionally omit capture — mirrors Ask Leafy product photo input.
-    dom.window.document.body.appendChild(input);
+    function mountFromTag(tag) {
+      const input = dom.window.document.createElement("input");
+      input.type = "file";
+      const accept = tag.match(/accept="([^"]*)"/);
+      const capture = tag.match(/capture="([^"]*)"/);
+      if (accept) input.accept = accept[1];
+      if (capture) input.setAttribute("capture", capture[1]);
+      dom.window.document.body.appendChild(input);
+      return input;
+    }
 
-    assert.equal(input.getAttribute("type"), "file");
-    assert.equal(input.getAttribute("accept"), "image/*");
-    assert.equal(input.hasAttribute("capture"), false);
-    assert.equal(input.getAttribute("capture"), null);
+    const camera = mountFromTag(cameraTags[0]);
+    const gallery = mountFromTag(galleryTags[0]);
+    assert.equal(camera.getAttribute("type"), "file");
+    assert.equal(camera.getAttribute("accept"), "image/*");
+    assert.equal(camera.getAttribute("capture"), "environment");
+    assert.equal(gallery.getAttribute("type"), "file");
+    assert.equal(gallery.getAttribute("accept"), "image/*");
+    assert.equal(gallery.hasAttribute("capture"), false);
+    assert.equal(gallery.getAttribute("capture"), null);
   });
 
   it("shows an always-visible photo picker hint under Choose photo", () => {
     assert.match(pageSource, /AskLeafyPhotoPickerHint/);
     assert.match(pageSource, /Choose photo/);
-    // Hint must not gate the picker click (synchronous fileRef.click in handler).
+    assert.match(pageSource, /Take a photo/);
+    assert.match(pageSource, /Choose from gallery/);
+    // Hint must not gate the picker click (synchronous input.click in handler).
     assert.match(
       pageSource,
-      /onClick=\{\(\) => fileRef\.current\?\.click\(\)\}/
+      /onClick=\{\(\) => cameraInputRef\.current\?\.click\(\)\}/
     );
-    assert.doesNotMatch(pageSource, /setTimeout\([^)]*fileRef/);
+    assert.match(
+      pageSource,
+      /onClick=\{\(\) => galleryInputRef\.current\?\.click\(\)\}/
+    );
+    assert.doesNotMatch(
+      pageSource,
+      /setTimeout\([^)]*(?:cameraInputRef|galleryInputRef)/
+    );
 
     const hintSource = readFileSync(
       join(root, "src/components/recommend/ask-leafy-photo-picker-hint.tsx"),
@@ -391,7 +477,8 @@ describe("Ask Leafy page chrome", () => {
     assert.match(pageSource, /function clearPhoto/);
     assert.match(pageSource, /function startOver/);
     assert.match(pageSource, /AskLeafyStartOverButton/);
-    assert.match(pageSource, /fileRef\.current\.value = ""/);
+    assert.match(pageSource, /cameraInputRef\.current\.value = ""/);
+    assert.match(pageSource, /galleryInputRef\.current\.value = ""/);
     assert.match(pageSource, /Remove photo/);
     assert.match(pageSource, /Start over/);
     assert.match(pageSource, /setVision\(null\)/);
@@ -403,7 +490,8 @@ describe("Ask Leafy page chrome", () => {
       pageSource.indexOf("function onFileChosen")
     );
     assert.doesNotMatch(clearFn, /setQuery\(/);
-    assert.match(clearFn, /fileRef\.current\.value = ""/);
+    assert.match(clearFn, /cameraInputRef\.current\.value = ""/);
+    assert.match(clearFn, /galleryInputRef\.current\.value = ""/);
     assert.match(clearFn, /clearAskLeafySession/);
     // Start over clears session-backed results and scrolls to ask
     const startOverFn = pageSource.slice(
