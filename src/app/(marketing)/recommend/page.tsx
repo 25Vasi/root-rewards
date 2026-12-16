@@ -22,7 +22,13 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
 
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
 import {
@@ -156,7 +162,8 @@ function RecommendPageInner() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const fileRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
   const queryRef = useRef<HTMLTextAreaElement>(null);
   const photoFileRef = useRef<File | null>(null);
   const resultsSectionRef = useRef<HTMLDivElement>(null);
@@ -1055,8 +1062,9 @@ function RecommendPageInner() {
     if (mode === "vision") {
       setMode("text");
     }
-    // Critical: allow re-selecting the same file via change event
-    if (fileRef.current) fileRef.current.value = "";
+    // Allow the same file to be chosen again from either picker.
+    if (cameraInputRef.current) cameraInputRef.current.value = "";
+    if (galleryInputRef.current) galleryInputRef.current.value = "";
   }
 
   /**
@@ -1102,6 +1110,14 @@ function RecommendPageInner() {
     setSenderNote(null);
     setFromShareLink(false);
     clearAskLeafySession();
+  }
+
+  /** Shared by the camera input and the gallery input. */
+  function onPhotoInputChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null;
+    // Clear so the same photo can be picked again from either control.
+    event.target.value = "";
+    onFileChosen(file);
   }
 
   async function runVision(overrideName?: string, overrideNote?: string) {
@@ -1533,12 +1549,21 @@ function RecommendPageInner() {
                 <div className="mb-2">
                   <AskLeafyHowItWorks />
                 </div>
+                {/* Camera-first on mobile. Gallery and desktop use the input with no capture attribute. */}
                 <input
-                  ref={fileRef}
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={onPhotoInputChange}
+                />
+                <input
+                  ref={galleryInputRef}
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) => onFileChosen(e.target.files?.[0] ?? null)}
+                  onChange={onPhotoInputChange}
                 />
                 {previewUrl ? (
                   <div className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-[radial-gradient(ellipse_at_top,_rgba(149,213,178,0.25),transparent_60%)]">
@@ -1573,19 +1598,44 @@ function RecommendPageInner() {
                     </div>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    className="flex min-h-[8.5rem] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-6 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:min-h-[9rem]"
-                  >
-                    <ImagePlus className="size-7 text-emerald-800 sm:size-8" />
-                    <span className="text-sm font-medium text-primary sm:text-base">
-                      Drop or choose a photo
-                    </span>
-                    <span className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-                      JPG or PNG · marketplace twins via Grok Vision
-                    </span>
-                  </button>
+                  <>
+                    <div className="flex min-h-[8.5rem] w-full flex-col justify-center gap-2.5 rounded-2xl border border-dashed border-emerald-400/80 bg-white/80 px-3 py-4 shadow-inner sm:hidden">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-12 min-h-12 w-full gap-2 rounded-2xl border-emerald-300/90 bg-white text-base font-semibold text-emerald-950"
+                        onClick={() => cameraInputRef.current?.click()}
+                      >
+                        <Camera className="size-5" />
+                        Take a photo
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-12 min-h-12 w-full gap-2 rounded-2xl border-emerald-300/90 bg-white text-base font-semibold text-emerald-950"
+                        onClick={() => galleryInputRef.current?.click()}
+                      >
+                        <ImagePlus className="size-5" />
+                        Choose from gallery
+                      </Button>
+                      <span className="text-center text-xs leading-relaxed text-muted-foreground">
+                        JPG or PNG · marketplace twins via Grok Vision
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => galleryInputRef.current?.click()}
+                      className="hidden min-h-[9rem] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald-400/80 bg-white/80 px-4 py-6 text-center shadow-inner transition hover:border-emerald-500 hover:bg-emerald-50/80 sm:flex"
+                    >
+                      <ImagePlus className="size-7 text-emerald-800 sm:size-8" />
+                      <span className="text-sm font-medium text-primary sm:text-base">
+                        Drop or choose a photo
+                      </span>
+                      <span className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+                        JPG or PNG · marketplace twins via Grok Vision
+                      </span>
+                    </button>
+                  </>
                 )}
                 {!previewUrl && fileName && (
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
@@ -1631,15 +1681,17 @@ function RecommendPageInner() {
               <div className="mt-auto flex flex-col gap-2">
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
                   {!previewUrl && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-11 min-h-11 gap-1.5 rounded-2xl border-emerald-300/90 text-base sm:h-12 sm:min-h-12"
-                      onClick={() => fileRef.current?.click()}
-                    >
-                      <Camera className="size-5" />
-                      Choose photo
-                    </Button>
+                    <div className="hidden sm:block">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-12 min-h-12 gap-1.5 rounded-2xl border-emerald-300/90 text-base"
+                        onClick={() => galleryInputRef.current?.click()}
+                      >
+                        <Camera className="size-5" />
+                        Choose photo
+                      </Button>
+                    </div>
                   )}
                   <Button
                     type="button"

@@ -1,7 +1,7 @@
 /**
- * Always-visible helper under “Choose photo”.
- * Explains gallery + camera options and the Android Google Photos sign-in prompt
- * without blocking the file-picker user gesture.
+ * Always-visible helper under the photo actions.
+ * Mobile uses two file inputs (camera, then gallery). This copy explains both,
+ * plus the Android Google Photos sign-in prompt, without blocking the picker gesture.
  */
 export function AskLeafyPhotoPickerHint() {
   return (
