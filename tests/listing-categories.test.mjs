@@ -7,8 +7,11 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { register } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+register(new URL("./helpers/ts-alias-hooks.mjs", import.meta.url));
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(
@@ -30,6 +33,15 @@ const PRODUCT_CATEGORIES = [
   "Stationery",
   "Camping",
   "Parts",
+  "Personal care / Bathroom",
+  "Kitchen & dining",
+  "Home & living",
+  "Clothing & accessories",
+  "Baby & kids",
+  "Outdoor & garden",
+  "Office & stationery",
+  "Health & wellness",
+  "Zero-waste essentials",
 ];
 
 const VEHICLE_PRODUCT_CATEGORIES = ["Parts"];
@@ -96,10 +108,34 @@ describe("isApparelCategory", () => {
   it("matches Apparel and related soft-goods labels", () => {
     assert.equal(isApparelCategory("Apparel"), true);
     assert.equal(isApparelCategory("clothing"), true);
+    assert.equal(isApparelCategory("Clothing & accessories"), true);
   });
 
   it("does not match Parts or Kitchen", () => {
     assert.equal(isApparelCategory("Parts"), false);
     assert.equal(isApparelCategory("Kitchen"), false);
+    assert.equal(isApparelCategory("Kitchen & dining"), false);
+    assert.equal(isApparelCategory("Baby & kids"), false);
+  });
+});
+
+describe("seller product categories", () => {
+  it("exposes one shared product list, including the added categories", async () => {
+    const mod = await import("@/lib/listing-categories");
+    assert.deepEqual([...mod.PRODUCT_CATEGORIES], PRODUCT_CATEGORIES);
+    assert.deepEqual(
+      [...mod.categoriesForListingType("product")],
+      PRODUCT_CATEGORIES
+    );
+    assert.match(
+      formSource,
+      /categoriesForListingType\(form\.listingType\)\.map\(\(c\)/
+    );
+    for (const cat of PRODUCT_CATEGORIES) {
+      if (cat === "Parts") continue;
+      assert.equal(mod.isVehicleCategory(cat), false, cat);
+    }
+    assert.equal(mod.isVehicleCategory("Parts"), true);
+    assert.equal(mod.isApparelCategory("Clothing & accessories"), true);
   });
 });
