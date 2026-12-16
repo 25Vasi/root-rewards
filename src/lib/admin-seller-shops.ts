@@ -1,3 +1,4 @@
+import { freshFetch } from "@/lib/fresh-fetch";
 import { isLeaValleySeller } from "@/lib/lea-valley-guest";
 import { preferListingImageUrl } from "@/lib/listing-photo-validation";
 import { dedupeShopsBySellerIdentity } from "@/lib/shop-dedupe";
@@ -385,6 +386,99 @@ export function mergeSellerWithApplication(
   return next;
 }
 
+/**
+ * The signed-in seller's Firestore application.
+ * Prefer an approved uid-keyed doc over a legacy email/slug twin.
+ */
+export function pickOwnShopApplication(
+  applications: readonly AdminShopApplication[],
+  user: { uid?: string | null; email?: string | null }
+): AdminShopApplication | null {
+  const uid = (user.uid ?? "").trim().toLowerCase();
+  const email = (user.email ?? "").trim().toLowerCase();
+  if (!uid && !email) return null;
+  const matches = applications.filter((app) => {
+    if (!app?.id || app.id.startsWith("studio-product-")) return false;
+    if (app.status !== "approved" && app.status !== "pending") return false;
+    const id = app.id.trim().toLowerCase();
+    const appEmail = (app.email ?? "").trim().toLowerCase();
+    if (uid && id === uid) return true;
+    if (email && appEmail && appEmail === email) return true;
+    return false;
+  });
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => {
+    const rank = (status: string) => (status === "approved" ? 2 : 1);
+    const byStatus = rank(b.status) - rank(a.status);
+    if (byStatus !== 0) return byStatus;
+    const aUid = a.id.trim().toLowerCase() === uid ? 1 : 0;
+    const bUid = b.id.trim().toLowerCase() === uid ? 1 : 0;
+    return bUid - aUid;
+  });
+  return matches[0];
+}
+
+/**
+ * Copy a durable shop onto this device.
+ * A phone with empty localStorage otherwise never sees an approved shop.
+ * A local approved listing is not downgraded to pending (desktop stays put);
+ * an admin rejection still wins.
+ */
+export function adoptSignedInShopApplication(
+  local: SellerProfile | null,
+  application: AdminShopApplication,
+  uid: string,
+  email?: string | null
+): SellerProfile | null {
+  const authUid = uid.trim();
+  if (!authUid) return local;
+  if (application.id.startsWith("studio-product-")) return local;
+  if (application.status !== "approved" && application.status !== "pending") {
+    return local;
+  }
+  if (local?.status === "paused") return local;
+
+  const authEmail = (email ?? "").trim();
+  if (!local) {
+    const created = applicationToSellerProfile(application);
+    const approved = application.status === "approved";
+    return {
+      ...created,
+      uid: authUid,
+      email: authEmail || created.email,
+      slug: (application.slug || created.slug || application.id).trim(),
+      status: approved ? "approved" : "pending",
+      approvedAt: approved ? application.reviewedAt : undefined,
+    };
+  }
+
+  const listings = (application.listings ?? []).map((listing) => {
+    const existing = local.products.find((product) => product.id === listing.id);
+    if (existing?.status === "approved" && listing.status === "pending") {
+      return { ...listing, status: "approved" as const };
+    }
+    return listing;
+  });
+  const merged = mergeSellerWithApplication(local, { ...application, listings });
+  const status =
+    application.status === "approved" &&
+    merged.status !== "approved" &&
+    merged.status !== "paused"
+      ? "approved"
+      : merged.status;
+  return {
+    ...merged,
+    uid: authUid,
+    status,
+    email: merged.email?.trim() || authEmail || application.email,
+    slug: (merged.slug || application.slug || application.id).trim(),
+    approvedAt:
+      status === "approved"
+        ? merged.approvedAt || application.reviewedAt
+        : merged.approvedAt,
+  };
+}
+
 function applicationShopsFrom(
   shopApplications: AdminShopApplication[],
   visibleSellers: SellerProfile[],
@@ -712,7 +806,7 @@ export function adminSellersHref(options?: {
 export async function loadApprovedStudioShop(): Promise<SellerProfile | null> {
   let applications: AdminShopApplication[] = [];
   try {
-    const res = await fetch("/api/shop-applications", { cache: "no-store" });
+    const res = await freshFetch("/api/shop-applications");
     if (!res.ok) return null;
     const body = (await res.json()) as { applications?: AdminShopApplication[] };
     applications = body.applications ?? [];
@@ -761,7 +855,7 @@ export function watchShopApplications(
       } catch {
         // List still works with public read; token is best-effort for rules.
       }
-      return fetch("/api/shop-applications", { cache: "no-store", headers });
+      return freshFetch("/api/shop-applications", { headers });
     })()
       .then(async (res) => {
         const body = (await res.json().catch(() => ({}))) as {

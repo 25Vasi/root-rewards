@@ -33,10 +33,21 @@ describe("mobile main nav", () => {
       marketplaceIdx < dashboardIdx,
       "Marketplace should appear before Dashboard in primaryNavItems"
     );
-    assert.match(navSource, /SectionLabel>Primary</);
-    assert.match(navSource, /SectionLabel>Account</);
+    assert.match(navSource, /label="Primary"/);
+    assert.match(navSource, /label="Account"/);
+    assert.match(navSource, /label="Leafy tools"/);
     assert.match(navSource, /SectionLabel>Explore</);
-    assert.match(navSource, /SectionLabel>Support</);
+    assert.match(navSource, /label="Support"/);
+    assert.match(navSource, /min-h-12/);
+    assert.match(navSource, /touch-manipulation/);
+  });
+
+  it("leaves the desktop primary bar in place", () => {
+    assert.match(navSource, /variant === "primary"/);
+    assert.match(navSource, /desktopCoreItems/);
+    assert.match(navSource, /MoreNavMenu/);
+    assert.match(navSource, /min-\[1400px\]:flex/);
+    assert.match(headerSource, /className="ml-0\.5 hidden min-w-0 flex-1 lg:flex"/);
   });
 
   it("hides Dashboard in the primary list when signed out", () => {
@@ -61,11 +72,8 @@ describe("site header sheet", () => {
     assert.match(headerSource, /setMenuOpen\(false\)/);
   });
 
-  it("locks and restores body scroll while the drawer is open", () => {
-    assert.match(headerSource, /document\.body\.style\.overflow = "hidden"/);
-    assert.match(
-      headerSource,
-      /document\.body\.style\.overflow = previousOverflow/
-    );
+  it("does not lock body overflow itself (the sheet does)", () => {
+    assert.doesNotMatch(headerSource, /document\.body\.style\.overflow/);
+    assert.match(headerSource, /dataset\.navDrawerOpen/);
   });
 });

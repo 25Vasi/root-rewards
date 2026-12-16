@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  getDocsFromServer,
   setDoc,
 } from "firebase/firestore";
 
@@ -562,7 +563,18 @@ export async function listAdminCatalogProducts(): Promise<AdminCatalogProduct[]>
       );
     }
     try {
-      const snapshot = await getDocs(collection(db, "products"));
+      // Memory/IndexedDB cache on mobile can omit a product that was just
+      // approved. Read the server first; fall back to cache only if offline.
+      let snapshot;
+      try {
+        snapshot = await getDocsFromServer(collection(db, "products"));
+      } catch (serverErr) {
+        console.warn(
+          "[products] Firestore server read failed; using local cache",
+          serverErr
+        );
+        snapshot = await getDocs(collection(db, "products"));
+      }
       const fromFs = snapshot.docs.map((d) =>
         normalizeAdminProduct({
           id: d.id,

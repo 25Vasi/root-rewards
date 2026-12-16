@@ -730,7 +730,8 @@ function fromAdminData(
     const name = typeof row.name === "string" ? row.name.trim() : "";
     if (!listingId || !name || listings.some((l) => l.id === listingId)) continue;
     const listingType = row.listingType;
-    const listingStatus = row.status;
+    const listingStatus =
+      typeof row.status === "string" ? row.status.trim().toLowerCase() : "";
     const liveEmailSentAt =
       typeof row.liveEmailSentAt === "string" && row.liveEmailSentAt.trim()
         ? row.liveEmailSentAt.trim()
@@ -840,7 +841,7 @@ function restListings(fields: Record<string, RestField> | undefined): StoredShop
     const name = map?.name?.stringValue?.trim() ?? "";
     if (!id || !name || rows.some((row) => row.id === id)) continue;
     const listingType = map?.listingType?.stringValue;
-    const status = map?.status?.stringValue;
+    const status = (map?.status?.stringValue ?? "").trim().toLowerCase();
     const liveEmailSentAt = map?.liveEmailSentAt?.stringValue?.trim() || "";
     const tagValues = map?.tags?.arrayValue?.values ?? [];
     const tags = tagValues

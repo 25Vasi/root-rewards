@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
+
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
 import { LeaValleyHireRequestForm } from "@/components/marketplace/lea-valley-hire-request-form";
 import { ServiceTimeRequestForm } from "@/components/marketplace/service-time-request-form";
@@ -123,6 +125,8 @@ function ShopListingPageInner() {
     null
   );
   const [serverHires, setServerHires] = useState<SellerProduct[]>([]);
+  const [catalogReload, setCatalogReload] = useState(0);
+  useForegroundRefresh(() => setCatalogReload((n) => n + 1));
 
   useEffect(() => {
     let cancelled = false;
@@ -137,7 +141,7 @@ function ShopListingPageInner() {
     setReady(Boolean(local));
     void fetchPublicMarketplace()
       .then((durable) => {
-        if (cancelled) return;
+        if (cancelled || !durable.ok) return;
         const match = durable.shops.find(
           (row) =>
             row.slug === slug ||
@@ -177,7 +181,15 @@ function ShopListingPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, catalogReload]);
+
+  useEffect(() => {
+    const onSellers = () => setCatalogReload((n) => n + 1);
+    window.addEventListener("forest-buddies-sellers-updated", onSellers);
+    return () => {
+      window.removeEventListener("forest-buddies-sellers-updated", onSellers);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isLeaValleyShopSlug(slug)) {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { PRIVATE_NO_STORE_HEADERS } from "@/lib/fresh-fetch";
 import {
   publicProductsFromShops,
   publicShopsFromApplications,
@@ -11,8 +12,10 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
-const noStore = { "Cache-Control": "no-store" };
+const noStore = PRIVATE_NO_STORE_HEADERS;
 
 /**
  * Public marketplace catalog from durable shopApplications.

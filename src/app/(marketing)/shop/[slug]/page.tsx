@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
+
 import { MarketplaceBrandBadge } from "@/components/brand/brand-mark";
 import { ShopHero } from "@/components/shop/shop-hero";
 import { ShopProductCard } from "@/components/shop/shop-product-card";
@@ -204,6 +206,8 @@ function SellerShopPageInner() {
     null
   );
   const [serverHires, setServerHires] = useState<SellerProduct[]>([]);
+  const [catalogReload, setCatalogReload] = useState(0);
+  useForegroundRefresh(() => setCatalogReload((n) => n + 1));
 
   // Legacy email links used /shop/{slug}?listing={id}. Send them to the
   // dedicated product route — never auto-open a modal from the query string.
@@ -242,7 +246,7 @@ function SellerShopPageInner() {
       setReady(Boolean(next));
       void fetchPublicMarketplace()
         .then((durable) => {
-          if (cancelled) return;
+          if (cancelled || !durable.ok) return;
           const match = durable.shops.find(
             (shop) =>
               shop.slug === slug ||
@@ -323,7 +327,10 @@ function SellerShopPageInner() {
           : studioShopProfile();
     setShop(base);
     setReady(false);
-    fetch("/api/shop-applications", { cache: "no-store" })
+    fetch(`/api/shop-applications?_=${Date.now()}`, {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+    })
       .then((res) => (res.ok ? res.json() : { applications: [] }))
       .then((body: { applications?: AdminShopApplication[] }) => {
         if (cancelled) return;
@@ -341,7 +348,15 @@ function SellerShopPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, catalogReload]);
+
+  useEffect(() => {
+    const onSellers = () => setCatalogReload((n) => n + 1);
+    window.addEventListener("forest-buddies-sellers-updated", onSellers);
+    return () => {
+      window.removeEventListener("forest-buddies-sellers-updated", onSellers);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isLeaValleyShopSlug(slug)) {

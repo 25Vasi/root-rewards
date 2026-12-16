@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ReportProductButton } from "@/components/marketplace/ReportProductButton";
 import { MarketplaceProductDetail } from "@/components/marketplace/marketplace-product-detail";
@@ -64,21 +64,19 @@ import {
   passesMarketplaceEcoFilter,
 } from "@/lib/marketplace-search";
 import { findCatalogProductById } from "@/lib/marketplace-catalog";
-import {
-  LISTING_PLACEHOLDER_IMAGE,
-  preferListingImageUrl,
-} from "@/lib/listing-photo-validation";
 import { buildProductLiveListingUrl } from "@/lib/product-live-url";
-import { fetchPublicMarketplace } from "@/lib/public-marketplace";
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
+import {
+  fetchPublicMarketplace,
+  mergeCatalogProducts,
+  type PublicMarketplaceProduct,
+  type PublicMarketplaceShop,
+} from "@/lib/public-marketplace";
 import {
   ensureDemoShops,
   listApprovedSellerMarketplaceProducts,
 } from "@/lib/seller-storage";
 import type { CartItem, Product } from "@/types";
-
-function preferCatalogImage(a?: string, b?: string): string {
-  return preferListingImageUrl(a, b) || LISTING_PLACEHOLDER_IMAGE;
-}
 
 function withLeaValleyHires(catalog: Product[]): Promise<Product[]> {
   return Promise.race([
@@ -183,7 +181,19 @@ function formatResultsLabel(
   return `Showing ${rentals} rental${rentals === 1 ? "" : "s"}`;
 }
 
-export default function MarketplaceClient() {
+const EMPTY_PUBLIC: {
+  shops: PublicMarketplaceShop[];
+  products: PublicMarketplaceProduct[];
+} = { shops: [], products: [] };
+
+export default function MarketplaceClient({
+  initialPublic = EMPTY_PUBLIC,
+}: {
+  initialPublic?: {
+    shops: PublicMarketplaceShop[];
+    products: PublicMarketplaceProduct[];
+  };
+}) {
   return (
     <Suspense
       fallback={
@@ -192,12 +202,19 @@ export default function MarketplaceClient() {
         </div>
       }
     >
-      <MarketplaceClientInner />
+      <MarketplaceClientInner initialPublic={initialPublic} />
     </Suspense>
   );
 }
 
-function MarketplaceClientInner() {
+function MarketplaceClientInner({
+  initialPublic,
+}: {
+  initialPublic: {
+    shops: PublicMarketplaceShop[];
+    products: PublicMarketplaceProduct[];
+  };
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const qFromUrl = searchParams.get("q")?.trim() ?? "";
@@ -207,8 +224,15 @@ function MarketplaceClientInner() {
   );
   const { addToCart, cart } = useCart();
   const { t, lang } = useI18n(); // lang forces re-render on change
-  const [catalog, setCatalog] = useState<Product[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalog, setCatalog] = useState<Product[]>(
+    initialPublic.products ?? []
+  );
+  const [catalogLoading, setCatalogLoading] = useState(
+    (initialPublic.products?.length ?? 0) === 0
+  );
+  const initialPublicRef = useRef(initialPublic);
+  initialPublicRef.current = initialPublic;
+  const loadSeq = useRef(0);
   const [section, setSection] = useState<MarketSection>(
     sectionFromUrl ?? "all"
   );
@@ -245,95 +269,89 @@ function MarketplaceClientInner() {
     return () => clearTimeout(timer);
   }, [searchTerm]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    function loadLive() {
-      let sellerNow: Product[] = [];
-      try {
-        ensureDemoShops();
-        sellerNow = listApprovedSellerMarketplaceProducts();
-      } catch (err) {
-        console.warn("[marketplace] Seller catalogue load failed", err);
-      }
-
-      if (!cancelled && sellerNow.length > 0) {
-        setCatalog(sellerNow);
-        setCatalogLoading(false);
-        void withLeaValleyHires(sellerNow).then((next) => {
-          if (!cancelled) setCatalog(next);
-        });
-      }
-
-      void Promise.all([
-        listLiveMarketplaceProducts().catch((err) => {
-          console.warn("[marketplace] Live catalogue failed", err);
-          return [] as Product[];
-        }),
-        fetchPublicMarketplace(),
-      ])
-        .then(async ([live, durable]) => {
-          if (cancelled) return;
-          const durableProducts = durable.products as Product[];
-          const byId = new Map<string, Product>();
-          for (const row of sellerNow) byId.set(row.id, row);
-          for (const row of live) byId.set(row.id, row);
-          // Durable approved listings win for cross-visitor visibility,
-          // but keep a real uploaded image when the durable row still has a placeholder.
-          for (const row of durableProducts) {
-            const prev = byId.get(row.id);
-            byId.set(row.id, {
-              ...(prev ?? row),
-              ...row,
-              imageUrl: preferCatalogImage(row.imageUrl, prev?.imageUrl),
-              materials: row.materials || prev?.materials,
-              tags: row.tags?.length ? row.tags : prev?.tags,
-              shopName: row.shopName || prev?.shopName,
-              shopSlug: row.shopSlug || prev?.shopSlug,
-              description:
-                row.description?.trim() &&
-                row.description.trim() !== (row.shopName || "")
-                  ? row.description
-                  : prev?.description || row.description,
-              sustainabilityScore:
-                row.sustainabilityScore > 0
-                  ? row.sustainabilityScore
-                  : prev?.sustainabilityScore ?? row.sustainabilityScore,
-            });
-          }
-          const base =
-            byId.size > 0
-              ? Array.from(byId.values())
-              : durableProducts.length > 0
-                ? durableProducts
-                : live.length > 0
-                  ? live
-                  : sellerNow;
-          setCatalog(base);
-          const next = await withLeaValleyHires(base);
-          if (!cancelled) setCatalog(next);
-        })
-        .catch(async (err) => {
-          if (cancelled) return;
-          console.warn("[marketplace] Catalogue merge failed", err);
-          let fallback = sellerNow;
-          try {
-            const recovered = listApprovedSellerMarketplaceProducts();
-            fallback = recovered.length > 0 ? recovered : sellerNow;
-          } catch {
-            fallback = sellerNow;
-          }
-          setCatalog(fallback);
-          const next = await withLeaValleyHires(fallback);
-          if (!cancelled) setCatalog(next);
-        })
-        .finally(() => {
-          if (!cancelled) setCatalogLoading(false);
-        });
+  const loadLive = useCallback(() => {
+    const seq = ++loadSeq.current;
+    const stale = () => seq !== loadSeq.current;
+    let sellerNow: Product[] = [];
+    try {
+      ensureDemoShops();
+      sellerNow = listApprovedSellerMarketplaceProducts();
+    } catch (err) {
+      console.warn("[marketplace] Seller catalogue load failed", err);
     }
 
-    loadLive();
+    const seeded = (initialPublicRef.current?.products ?? []) as Product[];
+    // Keep the server snapshot in the list. Replacing it with this device's
+    // localStorage hides a shop that was approved on another phone.
+    const immediate = mergeCatalogProducts([sellerNow, seeded]);
+    if (!stale() && immediate.length > 0) {
+      setCatalog(immediate);
+      setCatalogLoading(false);
+    }
 
+    void Promise.all([
+      listLiveMarketplaceProducts().catch((err) => {
+        console.warn("[marketplace] Live catalogue failed", err);
+        return [] as Product[];
+      }),
+      fetchPublicMarketplace(),
+    ])
+      .then(async ([live, durable]) => {
+        if (stale()) return;
+        const durableProducts = (
+          durable.ok ? durable.products : seeded
+        ) as Product[];
+        const merged = mergeCatalogProducts([
+          sellerNow,
+          live,
+          durableProducts,
+        ]);
+        const base =
+          merged.length > 0
+            ? merged
+            : durableProducts.length > 0
+              ? durableProducts
+              : live.length > 0
+                ? live
+                : sellerNow;
+        setCatalog(base);
+        const next = await withLeaValleyHires(base);
+        if (!stale()) setCatalog(next);
+      })
+      .catch(async (err) => {
+        if (stale()) return;
+        console.warn("[marketplace] Catalogue merge failed", err);
+        let fallback = mergeCatalogProducts([sellerNow, seeded]);
+        try {
+          const recovered = listApprovedSellerMarketplaceProducts();
+          if (recovered.length > 0) {
+            fallback = mergeCatalogProducts([recovered, seeded]);
+          }
+        } catch {
+          fallback = mergeCatalogProducts([sellerNow, seeded]);
+        }
+        setCatalog(fallback);
+        const next = await withLeaValleyHires(fallback);
+        if (!stale()) setCatalog(next);
+      })
+      .finally(() => {
+        if (!stale()) setCatalogLoading(false);
+      });
+  }, []);
+
+  const initialCatalogKey = [
+    initialPublic.shops.map((shop) => shop.id).join(","),
+    initialPublic.products.map((product) => product.id).join(","),
+  ].join("#");
+
+  useEffect(() => {
+    loadLive();
+    return () => {
+      loadSeq.current += 1;
+    };
+  }, [loadLive, initialCatalogKey]);
+
+  useEffect(() => {
     const onCatalogUpdated = () => loadLive();
     const onStorage = (e: StorageEvent) => {
       if (
@@ -351,7 +369,6 @@ function MarketplaceClientInner() {
     window.addEventListener("forest-buddies-sellers-updated", onSellersUpdated);
 
     return () => {
-      cancelled = true;
       window.removeEventListener(CATALOG_UPDATED_EVENT, onCatalogUpdated);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(
@@ -359,7 +376,12 @@ function MarketplaceClientInner() {
         onSellersUpdated
       );
     };
-  }, []);
+  }, [loadLive]);
+
+  useForegroundRefresh(() => {
+    router.refresh();
+    loadLive();
+  });
 
   const pools = useMemo(() => poolsFromCatalog(catalog), [catalog]);
   const { PRODUCT_POOL, SERVICE_POOL, RENTAL_POOL, FULL_CATALOG_COUNT } = pools;
@@ -737,7 +759,7 @@ function MarketplaceClientInner() {
       {section === "all" && (
         <>
           <BuyLocalStrip />
-          <SellerShopsStrip />
+          <SellerShopsStrip initialShops={initialPublic.shops} />
 
           <SectionHeading
             title="All listings"
@@ -841,7 +863,7 @@ function MarketplaceClientInner() {
       {section === "products" && (
         <>
           <BuyLocalStrip />
-          <SellerShopsStrip />
+          <SellerShopsStrip initialShops={initialPublic.shops} />
 
           <SectionHeading
             title="Products"
