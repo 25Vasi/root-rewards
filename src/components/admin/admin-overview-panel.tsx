@@ -444,10 +444,10 @@ export function AdminOverviewPanel({
             </span>
             <div className="min-w-0">
               <p className="font-medium text-primary">
-                Visitor analytics coming soon
+                Visitor numbers — coming soon
               </p>
               <p className="mt-0.5 text-sm text-muted-foreground">
-                Site-wide visitors and page views are not tracked yet.
+                Basic analytics will be added after launch.
               </p>
             </div>
           </CardContent>

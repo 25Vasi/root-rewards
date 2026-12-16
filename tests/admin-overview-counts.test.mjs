@@ -124,7 +124,12 @@ describe("Admin Overview counts (real module)", () => {
     assert.doesNotMatch(overview, /loadAllSellers/);
     assert.match(overview, /countKnownAccounts\(shops, members\)/);
     assert.match(overview, /shopCounts\.total/);
-    assert.match(overview, /Visitor analytics coming soon/);
+    assert.match(overview, /Visitor numbers — coming soon/);
+    assert.match(
+      overview,
+      /Basic analytics will be added after launch\./
+    );
+    assert.doesNotMatch(overview, /Visitor analytics coming soon/);
     assert.match(overview, /emptyHeadline/);
 
     const sellers = readFileSync(
