@@ -66,6 +66,7 @@ import {
   PRODUCT_CATEGORIES,
   defaultCategoryFor,
   isApparelCategory,
+  isVehicleCategory,
   listingTypeLabel,
 } from "@/lib/listing-categories";
 import {
@@ -1165,6 +1166,8 @@ function SellerPageInner() {
       : undefined;
     const isProduct = form.listingType === "product";
     const apparelListing = isProduct && isApparelCategory(form.category);
+    const includeVehicleFitment =
+      isProduct && isVehicleCategory(form.category);
     const required = validateListingRequiredFields({
       listingType: form.listingType,
       name: form.name,
@@ -1259,10 +1262,10 @@ function SellerPageInner() {
       // so older URL-only listings keep working when sellers edit without re-upload.
       imageUrl: heroImage,
       gallery: galleryFromPhotos,
-      vehicleMake: typed.vehicleMake,
-      vehicleModel: typed.vehicleModel,
-      vehicleYear: typed.vehicleYear,
-      oemNote: typed.oemNote,
+      vehicleMake: includeVehicleFitment ? typed.vehicleMake : undefined,
+      vehicleModel: includeVehicleFitment ? typed.vehicleModel : undefined,
+      vehicleYear: includeVehicleFitment ? typed.vehicleYear : undefined,
+      oemNote: includeVehicleFitment ? typed.oemNote : undefined,
       status: "pending",
       views: 0,
       sales: 0,

@@ -17,7 +17,13 @@ import {
 } from "@/lib/amazon-affiliate";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import { getFirebaseFirestore } from "@/lib/firebase/firestore";
-import { DEFAULT_BOOKING_NOTE, isValidHttpUrl } from "@/lib/listing-categories";
+import {
+  DEFAULT_BOOKING_NOTE,
+  PRODUCT_CATEGORIES,
+  RENTAL_CATEGORIES,
+  SERVICE_CATEGORIES,
+  isValidHttpUrl,
+} from "@/lib/listing-categories";
 import { loadApprovedStudioShop, shopNameKey } from "@/lib/admin-seller-shops";
 import {
   approvedShopMarketplaceProducts,
@@ -230,32 +236,23 @@ function newCatalogDocId(listingType: ListingType): string {
   return `live-${listingType}-${Date.now()}-${rand}`;
 }
 
+/**
+ * Canonical catalog labels. Built from the shared category lists so a new
+ * product category only needs to be added in `listing-categories`.
+ */
+const KNOWN_CATALOG_CATEGORIES: readonly string[] = [
+  ...new Set<string>([
+    ...PRODUCT_CATEGORIES,
+    ...SERVICE_CATEGORIES,
+    ...RENTAL_CATEGORIES,
+  ]),
+];
+
 /** Map free-text / unknown categories to a sensible catalog label (never block save). */
 export function normalizeProductCategory(raw: string | undefined | null): string {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed) return "Home";
-  const known = [
-    "Accessories",
-    "Kitchen",
-    "Home",
-    "Apparel",
-    "Beauty",
-    "Stationery",
-  "Camping",
-  "Parts",
-  "Legal",
-  "Consulting",
-  "Workshops",
-  "Repair & Upcycling",
-  "Wellness",
-  "Garden & Outdoor",
-  "Home Services",
-  "Mobility",
-  "Tools",
-  "Events",
-  "Water Sports",
-];
-  const match = known.find(
+  const match = KNOWN_CATALOG_CATEGORIES.find(
     (c) => c.toLowerCase() === trimmed.toLowerCase()
   );
   if (match) return match;

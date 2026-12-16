@@ -5,7 +5,11 @@ import type {
   ServiceDeliveryMode,
 } from "@/types";
 
-/** Physical / digital goods sold on Forest Buddies */
+/**
+ * Physical / digital goods sold on Forest Buddies.
+ * The seller product listing dropdown (desktop and mobile) reads this list
+ * through `categoriesForListingType`. Add new product categories here only.
+ */
 export const PRODUCT_CATEGORIES = [
   "Accessories",
   "Kitchen",
@@ -15,6 +19,15 @@ export const PRODUCT_CATEGORIES = [
   "Stationery",
   "Camping",
   "Parts",
+  "Personal care / Bathroom",
+  "Kitchen & dining",
+  "Home & living",
+  "Clothing & accessories",
+  "Baby & kids",
+  "Outdoor & garden",
+  "Office & stationery",
+  "Health & wellness",
+  "Zero-waste essentials",
 ] as const;
 
 /**
