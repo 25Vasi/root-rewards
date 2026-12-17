@@ -266,6 +266,7 @@ export default function DonatePage() {
       saveLastDonation(selection, {
         source: "donate",
         userEmail: emailTrim || user?.email || null,
+        gifts: payload,
       });
       savePendingDonation({ ...pending, recorded: true });
       await new Promise((r) => window.setTimeout(r, 400));

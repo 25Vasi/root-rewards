@@ -160,6 +160,7 @@ function CheckoutSuccessInner() {
         saveLastDonation(pending.selection, {
           source: "checkout",
           userEmail: pending.email ?? null,
+          gifts: pending.gifts,
         });
         recordEcoPurchase({
           productName: pending.productName,
@@ -179,6 +180,7 @@ function CheckoutSuccessInner() {
         saveLastDonation(result.order.causeSelection as CauseSelection, {
           source: "checkout",
           userEmail: result.order.customerEmail ?? null,
+          gifts: parseCauseGifts(result.order.causeGifts),
         });
       }
 

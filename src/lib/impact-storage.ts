@@ -5,10 +5,12 @@
 
 import {
   CAUSES,
+  type CauseGiftAmounts,
   type CauseId,
   type CauseSelection,
   emptyCauseSelection,
   getCause,
+  giftTotal,
   selectionCo2,
   selectionCost,
   selectionTotalUnits,
@@ -335,6 +337,7 @@ export function saveLastDonation(
     source?: "donate" | "checkout";
     status?: "pending" | "recorded";
     userEmail?: string | null;
+    gifts?: CauseGiftAmounts | null;
   }
 ) {
   const donation: LastDonation = {
@@ -344,7 +347,8 @@ export function saveLastDonation(
     createdAt: new Date().toISOString(),
   };
   try {
-    if (selectionTotalUnits(selection) > 0) {
+    const hasGifts = opts?.gifts != null && giftTotal(opts.gifts) >= 1;
+    if (selectionTotalUnits(selection) > 0 || hasGifts) {
       localStorage.setItem(LAST_DONATION_KEY, JSON.stringify(donation));
       recordDonation(selection);
       recordAdminCauseContribution(selection, {
@@ -352,6 +356,7 @@ export function saveLastDonation(
         status: opts?.status ?? "recorded",
         createdAt: donation.createdAt,
         userEmail: opts?.userEmail ?? null,
+        gifts: opts?.gifts ?? null,
       });
     } else {
       localStorage.removeItem(LAST_DONATION_KEY);

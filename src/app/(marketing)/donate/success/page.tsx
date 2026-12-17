@@ -79,6 +79,7 @@ function DonateSuccessInner() {
           saveLastDonation(selection, {
             source: "donate",
             userEmail: pending?.email ?? null,
+            gifts,
           });
         }
         clearPendingDonation();
@@ -106,6 +107,7 @@ function DonateSuccessInner() {
             saveLastDonation(pending.selection, {
               source: "donate",
               userEmail: pending.email ?? null,
+              gifts: pending.gifts,
             });
           }
           clearPendingDonation();
@@ -180,6 +182,7 @@ function DonateSuccessInner() {
         saveLastDonation(selection, {
           source: "donate",
           userEmail: pending?.email ?? verified.customerEmail ?? null,
+          gifts,
         });
       }
       clearPendingDonation();

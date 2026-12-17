@@ -3,6 +3,7 @@
 import { Download, TreePine } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { useAdminCauseContributions } from "@/components/admin/use-admin-cause-contributions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,12 +14,6 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ADMIN_EXPORT_CURRENCY } from "@/lib/admin-csv";
-import {
-  loadAdminCauseContributions,
-  subscribeAdminCauses,
-  sumAdminCausesThisMonth,
-  type AdminCauseContribution,
-} from "@/lib/admin-causes-ledger";
 import { exportCausesCsv } from "@/lib/admin-export";
 import {
   illustrativeUnitNote,
@@ -31,25 +26,12 @@ type CausesSubView = "programmes" | "ledger";
 
 export function AdminCausesPanel() {
   const [subView, setSubView] = useState<CausesSubView>("programmes");
-  const [rows, setRows] = useState<AdminCauseContribution[]>([]);
-  const [monthTotal, setMonthTotal] = useState(0);
+  const { rows, monthTotal } = useAdminCauseContributions();
   const [exportNote, setExportNote] = useState<string | null>(null);
   const [programmes, setProgrammes] = useState(() => listCauseProgrammes());
 
   useEffect(() => {
-    const refreshLedger = () => {
-      setRows(loadAdminCauseContributions());
-      setMonthTotal(sumAdminCausesThisMonth());
-    };
-    refreshLedger();
-    const unsubLedger = subscribeAdminCauses(refreshLedger);
-    const unsubActive = subscribeCauseActive(() =>
-      setProgrammes(listCauseProgrammes())
-    );
-    return () => {
-      unsubLedger();
-      unsubActive();
-    };
+    return subscribeCauseActive(() => setProgrammes(listCauseProgrammes()));
   }, []);
 
   const monthLabel = useMemo(

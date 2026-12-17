@@ -55,4 +55,124 @@ describe("Admin cause totals", () => {
       [0, 0, 0, 0, 0]
     );
   });
+
+  it("reads gift pounds from cost, amountCents, or a £ string, and skips demo shop counters", () => {
+    const totals = lib.summarizeAdminCauseTotals([
+      {
+        causeId: "ocean",
+        units: 0,
+        cost: 16,
+        createdAt: "2026-12-17T10:00:00.000Z",
+      },
+      {
+        causeId: "education",
+        amountCents: 300,
+        createdAt: "2026-12-17T10:00:00.000Z",
+      },
+      {
+        causeId: "climate",
+        units: 3,
+        amount: "£9.00",
+        createdAt: "2026-12-17T10:00:00.000Z",
+      },
+      {
+        causeId: "animals",
+        units: 2,
+        amount: 0,
+        createdAt: "2026-12-17T10:00:00.000Z",
+      },
+      {
+        causeId: "trees",
+        unitsSupported: 120,
+        label: "Trees funded via sales",
+      },
+    ]);
+    assert.deepEqual(
+      totals.map((cause) => [cause.id, cause.units, cause.amount]),
+      [
+        ["trees", 0, 0],
+        ["ocean", 4, 16],
+        ["animals", 2, 12],
+        ["education", 1, 3],
+        ["climate", 3, 9],
+      ]
+    );
+  });
+
+  it("keeps older gifts in the all-time total and out of this month", () => {
+    const now = new Date("2026-12-17T12:00:00.000Z");
+    const rows = [
+      row("trees", 4, 20, "2020-01-01T00:00:00.000Z"),
+      row("ocean", 2, 10, "2026-12-17T09:00:00.000Z"),
+    ];
+    const totals = lib.summarizeAdminCauseTotals(rows);
+    assert.equal(totals.find((cause) => cause.id === "trees").units, 4);
+    assert.equal(totals.find((cause) => cause.id === "trees").amount, 20);
+    assert.equal(lib.sumCauseAmountsInMonth(rows, now), 10);
+    assert.equal(
+      lib.sumCauseAmountsInMonth(rows, new Date("2020-01-15T00:00:00.000Z")),
+      20
+    );
+  });
+
+  it("records the exact gift amount rather than units times the catalogue price", () => {
+    const previousWindow = globalThis.window;
+    const previousStorage = globalThis.localStorage;
+    const store = new Map();
+    globalThis.window = {
+      dispatchEvent() {},
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    globalThis.localStorage = {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => {
+        store.set(key, String(value));
+      },
+      removeItem: (key) => {
+        store.delete(key);
+      },
+    };
+    try {
+      const selection = {
+        trees: 0,
+        ocean: 0,
+        animals: 1,
+        education: 0,
+        climate: 0,
+      };
+      const gifts = {
+        trees: 0,
+        ocean: 0,
+        animals: 5,
+        education: 0,
+        climate: 0,
+      };
+      const created = lib.recordAdminCauseContribution(selection, {
+        source: "donate",
+        gifts,
+        createdAt: "2026-12-17T12:00:00.000Z",
+      });
+      assert.equal(created.length, 1);
+      assert.equal(created[0].causeId, "animals");
+      assert.equal(created[0].units, 1);
+      assert.equal(created[0].amount, 5);
+
+      const priced = lib.recordAdminCauseContribution(
+        { trees: 2, ocean: 0, animals: 0, education: 0, climate: 0 },
+        { source: "checkout", createdAt: "2026-12-17T12:00:00.000Z" }
+      );
+      assert.equal(priced[0].amount, 10);
+      assert.deepEqual(
+        lib.recordAdminCauseContribution(
+          { trees: 0, ocean: 0, animals: 0, education: 0, climate: 0 },
+          { source: "checkout" }
+        ),
+        []
+      );
+    } finally {
+      globalThis.window = previousWindow;
+      globalThis.localStorage = previousStorage;
+    }
+  });
 });
