@@ -246,7 +246,8 @@ export default function AdminDashboard() {
       tab === "members" ||
       tab === "reports" ||
       tab === "causes" ||
-      tab === "moderation"
+      tab === "moderation" ||
+      tab === "products"
     ) {
       setTab(tab);
     }
