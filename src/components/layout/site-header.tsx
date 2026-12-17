@@ -2,12 +2,12 @@
 
 import { Leaf, Menu, MessageCircle, ShoppingCart } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useId, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { BrandMark } from "@/components/brand/brand-mark";
 import { AccountMenu } from "@/components/layout/account-menu";
-import { MainNav } from "@/components/layout/main-nav";
+import { MainNav, mobileMenuLinkProps } from "@/components/layout/main-nav";
 import { DashboardSignOut } from "@/components/dashboard/sign-out-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +32,8 @@ import { openSupportChat } from "@/lib/support-agent";
 import { VoiceNavControl } from "@/components/voice/voice-nav-control";
 
 const TAP = "min-h-11 min-w-11";
+/** If the sheet never reports its close animation, still route. */
+const MENU_NAV_FALLBACK_MS = 500;
 
 function LanguageSelect({
   id,
@@ -109,7 +111,10 @@ export function SiteHeader() {
   const { user } = useAuth();
   const { totalItems } = useCart();
   const pathname = usePathname();
+  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const pendingHref = useRef<string | null>(null);
+  const navFallback = useRef<number | null>(null);
   const menuTitleId = useId();
   const menuDescId = useId();
   const loginHref = buildLoginHref(pathname);
@@ -117,7 +122,75 @@ export function SiteHeader() {
   // return path when the user is already on a destination worth restoring.
   const registerHref = buildRegisterHref(pathname);
 
-  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const clearNavFallback = useCallback(() => {
+    if (navFallback.current == null) return;
+    window.clearTimeout(navFallback.current);
+    navFallback.current = null;
+  }, []);
+
+  useEffect(() => clearNavFallback, [clearNavFallback]);
+
+  const closeMenu = useCallback(
+    (href?: string) => {
+      if (typeof href !== "string") {
+        pendingHref.current = null;
+        clearNavFallback();
+        setMenuOpen(false);
+        return;
+      }
+
+      const path = href.split(/[?#]/)[0] || "/";
+      if (path === pathname) {
+        pendingHref.current = null;
+        clearNavFallback();
+        setMenuOpen(false);
+        return;
+      }
+
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        pendingHref.current = null;
+        clearNavFallback();
+        setMenuOpen(false);
+        router.push(href);
+        return;
+      }
+
+      pendingHref.current = href;
+      clearNavFallback();
+      navFallback.current = window.setTimeout(() => {
+        navFallback.current = null;
+        const next = pendingHref.current;
+        if (!next) return;
+        pendingHref.current = null;
+        router.push(next);
+      }, MENU_NAV_FALLBACK_MS);
+      setMenuOpen(false);
+    },
+    [clearNavFallback, pathname, router]
+  );
+
+  const onMenuOpenChange = useCallback(
+    (open: boolean) => {
+      setMenuOpen(open);
+      if (open) {
+        pendingHref.current = null;
+        clearNavFallback();
+      }
+    },
+    [clearNavFallback]
+  );
+
+  const onMenuOpenChangeComplete = useCallback(
+    (open: boolean) => {
+      if (open) return;
+      const href = pendingHref.current;
+      if (!href) return;
+      pendingHref.current = null;
+      clearNavFallback();
+      router.push(href);
+    },
+    [clearNavFallback, router]
+  );
 
   useEffect(() => {
     setMenuOpen(false);
@@ -259,7 +332,11 @@ export function SiteHeader() {
             </Button>
           )}
 
-          <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+          <Sheet
+            open={menuOpen}
+            onOpenChange={onMenuOpenChange}
+            onOpenChangeComplete={onMenuOpenChangeComplete}
+          >
             <SheetTrigger
               className={cn(
                 "inline-flex shrink-0 items-center justify-center rounded-xl border border-border bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -300,7 +377,10 @@ export function SiteHeader() {
                     <Button
                       nativeButton={false}
                       render={
-                        <Link href={loginHref} onClick={closeMenu} />
+                        <Link
+                          href={loginHref}
+                          {...mobileMenuLinkProps(loginHref, closeMenu)}
+                        />
                       }
                       variant="outline"
                       className="min-h-11 w-full overflow-visible whitespace-nowrap"
@@ -310,7 +390,10 @@ export function SiteHeader() {
                     <Button
                       nativeButton={false}
                       render={
-                        <Link href={registerHref} onClick={closeMenu} />
+                        <Link
+                          href={registerHref}
+                          {...mobileMenuLinkProps(registerHref, closeMenu)}
+                        />
                       }
                       className="min-h-11 w-full overflow-visible whitespace-nowrap"
                     >
@@ -360,7 +443,10 @@ export function SiteHeader() {
                         render={
                           <Link
                             href="/dashboard/settings"
-                            onClick={closeMenu}
+                            {...mobileMenuLinkProps(
+                              "/dashboard/settings",
+                              closeMenu
+                            )}
                           />
                         }
                         variant="outline"

@@ -58,8 +58,18 @@ describe("mobile main nav", () => {
   });
 
   it("invokes onNavigate on sheet links (including same-route)", () => {
-    assert.match(navSource, /onClick=\{\(\) => onNavigate\?\.\(\)\}/);
+    assert.match(navSource, /mobileMenuLinkProps\(item\.href, onNavigate\)/);
+    assert.match(navSource, /onMenuNavigate\(href\)/);
+    assert.match(navSource, /event\.preventDefault\(\)/);
     assert.match(navSource, /aria-current=\{active \? "page" : undefined\}/);
+    assert.match(navSource, /CurrentPageMark/);
+    assert.match(navSource, /mostSpecificActiveHref/);
+  });
+
+  it("tightens vertical spacing in the longer sheet sections", () => {
+    assert.match(navSource, /flex flex-col gap-0\.5/);
+    assert.match(navSource, /flex flex-col gap-3/);
+    assert.match(navSource, /min-h-12/);
   });
 });
 
@@ -68,6 +78,9 @@ describe("site header sheet", () => {
     assert.match(headerSource, /signedIn=\{Boolean\(user\)\}/);
     assert.match(headerSource, /cartCount=\{totalItems\}/);
     assert.match(headerSource, /onNavigate=\{closeMenu\}/);
+    assert.match(headerSource, /mobileMenuLinkProps/);
+    assert.match(headerSource, /onOpenChangeComplete=\{onMenuOpenChangeComplete\}/);
+    assert.match(headerSource, /router\.push\(href\)/);
     assert.match(headerSource, /aria-expanded=\{menuOpen\}/);
     assert.match(headerSource, /setMenuOpen\(false\)/);
   });

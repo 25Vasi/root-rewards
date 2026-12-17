@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Check,
   ChefHat,
   ChevronDown,
   HeartHandshake,
@@ -21,6 +22,7 @@ import {
   useId,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 
@@ -152,6 +154,46 @@ const desktopOverflowItems: NavItem[] = [
 function isActivePath(pathname: string, href: string) {
   if (href === "/") return pathname === "/";
   return pathname.startsWith(href);
+}
+
+/** One current row in the sheet when several hrefs share a prefix. */
+function mostSpecificActiveHref(pathname: string, hrefs: readonly string[]) {
+  let best: string | null = null;
+  for (const href of hrefs) {
+    if (!isActivePath(pathname, href)) continue;
+    if (best == null || href.length > best.length) best = href;
+  }
+  return best;
+}
+
+function isPlainLeftClick(event: ReactMouseEvent<HTMLAnchorElement>) {
+  if (event.defaultPrevented || event.button !== 0) return false;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return false;
+  }
+  const target = event.currentTarget.getAttribute("target");
+  return !target || target === "_self";
+}
+
+/**
+ * Close the sheet first. `onNavigate` on Link cancels the immediate route
+ * change so the drawer can finish sliding shut (including same-page taps).
+ * Modified clicks keep the browser default (new tab) and do not close.
+ */
+export function mobileMenuLinkProps(
+  href: string,
+  onMenuNavigate?: (href: string) => void
+) {
+  return {
+    onClick(event: ReactMouseEvent<HTMLAnchorElement>) {
+      if (!isPlainLeftClick(event) || !onMenuNavigate) return;
+      onMenuNavigate(href);
+    },
+    onNavigate(event: { preventDefault: () => void }) {
+      if (!onMenuNavigate) return;
+      event.preventDefault();
+    },
+  };
 }
 
 function NavLink({
@@ -298,71 +340,79 @@ function NavGroup({
     <section
       aria-label={label}
       className={cn(
-        "rounded-2xl p-2",
+        "rounded-2xl px-1.5 py-1",
         tone === "leafy"
           ? "bg-emerald-50/90 ring-1 ring-emerald-800/15"
           : "bg-white/80 ring-1 ring-emerald-950/10"
       )}
     >
       <SectionLabel>{label}</SectionLabel>
-      <ul className="mt-1.5 flex flex-col gap-1">{children}</ul>
+      <ul className="mt-1 flex flex-col gap-0.5">{children}</ul>
     </section>
+  );
+}
+
+function CurrentPageMark() {
+  return (
+    <span className="shrink-0 rounded-full bg-cream px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-emerald-950 uppercase">
+      Current
+    </span>
   );
 }
 
 function SheetLink({
   item,
-  pathname,
+  active,
   onNavigate,
   emphasize = false,
   badge,
 }: {
   item: NavItem;
-  pathname: string;
-  onNavigate?: () => void;
+  active: boolean;
+  onNavigate?: (href: string) => void;
   emphasize?: boolean;
   badge?: string;
 }) {
-  const active = isActivePath(pathname, item.href);
   const Icon = item.icon;
 
   return (
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
-      onClick={() => onNavigate?.()}
+      {...mobileMenuLinkProps(item.href, onNavigate)}
       className={cn(
-        "flex min-h-12 w-full touch-manipulation items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        emphasize
-          ? active
-            ? "border border-emerald-700/40 bg-emerald-800 text-cream shadow-sm"
-            : "border border-emerald-200/80 bg-white text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50"
-          : active
-            ? "bg-emerald-800/10 text-emerald-950"
-            : "text-foreground/90 hover:bg-emerald-50/80 hover:text-emerald-950"
+        "flex min-h-12 w-full touch-manipulation items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-sm font-medium transition-colors active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        active
+          ? "border-emerald-950/25 bg-emerald-800 text-cream shadow-sm"
+          : emphasize
+            ? "border-emerald-200/80 bg-white text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50"
+            : "border-transparent text-foreground/90 hover:bg-emerald-50/80 hover:text-emerald-950"
       )}
     >
       {Icon ? (
         <span
           className={cn(
-            "flex size-9 shrink-0 items-center justify-center rounded-lg",
-            emphasize
-              ? active
-                ? "bg-cream/15 text-cream"
-                : "bg-emerald-800/90 text-cream"
-              : "text-emerald-800"
+            "flex size-8 shrink-0 items-center justify-center rounded-lg",
+            active
+              ? "bg-cream/15 text-cream"
+              : emphasize
+                ? "bg-emerald-800/90 text-cream"
+                : "text-emerald-800"
           )}
         >
           <Icon className="size-4" aria-hidden />
         </span>
       ) : null}
       <span className="min-w-0 flex-1 text-left">
-        <span className="block leading-tight">{item.label}</span>
+        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span className="leading-tight">{item.label}</span>
+          {active ? <CurrentPageMark /> : null}
+        </span>
         {item.description ? (
           <span
             className={cn(
-              "mt-0.5 block text-xs font-normal leading-snug",
-              emphasize && active ? "text-cream/80" : "text-emerald-900/65"
+              "mt-px block text-xs font-normal leading-tight",
+              active ? "text-cream/85" : "text-emerald-900/65"
             )}
           >
             {item.description}
@@ -373,7 +423,7 @@ function SheetLink({
         <span
           className={cn(
             "rounded-full px-2 py-0.5 text-[11px] font-semibold",
-            emphasize && active
+            active
               ? "bg-cream/20 text-cream"
               : "bg-primary text-primary-foreground"
           )}
@@ -397,8 +447,8 @@ export function MainNav({
   variant?: "full" | "primary";
   signedIn?: boolean;
   cartCount?: number;
-  /** Close the mobile sheet (including same-route taps). */
-  onNavigate?: () => void;
+  /** Close the mobile sheet, then route after the close transition. */
+  onNavigate?: (href: string) => void;
 }) {
   const pathname = usePathname();
 
@@ -431,9 +481,20 @@ export function MainNav({
     ? primaryNavItems
     : primaryNavItems.filter((item) => item.href !== "/dashboard");
 
+  const currentHref = mostSpecificActiveHref(
+    pathname,
+    [
+      ...primaryItems,
+      ...(signedIn ? accountNavItems : []),
+      ...LEAFY_NAV_ITEMS,
+      ...exploreNavItems,
+      ...supportNavItems,
+    ].map((item) => item.href)
+  );
+
   return (
     <nav
-      className={cn("flex flex-col gap-4", className)}
+      className={cn("flex flex-col gap-3", className)}
       aria-label="Main menu"
     >
       <NavGroup label="Primary">
@@ -441,7 +502,7 @@ export function MainNav({
           <li key={item.href}>
             <SheetLink
               item={item}
-              pathname={pathname}
+              active={item.href === currentHref}
               onNavigate={onNavigate}
               emphasize
               badge={
@@ -462,7 +523,7 @@ export function MainNav({
             <li key={item.href}>
               <SheetLink
                 item={item}
-                pathname={pathname}
+                active={item.href === currentHref}
                 onNavigate={onNavigate}
               />
             </li>
@@ -475,7 +536,7 @@ export function MainNav({
           <li key={item.href}>
             <SheetLink
               item={item}
-              pathname={pathname}
+              active={item.href === currentHref}
               onNavigate={onNavigate}
               emphasize
             />
@@ -490,21 +551,24 @@ export function MainNav({
         <SectionLabel>Explore</SectionLabel>
         <ul className="mt-1.5 grid grid-cols-2 gap-1.5">
           {exploreNavItems.map((item) => {
-            const active = isActivePath(pathname, item.href);
+            const active = item.href === currentHref;
             return (
               <li key={item.href}>
                 <Link
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  onClick={() => onNavigate?.()}
+                  {...mobileMenuLinkProps(item.href, onNavigate)}
                   className={cn(
-                    "flex min-h-12 touch-manipulation items-center rounded-xl px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex min-h-12 touch-manipulation items-center justify-between gap-1 rounded-xl px-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "bg-emerald-800 text-cream"
                       : "text-emerald-950 hover:bg-emerald-50"
                   )}
                 >
-                  {item.label}
+                  <span className="min-w-0">{item.label}</span>
+                  {active ? (
+                    <Check className="size-3 shrink-0 text-cream" aria-hidden />
+                  ) : null}
                 </Link>
               </li>
             );
@@ -517,7 +581,7 @@ export function MainNav({
           <li key={item.href}>
             <SheetLink
               item={item}
-              pathname={pathname}
+              active={item.href === currentHref}
               onNavigate={onNavigate}
             />
           </li>
