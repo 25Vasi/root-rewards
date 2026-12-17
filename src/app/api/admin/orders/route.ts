@@ -26,11 +26,16 @@ export async function GET(request: Request) {
   }
 
   try {
-    const result = await listAdminOrders();
+    // Overview reads `orders` (paid / fulfilled). scope=all adds open and
+    // expired checkouts in `inactive` for the Orders page filters.
+    const includeInactive =
+      new URL(request.url).searchParams.get("scope") === "all";
+    const result = await listAdminOrders({ includeInactive });
     return NextResponse.json({
       mode: result.mode,
       keyMode: result.keyMode,
       orders: result.orders,
+      inactive: result.inactive,
       count: result.orders.length,
     });
   } catch (err) {
