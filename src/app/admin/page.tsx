@@ -48,8 +48,10 @@ import { AdminOverviewPanel } from "@/components/admin/admin-overview-panel";
 import { AdminModerationPanel } from "@/components/admin/admin-moderation-panel";
 import { AdminReportsPanel } from "@/components/admin/admin-reports-panel";
 import { AdminSellersPanel } from "@/components/admin/admin-sellers-panel";
+import { AdminUsersPanel } from "@/components/admin/admin-users-panel";
 import { useAdminPendingQueue } from "@/components/admin/use-admin-pending-queue";
 import { isAdminUser } from "@/lib/admin";
+import type { AdminDirectoryUser } from "@/lib/admin-user-filters";
 import {
   parseAdminSellersView,
   type AdminSellersView,
@@ -119,16 +121,6 @@ interface AdminOrder {
   trees: number;
 }
 
-interface AdminUser {
-  id: string;
-  name: string;
-  email: string;
-  role: "customer" | "affiliate" | "admin";
-  joined: string;
-  orders: number;
-  treesPlanted: number;
-}
-
 const CATEGORIES = [
   "Accessories",
   "Kitchen",
@@ -140,7 +132,7 @@ const CATEGORIES = [
 ];
 
 const INITIAL_ORDERS: AdminOrder[] = [];
-const INITIAL_USERS: AdminUser[] = [
+const INITIAL_USERS: AdminDirectoryUser[] = [
   {
     id: "u1",
     name: "Maya Chen",
@@ -149,6 +141,7 @@ const INITIAL_USERS: AdminUser[] = [
     joined: "Mar 2026",
     orders: 12,
     treesPlanted: 28,
+    status: "active",
   },
   {
     id: "u2",
@@ -158,6 +151,7 @@ const INITIAL_USERS: AdminUser[] = [
     joined: "Apr 2026",
     orders: 5,
     treesPlanted: 8,
+    status: "active",
   },
   {
     id: "u3",
@@ -167,6 +161,7 @@ const INITIAL_USERS: AdminUser[] = [
     joined: "Jan 2026",
     orders: 21,
     treesPlanted: 64,
+    status: "active",
   },
   {
     id: "u4",
@@ -176,6 +171,7 @@ const INITIAL_USERS: AdminUser[] = [
     joined: "May 2026",
     orders: 3,
     treesPlanted: 4,
+    status: "suspended",
   },
   {
     id: "u5",
@@ -185,6 +181,7 @@ const INITIAL_USERS: AdminUser[] = [
     joined: "Feb 2026",
     orders: 9,
     treesPlanted: 17,
+    status: "active",
   },
 ];
 
@@ -238,7 +235,7 @@ export default function AdminDashboard() {
   );
   const [productSaving, setProductSaving] = useState(false);
   const [orders] = useState<AdminOrder[]>(INITIAL_ORDERS);
-  const [users] = useState<AdminUser[]>(INITIAL_USERS);
+  const [users] = useState<AdminDirectoryUser[]>(INITIAL_USERS);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyProductForm);
@@ -358,7 +355,6 @@ export default function AdminDashboard() {
       avgOrderValue,
       lowStock,
       co2OffsetKg,
-      affiliates: users.filter((u) => u.role === "affiliate").length,
     };
   }, [orders, products, users]);
 
@@ -1744,79 +1740,7 @@ export default function AdminDashboard() {
 
         {tab === "orders" && <AdminOrdersPanel />}
 
-        {tab === "users" && (
-          <div className="space-y-6">
-            <div>
-              <h2 className="font-heading text-2xl font-semibold text-primary">
-                User management
-              </h2>
-              <p className="mt-1 text-muted-foreground">
-                Overview of customers and affiliates (mock data).
-              </p>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-3">
-              <StatCard
-                icon={Users}
-                label="Total users"
-                value={String(users.length)}
-                hint="Demo roster"
-              />
-              <StatCard
-                icon={TrendingUp}
-                label="Affiliates"
-                value={String(stats.affiliates)}
-                hint="Earning commissions"
-              />
-              <StatCard
-                icon={TreePine}
-                label="User tree total"
-                value={String(
-                  users.reduce((sum, u) => sum + u.treesPlanted, 0)
-                )}
-                hint="From checkout donations"
-                accent
-              />
-            </div>
-
-            <Card>
-              <CardContent className="divide-y p-0">
-                {users.map((u) => (
-                  <div
-                    key={u.id}
-                    className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <div className="font-medium">{u.name}</div>
-                      <div className="text-sm text-muted-foreground">
-                        {u.email}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 text-sm">
-                      <Badge
-                        className={
-                          u.role === "affiliate"
-                            ? "bg-gold/20 text-primary"
-                            : u.role === "admin"
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted text-foreground"
-                        }
-                      >
-                        {u.role}
-                      </Badge>
-                      <span className="text-muted-foreground">
-                        Joined {u.joined}
-                      </span>
-                      <span className="tabular-nums">
-                        {u.orders} orders · {u.treesPlanted} trees
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          </div>
-        )}
+        {tab === "users" && <AdminUsersPanel users={users} />}
 
         {tab === "trees" && (
           <div className="space-y-6">
