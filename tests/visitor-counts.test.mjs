@@ -201,8 +201,10 @@ describe("visitor counts", () => {
     assert.equal(summary.last7Days, 2);
     assert.equal(summary.timeZone, "Europe/London");
     assert.equal(summary.storage, "file");
-    assert.match(summary.note, /Basic counts/);
-    assert.match(summary.note, /Not full analytics/);
+    assert.equal(
+      summary.note,
+      "Basic counts only — full analytics later."
+    );
     assert.equal(JSON.stringify(summary).includes("@"), false);
 
     const method = await visitorsRoute.GET();

@@ -1,0 +1,226 @@
+/**
+ * Render Admin Overview: visitor numbers, pending links, recent activity.
+ * Run: npx mocha tests/admin-overview-panel.test.mjs --timeout 20000
+ */
+
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { createRequire } from "node:module";
+
+register(new URL("./helpers/admin-overview-render-hooks.mjs", import.meta.url));
+
+const require = createRequire(import.meta.url);
+const { JSDOM } = require("jsdom");
+const dom = new JSDOM("<!DOCTYPE html><html><body></body></html>", {
+  url: "http://localhost/",
+  pretendToBeVisual: true,
+});
+const { window } = dom;
+globalThis.window = window;
+globalThis.document = window.document;
+globalThis.HTMLElement = window.HTMLElement;
+globalThis.Node = window.Node;
+globalThis.DocumentFragment = window.DocumentFragment;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.localStorage = window.localStorage;
+globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
+globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+window.matchMedia =
+  window.matchMedia ||
+  function matchMedia() {
+    return {
+      matches: false,
+      media: "",
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return false;
+      },
+    };
+  };
+
+let visitorsMode = "ok";
+globalThis.fetch = async (url) => {
+  const path = String(url);
+  if (path.includes("/api/admin/visitors")) {
+    if (visitorsMode === "fail") {
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({ error: "Could not load visitor counts." }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ today: 0, last7Days: 7 }),
+    };
+  }
+  if (path.includes("/api/admin/signups")) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        signups: [
+          {
+            id: "u1",
+            label: "Ada Forest",
+            at: "2026-12-17T12:00:00.000Z",
+          },
+        ],
+      }),
+    };
+  }
+  return { ok: false, status: 404, json: async () => ({}) };
+};
+
+const React = require("react");
+const { cleanup, fireEvent, render, screen, waitFor } = require(
+  "@testing-library/react"
+);
+const { AdminOverviewPanel } = await import(
+  "../src/components/admin/admin-overview-panel.tsx"
+);
+
+const shop = {
+  uid: "bramble",
+  shopName: "Bramble",
+  email: "bramble@example.com",
+  status: "pending",
+  appliedAt: "2026-12-16T09:00:00.000Z",
+  products: [
+    {
+      id: "soap",
+      name: "Soap",
+      status: "pending",
+      createdAt: "2026-12-15T09:00:00.000Z",
+    },
+  ],
+};
+
+const pending = {
+  ready: true,
+  shops: [shop],
+  shopCounts: { total: 1, pending: 1, approved: 0, paused: 0, demo: 0 },
+  queue: {
+    shops: [shop],
+    products: [{ seller: shop, product: shop.products[0] }],
+  },
+  summary: {
+    applications: 1,
+    applicationsHeadline: "1 seller application waiting for approval",
+    listings: {
+      total: 1,
+      products: 1,
+      services: 0,
+      headline: "1 listing waiting for approval",
+      emptyHeadline: "All caught up — no listings waiting for approval",
+    },
+    total: 2,
+    emptyHeadline:
+      "All caught up — no seller applications or listings waiting for approval",
+  },
+};
+
+function tileValue(root, label) {
+  const labelNode = [...root.querySelectorAll("p")].find(
+    (node) => node.textContent === label
+  );
+  assert.ok(labelNode, label);
+  const value = [...labelNode.parentElement.querySelectorAll("p")].find((node) =>
+    node.className.includes("text-2xl")
+  );
+  assert.ok(value, `${label} value`);
+  return value.textContent;
+}
+
+async function renderOverview() {
+  const calls = [];
+  const view = render(
+    React.createElement(AdminOverviewPanel, {
+      pending,
+      onNavigate: (...args) => {
+        calls.push(args);
+      },
+    })
+  );
+  await waitFor(() => {
+    const root = document.querySelector(
+      '[aria-labelledby="admin-overview-analytics"]'
+    );
+    assert.notEqual(tileValue(root, "Today's visitors"), "…");
+  });
+  return { calls, ...view };
+}
+
+describe("Admin overview panel", () => {
+  afterEach(() => {
+    cleanup();
+    visitorsMode = "ok";
+  });
+
+  it("shows today and last 7 days, including zero, and not the coming soon card", async () => {
+    await renderOverview();
+    const visitors = () =>
+      document.querySelector('[aria-labelledby="admin-overview-analytics"]');
+    await waitFor(() => {
+      assert.equal(tileValue(visitors(), "Last 7 days visitors"), "7");
+    });
+    assert.equal(tileValue(visitors(), "Today's visitors"), "0");
+    assert.match(
+      visitors().textContent,
+      /Basic counts only — full analytics later\./
+    );
+    assert.doesNotMatch(document.body.textContent, /coming soon/i);
+    assert.doesNotMatch(visitors().textContent, /Could not load/);
+  });
+
+  it("links pending seller applications and pending products, including a zero-free count", async () => {
+    await renderOverview();
+    const applications = screen.getByRole("link", {
+      name: /Pending seller applications/i,
+    });
+    const products = screen.getByRole("link", {
+      name: /Pending products/i,
+    });
+    assert.equal(applications.getAttribute("href"), "/admin?tab=sellers&view=shops");
+    assert.equal(
+      products.getAttribute("href"),
+      "/admin?tab=sellers&view=listings"
+    );
+    assert.match(applications.textContent, /1/);
+    assert.match(products.textContent, /1/);
+  });
+
+  it("opens the sellers tab in the admin shell when a pending count is clicked", async () => {
+    const { calls } = await renderOverview();
+    fireEvent.click(
+      screen.getByRole("link", { name: /Pending products/i })
+    );
+    assert.deepEqual(calls[0], ["sellers", null, "listings"]);
+  });
+
+  it("lists the latest sign-up, application, and product", async () => {
+    const { calls } = await renderOverview();
+    await waitFor(() => {
+      assert.ok(screen.getByText("New sign-up · Ada Forest"));
+    });
+    assert.ok(screen.getByRole("link", { name: /Seller application · Bramble/ }));
+    fireEvent.click(screen.getByRole("link", { name: /New product · Soap/ }));
+    assert.deepEqual(calls.at(-1), ["sellers", "bramble", "listings"]);
+  });
+
+  it("shows 0 when the visitor request fails instead of a placeholder", async () => {
+    visitorsMode = "fail";
+    await renderOverview();
+    const visitors = () =>
+      document.querySelector('[aria-labelledby="admin-overview-analytics"]');
+    await waitFor(() => {
+      assert.match(visitors().textContent, /Could not load/);
+      assert.equal(tileValue(visitors(), "Today's visitors"), "0");
+      assert.equal(tileValue(visitors(), "Last 7 days visitors"), "0");
+    });
+    assert.doesNotMatch(document.body.textContent, /coming soon/i);
+  });
+});
