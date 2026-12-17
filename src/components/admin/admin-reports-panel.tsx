@@ -2,7 +2,12 @@
 
 import { ExternalLink, Flag } from "lucide-react";
 import Link from "next/link";
+import { useMemo, useState } from "react";
 
+import {
+  AdminFilterChips,
+  AdminStatusBadge,
+} from "@/components/admin/admin-status-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,19 +19,67 @@ import {
 } from "@/components/ui/card";
 import { useModeration } from "@/contexts/moderation-context";
 import {
+  adminReportBadge,
+  matchesAdminReportSearch,
+  matchesAdminReportStatus,
+  type AdminReportStatusFilter,
+} from "@/lib/admin-inbox-filters";
+import { cn } from "@/lib/utils";
+import {
   REPORT_REASON_LABELS,
   REPORT_STATUS_LABELS,
   formatReportReporter,
+  type ProductReport,
   type ReportStatus,
 } from "@/types/moderation";
-import { cn } from "@/lib/utils";
 
 const STATUS_OPTIONS: ReportStatus[] = ["new", "reviewed", "resolved"];
 
-function statusBadgeClass(status: ReportStatus) {
-  if (status === "new") return "bg-amber-100 text-amber-950";
-  if (status === "reviewed") return "bg-sky-100 text-sky-950";
-  return "bg-emerald-100 text-emerald-950";
+function reportEdge(status: ReportStatus): string {
+  if (status === "new") return "border-l-amber-400";
+  if (status === "reviewed") return "border-l-sky-400";
+  return "border-l-emerald-600";
+}
+
+function reportTint(status: ReportStatus): string {
+  return status === "new" ? "bg-amber-50/40" : "";
+}
+
+function ReportBody({ report }: { report: ProductReport }) {
+  const badge = adminReportBadge(report.status);
+  const details = report.note.trim();
+  return (
+    <div className="min-w-0 flex-1 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="break-words text-base font-semibold text-primary">
+          {report.productName}
+        </span>
+        <AdminStatusBadge label={badge.label} tone={badge.tone} />
+      </div>
+      <Badge
+        variant="outline"
+        className="h-auto max-w-full shrink overflow-visible whitespace-normal py-1 text-left leading-snug"
+      >
+        {REPORT_REASON_LABELS[report.reason]}
+      </Badge>
+      {details ? (
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+          {details}
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">No details provided.</p>
+      )}
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {new Date(report.createdAt).toLocaleString()}
+        {" · "}
+        {formatReportReporter(report)}
+        {report.shopName ? ` · ${report.shopName}` : ""}
+      </p>
+      <p className="break-all font-mono text-[11px] text-muted-foreground">
+        {report.productId}
+      </p>
+    </div>
+  );
 }
 
 /**
@@ -40,6 +93,44 @@ export function AdminReportsPanel({
   showHeader?: boolean;
 }) {
   const { reports, setReportStatus, openReports } = useModeration();
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] =
+    useState<AdminReportStatusFilter>("all");
+
+  const searched = useMemo(
+    () => reports.filter((report) => matchesAdminReportSearch(report, query)),
+    [reports, query]
+  );
+
+  const counts = useMemo(() => {
+    const next = { all: searched.length, new: 0, reviewed: 0, resolved: 0 };
+    for (const report of searched) next[report.status] += 1;
+    return next;
+  }, [searched]);
+
+  const visible = searched.filter((report) =>
+    matchesAdminReportStatus(report.status, statusFilter)
+  );
+
+  const filterOptions: {
+    value: AdminReportStatusFilter;
+    label: string;
+    count: number;
+  }[] = [
+    { value: "all", label: "All", count: counts.all },
+    { value: "new", label: "New", count: counts.new },
+    { value: "reviewed", label: "Reviewed", count: counts.reviewed },
+    { value: "resolved", label: "Resolved", count: counts.resolved },
+  ];
+
+  const emptyMessage = (() => {
+    if (reports.length === 0) return "No reports yet.";
+    if (query.trim()) return "No reports match that product or reporter.";
+    if (statusFilter === "new") return "No new reports.";
+    if (statusFilter === "reviewed") return "No reviewed reports.";
+    if (statusFilter === "resolved") return "No resolved reports.";
+    return "No reports match this filter.";
+  })();
 
   return (
     <div className={cn("space-y-6", className)}>
@@ -69,54 +160,49 @@ export function AdminReportsPanel({
             Reports inbox
           </CardTitle>
           <CardDescription>
-            Product, reason, details, reporter, and status. Link opens the
-            marketplace (search by product name if needed).
+            Product, reason, details, reporter, and status. The product link
+            opens the marketplace.
           </CardDescription>
+          <div className="space-y-3 pt-3">
+            <label htmlFor="admin-report-search" className="block">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-primary/80">
+                Search by product or reporter
+              </span>
+              <input
+                id="admin-report-search"
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search by product or reporter"
+                autoComplete="off"
+                className="h-11 w-full rounded-lg border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+              />
+            </label>
+            <AdminFilterChips
+              label="Report status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={filterOptions}
+            />
+            <p className="text-sm text-muted-foreground">
+              {visible.length === 1 ? "1 report" : `${visible.length} reports`}
+            </p>
+          </div>
         </CardHeader>
-        <CardContent className="divide-y p-0">
-          {reports.length === 0 ? (
+        <CardContent className="p-0">
+          {visible.length === 0 ? (
             <p className="px-6 py-12 text-center text-sm text-muted-foreground">
-              No reports yet.
+              {emptyMessage}
             </p>
           ) : (
-            reports.map((report) => {
-              const details =
-                report.note.trim().length > 120
-                  ? `${report.note.trim().slice(0, 117)}…`
-                  : report.note.trim();
-              return (
-                <div
+            <ul className="divide-y">
+              {visible.map((report) => (
+                <li
                   key={report.id}
-                  className="flex flex-col gap-3 px-4 py-4 sm:px-5 sm:flex-row sm:items-start sm:justify-between"
+                  className={`flex flex-col gap-4 border-l-4 px-4 py-4 sm:px-5 lg:flex-row lg:items-start lg:justify-between ${reportEdge(report.status)} ${reportTint(report.status)}`}
                 >
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-foreground">
-                        {report.productName}
-                      </span>
-                      <Badge className={statusBadgeClass(report.status)}>
-                        {REPORT_STATUS_LABELS[report.status]}
-                      </Badge>
-                      <Badge variant="outline">
-                        {REPORT_REASON_LABELS[report.reason]}
-                      </Badge>
-                    </div>
-                    {details ? (
-                      <p className="text-sm leading-relaxed text-muted-foreground">
-                        {details}
-                      </p>
-                    ) : (
-                      <p className="text-sm text-muted-foreground/80">
-                        No details provided.
-                      </p>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(report.createdAt).toLocaleString()} · Reporter:{" "}
-                      {formatReportReporter(report)}
-                      {report.shopName ? ` · ${report.shopName}` : ""}
-                      {" · "}
-                      <span className="tabular-nums">id {report.productId}</span>
-                    </p>
+                  <ReportBody report={report} />
+                  <div className="flex w-full shrink-0 flex-col gap-2 lg:w-52">
                     <Button
                       nativeButton={false}
                       render={
@@ -127,30 +213,27 @@ export function AdminReportsPanel({
                         />
                       }
                       variant="outline"
-                      size="sm"
-                      className="mt-1 h-9 gap-1.5"
+                      className="h-11 min-h-11 w-full gap-1.5"
                     >
                       View product
                       <ExternalLink className="size-3.5 opacity-70" />
                     </Button>
-                  </div>
-                  <div className="shrink-0">
                     <label
                       htmlFor={`report-status-${report.id}`}
-                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                      className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
                     >
-                      Status
+                      Update status
                     </label>
                     <select
                       id={`report-status-${report.id}`}
                       value={report.status}
-                      onChange={(e) =>
+                      onChange={(event) =>
                         setReportStatus(
                           report.id,
-                          e.target.value as ReportStatus
+                          event.target.value as ReportStatus
                         )
                       }
-                      className="h-10 w-full min-w-[9.5rem] rounded-lg border border-input bg-background px-2.5 text-sm sm:h-9"
+                      className="h-11 w-full rounded-lg border border-input bg-background px-2.5 text-sm font-medium"
                     >
                       {STATUS_OPTIONS.map((status) => (
                         <option key={status} value={status}>
@@ -159,9 +242,9 @@ export function AdminReportsPanel({
                       ))}
                     </select>
                   </div>
-                </div>
-              );
-            })
+                </li>
+              ))}
+            </ul>
           )}
         </CardContent>
       </Card>

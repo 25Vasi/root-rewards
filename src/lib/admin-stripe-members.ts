@@ -11,6 +11,8 @@ export type AdminStripeMember = {
   customerId: string;
   /** Stripe customer email when present */
   email: string | null;
+  /** Stripe customer name when present. Never invented. */
+  name: string | null;
   /** True when customer has no email in Stripe */
   emailMissing: boolean;
   status: AdminMemberStatus;
