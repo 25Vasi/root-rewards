@@ -12,6 +12,7 @@ import { AbandonedCartRecovery } from "@/components/cart/AbandonedCartRecovery";
 import { LanguageComingSoonBanner } from "@/components/layout/language-coming-soon-banner";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
+import { VisitorTracker } from "@/components/layout/visitor-tracker";
 import { SupportChat } from "@/components/support/SupportChat";
 
 export function MarketingShell({ children }: { children: React.ReactNode }) {
@@ -23,6 +24,7 @@ export function MarketingShell({ children }: { children: React.ReactNode }) {
       <Suspense fallback={null}>
         <AffiliateTracker />
       </Suspense>
+      <VisitorTracker />
       <SiteHeader />
       <LanguageComingSoonBanner />
       <AbandonedCartRecovery />

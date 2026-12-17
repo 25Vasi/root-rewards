@@ -482,6 +482,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Daily public-page visitor totals (one number per London day).
+    // No user ids, emails, IPs, or paths. Admin SDK writes only.
+    match /visitorDaily/{dayId} {
+      allow read, write: if false;
+    }
+
     // Deny everything else by default
     match /{document=**} {
       allow read, write: if false;
