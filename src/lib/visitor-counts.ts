@@ -12,7 +12,7 @@ export const VISITOR_COOKIE_NAME = "rr_vd";
 export const VISITOR_COOKIE_MAX_AGE = 60 * 60 * 36;
 
 export const VISITOR_COUNTS_NOTE =
-  "Basic counts of one browser per day on public pages, aggregated by day. Not full analytics.";
+  "Basic counts only — full analytics later.";
 
 const DAY_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
 

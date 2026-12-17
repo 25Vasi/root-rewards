@@ -127,9 +127,17 @@ describe("Admin Overview counts (real module)", () => {
     assert.match(overview, /Today's visitors/);
     assert.match(overview, /Last 7 days visitors/);
     assert.match(overview, /VISITOR_COUNTS_NOTE/);
+    assert.match(overview, /visitorTileValue/);
     assert.match(overview, /\/api\/admin\/visitors/);
     assert.doesNotMatch(overview, /Visitor numbers — coming soon/);
     assert.doesNotMatch(overview, /Visitor analytics coming soon/);
+    assert.doesNotMatch(overview, /"—"/);
+    assert.match(overview, /Pending seller applications/);
+    assert.match(overview, /Pending products/);
+    assert.match(overview, /view: "shops"/);
+    assert.match(overview, /view: "listings"/);
+    assert.match(overview, /Recent activity/);
+    assert.match(overview, /buildAdminRecentActivity/);
     assert.match(overview, /emptyHeadline/);
 
     const sellers = readFileSync(

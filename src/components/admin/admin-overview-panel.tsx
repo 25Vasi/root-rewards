@@ -53,7 +53,14 @@ import {
 import { SELLERS_STORAGE_KEY } from "@/lib/seller-storage";
 import { readLeaValleyShopForAdmin } from "@/lib/lea-valley-admin";
 import {
+  buildAdminRecentActivity,
+  parseSignupResponse,
+  type AdminActivityEvent,
+  type AdminSignupRow,
+} from "@/lib/admin-recent-activity";
+import {
   formatVisitorCount,
+  visitorCountValue,
   VISITOR_COUNTS_NOTE,
 } from "@/lib/visitor-counts";
 
@@ -62,14 +69,16 @@ function StatTile({
   label,
   value,
   hint,
+  className,
 }: {
   icon: LucideIcon;
   label: string;
   value: string;
   hint?: string;
+  className?: string;
 }) {
   return (
-    <Card className="border-border/70">
+    <Card className={cn("border-border/70", className)}>
       <CardContent className="flex items-start gap-3 p-4 sm:p-5">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900">
           <Icon className="size-4" />
@@ -105,6 +114,114 @@ type AdminOverviewPanelProps = {
   pending: AdminPendingQueueState;
 };
 
+function preferInAppNavigation(
+  event: MouseEvent<HTMLAnchorElement>,
+  onOpen: () => void
+) {
+  if (
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return;
+  }
+  event.preventDefault();
+  onOpen();
+}
+
+function visitorTileValue(
+  state: "loading" | "ready" | "error",
+  value: number | undefined
+) {
+  if (state === "loading") return "…";
+  return formatVisitorCount(value ?? 0);
+}
+
+function formatActivityWhen(iso: string) {
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) return "";
+  return new Date(time).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function LinkedStatTile({
+  href,
+  onOpen,
+  icon,
+  label,
+  value,
+  hint,
+}: {
+  href: string;
+  onOpen: () => void;
+  icon: LucideIcon;
+  label: string;
+  value: string;
+  hint?: string;
+}) {
+  return (
+    <a
+      href={href}
+      onClick={(event) => preferInAppNavigation(event, onOpen)}
+      className="group block h-full rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+    >
+      <StatTile
+        icon={icon}
+        label={label}
+        value={value}
+        hint={hint}
+        className="h-full transition-colors group-hover:border-emerald-300 group-hover:bg-emerald-50/40"
+      />
+    </a>
+  );
+}
+
+function ActivityRow({
+  item,
+  onOpen,
+}: {
+  item: AdminActivityEvent;
+  onOpen: () => void;
+}) {
+  const href =
+    item.shopUid && item.kind !== "signup"
+      ? adminSellersHref({
+          view: item.kind === "product" ? "listings" : "shops",
+          shop: item.shopUid,
+        })
+      : null;
+  const when = formatActivityWhen(item.at);
+  return (
+    <li className="flex items-baseline justify-between gap-3 border-b border-border/60 py-2.5 last:border-b-0">
+      {href ? (
+        <a
+          href={href}
+          onClick={(event) => preferInAppNavigation(event, onOpen)}
+          className="min-w-0 font-medium text-primary underline-offset-2 hover:underline"
+        >
+          {item.label}
+        </a>
+      ) : (
+        <span className="min-w-0 font-medium text-primary">{item.label}</span>
+      )}
+      {when ? (
+        <time
+          dateTime={item.at}
+          className="shrink-0 text-xs text-muted-foreground tabular-nums"
+        >
+          {when}
+        </time>
+      ) : null}
+    </li>
+  );
+}
+
 function PendingApprovalCard({
   icon: Icon,
   headline,
@@ -120,13 +237,8 @@ function PendingApprovalCard({
   cta: string;
   onOpen: () => void;
 }) {
-  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    // Let modified clicks open the deep link in a new tab.
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
-      return;
-    }
-    e.preventDefault();
-    onOpen();
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    preferInAppNavigation(event, onOpen);
   };
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-3.5 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -172,8 +284,12 @@ export function AdminOverviewPanel({
   const [visitorStats, setVisitorStats] = useState<{
     today: number;
     last7Days: number;
-  } | null>(null);
+  }>({ today: 0, last7Days: 0 });
   const [visitorState, setVisitorState] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [signups, setSignups] = useState<AdminSignupRow[]>([]);
+  const [signupState, setSignupState] = useState<
     "loading" | "ready" | "error"
   >("loading");
 
@@ -217,16 +333,20 @@ export function AdminOverviewPanel({
   useEffect(() => {
     const email = user?.email?.trim();
     if (!email) {
+      setVisitorStats({ today: 0, last7Days: 0 });
       setVisitorState("error");
-      setVisitorStats(null);
+      setSignups([]);
+      setSignupState("error");
       return;
     }
     let cancelled = false;
     setVisitorState("loading");
+    setSignupState("loading");
+    const headers = { "x-admin-email": email };
     void (async () => {
       try {
         const res = await fetch("/api/admin/visitors", {
-          headers: { "x-admin-email": email },
+          headers,
           cache: "no-store",
         });
         const data = (await res.json().catch(() => null)) as {
@@ -234,22 +354,32 @@ export function AdminOverviewPanel({
           last7Days?: unknown;
         } | null;
         if (cancelled) return;
-        if (
-          !res.ok ||
-          !data ||
-          typeof data.today !== "number" ||
-          typeof data.last7Days !== "number"
-        ) {
-          setVisitorStats(null);
-          setVisitorState("error");
-          return;
-        }
-        setVisitorStats({ today: data.today, last7Days: data.last7Days });
-        setVisitorState("ready");
+        setVisitorStats({
+          today: visitorCountValue(data?.today),
+          last7Days: visitorCountValue(data?.last7Days),
+        });
+        setVisitorState(res.ok ? "ready" : "error");
       } catch {
         if (!cancelled) {
-          setVisitorStats(null);
+          setVisitorStats({ today: 0, last7Days: 0 });
           setVisitorState("error");
+        }
+      }
+    })();
+    void (async () => {
+      try {
+        const res = await fetch("/api/admin/signups", {
+          headers,
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        setSignups(res.ok ? parseSignupResponse(data) : []);
+        setSignupState(res.ok ? "ready" : "error");
+      } catch {
+        if (!cancelled) {
+          setSignups([]);
+          setSignupState("error");
         }
       }
     })();
@@ -257,6 +387,22 @@ export function AdminOverviewPanel({
       cancelled = true;
     };
   }, [user?.email]);
+
+  const recentActivity = useMemo(
+    () =>
+      buildAdminRecentActivity({
+        signups,
+        shops: applicationsReady ? shops : [],
+      }),
+    [signups, shops, applicationsReady]
+  );
+  const activitySettled = applicationsReady && signupState !== "loading";
+  const pendingApplicationsValue = applicationsReady
+    ? String(pendingSummary.applications)
+    : "…";
+  const pendingProductsValue = applicationsReady
+    ? String(pendingQueue.products.length)
+    : "…";
 
   useEffect(() => {
     refresh();
@@ -427,6 +573,33 @@ export function AdminOverviewPanel({
         </p>
       ) : null}
 
+      <section aria-labelledby="admin-overview-pending" className="space-y-3">
+        <h3
+          id="admin-overview-pending"
+          className="font-heading text-lg font-semibold text-primary"
+        >
+          Pending
+        </h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <LinkedStatTile
+            icon={Store}
+            label="Pending seller applications"
+            value={pendingApplicationsValue}
+            hint="Open Sellers"
+            href={adminSellersHref({ view: "shops" })}
+            onOpen={() => onNavigate("sellers", null, "shops")}
+          />
+          <LinkedStatTile
+            icon={ShoppingBag}
+            label="Pending products"
+            value={pendingProductsValue}
+            hint="Open Sellers → Listings"
+            href={adminSellersHref({ view: "listings" })}
+            onOpen={() => onNavigate("sellers", null, "listings")}
+          />
+        </div>
+      </section>
+
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {pendingTarget ? (
           <button
@@ -502,13 +675,7 @@ export function AdminOverviewPanel({
           <StatTile
             icon={BarChart3}
             label="Today's visitors"
-            value={
-              visitorState === "ready" && visitorStats
-                ? formatVisitorCount(visitorStats.today)
-                : visitorState === "loading"
-                  ? "…"
-                  : "—"
-            }
+            value={visitorTileValue(visitorState, visitorStats.today)}
             hint={
               visitorState === "error"
                 ? "Could not load"
@@ -518,13 +685,7 @@ export function AdminOverviewPanel({
           <StatTile
             icon={BarChart3}
             label="Last 7 days visitors"
-            value={
-              visitorState === "ready" && visitorStats
-                ? formatVisitorCount(visitorStats.last7Days)
-                : visitorState === "loading"
-                  ? "…"
-                  : "—"
-            }
+            value={visitorTileValue(visitorState, visitorStats.last7Days)}
             hint={
               visitorState === "error" ? "Could not load" : "Includes today"
             }
@@ -536,6 +697,45 @@ export function AdminOverviewPanel({
         >
           {VISITOR_COUNTS_NOTE}
         </p>
+      </section>
+
+      <section aria-labelledby="admin-overview-activity" className="space-y-3">
+        <h3
+          id="admin-overview-activity"
+          className="font-heading text-lg font-semibold text-primary"
+        >
+          Recent activity
+        </h3>
+        <Card className="border-primary/15">
+          <CardContent className="px-4 py-1 sm:px-5">
+            {recentActivity.length > 0 ? (
+              <ul>
+                {recentActivity.map((item) => (
+                  <ActivityRow
+                    key={item.id}
+                    item={item}
+                    onOpen={() => {
+                      if (!item.shopUid || item.kind === "signup") return;
+                      onNavigate(
+                        "sellers",
+                        item.shopUid,
+                        item.kind === "product" ? "listings" : "shops"
+                      );
+                    }}
+                  />
+                ))}
+              </ul>
+            ) : activitySettled ? (
+              <p className="py-3 text-sm text-muted-foreground">
+                No recent sign-ups, applications, or products.
+              </p>
+            ) : (
+              <p className="py-3 text-sm text-muted-foreground">
+                Loading recent activity…
+              </p>
+            )}
+          </CardContent>
+        </Card>
       </section>
 
       <Card className="border-primary/15">
