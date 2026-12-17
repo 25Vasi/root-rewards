@@ -41,8 +41,26 @@ window.matchMedia =
   };
 
 let visitorsMode = "ok";
+let ordersOk = true;
+let ordersPayload = { orders: [] };
+let userSearchPayload = { users: [] };
 globalThis.fetch = async (url) => {
   const path = String(url);
+  if (path.includes("/api/admin/orders")) {
+    return {
+      ok: ordersOk,
+      status: ordersOk ? 200 : 502,
+      json: async () =>
+        ordersOk ? ordersPayload : { error: "Could not load orders." },
+    };
+  }
+  if (path.includes("/api/admin/users")) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => userSearchPayload,
+    };
+  }
   if (path.includes("/api/admin/visitors")) {
     if (visitorsMode === "fail") {
       return {
@@ -135,7 +153,7 @@ function tileValue(root, label) {
   return value.textContent;
 }
 
-async function renderOverview() {
+async function renderOverview(extra = {}) {
   const calls = [];
   const view = render(
     React.createElement(AdminOverviewPanel, {
@@ -143,6 +161,7 @@ async function renderOverview() {
       onNavigate: (...args) => {
         calls.push(args);
       },
+      ...extra,
     })
   );
   await waitFor(() => {
@@ -158,6 +177,10 @@ describe("Admin overview panel", () => {
   afterEach(() => {
     cleanup();
     visitorsMode = "ok";
+    ordersOk = true;
+    ordersPayload = { orders: [] };
+    userSearchPayload = { users: [] };
+    localStorage.clear();
   });
 
   it("shows today and last 7 days, including zero, and not the coming soon card", async () => {
@@ -222,5 +245,144 @@ describe("Admin overview panel", () => {
       assert.equal(tileValue(visitors(), "Last 7 days visitors"), "0");
     });
     assert.doesNotMatch(document.body.textContent, /coming soon/i);
+  });
+
+  it("shows order totals in GBP and links to the Orders tab", async () => {
+    ordersPayload = {
+      orders: [
+        { amountTotalCents: 1000, currency: "gbp" },
+        { amountTotalCents: 250, currency: "gbp" },
+        { amountTotalCents: 5000, currency: "usd" },
+      ],
+    };
+    const { calls } = await renderOverview();
+    const sales = () =>
+      document.querySelector('[aria-labelledby="admin-overview-sales"]');
+    await waitFor(() => {
+      assert.equal(tileValue(sales(), "Total orders"), "3");
+      assert.equal(tileValue(sales(), "Total sales GBP"), "£12.50");
+    });
+    assert.match(sales().textContent, /GBP/);
+    assert.doesNotMatch(sales().textContent, /Could not load/);
+    const orders = screen.getByRole("link", { name: /^Orders$/ });
+    assert.equal(orders.getAttribute("href"), "/admin?tab=orders");
+    fireEvent.click(orders);
+    assert.deepEqual(calls.at(-1), ["orders"]);
+    assert.ok(screen.getByRole("heading", { name: "Visitors" }));
+    assert.ok(screen.getByRole("heading", { name: "Recent activity" }));
+  });
+
+  it("shows 0 orders and £0.00 when there are no sales", async () => {
+    await renderOverview();
+    const sales = () =>
+      document.querySelector('[aria-labelledby="admin-overview-sales"]');
+    await waitFor(() => {
+      assert.equal(tileValue(sales(), "Total orders"), "0");
+      assert.equal(tileValue(sales(), "Total sales GBP"), "£0.00");
+    });
+  });
+
+  it("shows £0.00 when orders fail to load", async () => {
+    ordersOk = false;
+    await renderOverview();
+    const sales = () =>
+      document.querySelector('[aria-labelledby="admin-overview-sales"]');
+    await waitFor(() => {
+      assert.equal(tileValue(sales(), "Total orders"), "0");
+      assert.equal(tileValue(sales(), "Total sales GBP"), "£0.00");
+      assert.match(sales().textContent, /Could not load/);
+    });
+  });
+
+  it("searches shops by name and users by email, with links", async () => {
+    localStorage.setItem(
+      "forest-buddies-admin-members",
+      JSON.stringify([
+        {
+          id: "m1",
+          email: "member@example.com",
+          displayName: "Member One",
+          startedAt: "2026-12-01T00:00:00.000Z",
+        },
+      ])
+    );
+    userSearchPayload = {
+      users: [
+        { id: "uid-ada", email: "ada@forest.co", displayName: "Ada Forest" },
+      ],
+    };
+    const { calls } = await renderOverview({
+      directoryUsers: [
+        { id: "u2", email: "jake@green.io", name: "Jake Rivera" },
+      ],
+    });
+    const box = screen.getByRole("searchbox", {
+      name: /search shops by name or users by email/i,
+    });
+
+    fireEvent.change(box, { target: { value: "b" } });
+    assert.ok(screen.getByText("Type at least 2 characters."));
+    assert.equal(document.getElementById("admin-overview-search-results"), null);
+
+    fireEvent.change(box, { target: { value: "bram" } });
+    await waitFor(() => {
+      assert.ok(document.getElementById("admin-overview-search-results"));
+    });
+    const shopLink = [...document.querySelectorAll("#admin-overview-search-results a")].find(
+      (node) => node.textContent.includes("Bramble") && node.textContent.includes("Shop")
+    );
+    assert.ok(shopLink);
+    assert.equal(
+      shopLink.getAttribute("href"),
+      "/admin?tab=sellers&view=shops&shop=bramble"
+    );
+    fireEvent.click(shopLink);
+    assert.deepEqual(calls.at(-1), ["sellers", "bramble", "shops"]);
+
+    fireEvent.change(box, { target: { value: "member@example.com" } });
+    await waitFor(() => {
+      assert.ok(
+        [...document.querySelectorAll("#admin-overview-search-results a")].some(
+          (node) => node.textContent.includes("member@example.com")
+        )
+      );
+    });
+    const memberLink = [
+      ...document.querySelectorAll("#admin-overview-search-results a"),
+    ].find((node) => node.textContent.includes("member@example.com"));
+    assert.equal(memberLink.getAttribute("href"), "/admin?tab=members");
+    fireEvent.click(memberLink);
+    assert.deepEqual(calls.at(-1), ["members"]);
+
+    fireEvent.change(box, { target: { value: "jake@green.io" } });
+    await waitFor(() => {
+      assert.ok(
+        [...document.querySelectorAll("#admin-overview-search-results a")].some(
+          (node) => node.textContent.includes("jake@green.io")
+        )
+      );
+    });
+    const userLink = [
+      ...document.querySelectorAll("#admin-overview-search-results a"),
+    ].find((node) => node.textContent.includes("jake@green.io"));
+    assert.equal(userLink.getAttribute("href"), "/admin?tab=users");
+    fireEvent.click(userLink);
+    assert.deepEqual(calls.at(-1), ["users"]);
+
+    fireEvent.change(box, { target: { value: "ada@forest" } });
+    await waitFor(() => {
+      assert.ok(
+        [...document.querySelectorAll("#admin-overview-search-results a")].some(
+          (node) => node.textContent.includes("ada@forest.co")
+        )
+      );
+    });
+    assert.ok(screen.getByText("New sign-up · Ada Forest"));
+    assert.ok(screen.getByRole("heading", { name: "Visitors" }));
+
+    fireEvent.change(box, { target: { value: "zzzz-none" } });
+    await waitFor(() => {
+      assert.match(document.body.textContent, /No matching shops or users/);
+    });
   });
 });

@@ -21,6 +21,7 @@
     "test:seller-listings-admin": "npx mocha tests/seller-listings-admin-flow.test.mjs --timeout 10000",
     "test:admin-overview-pending": "npx mocha tests/admin-overview-pending-listings.test.mjs --timeout 10000",
     "test:admin-overview-counts": "npx mocha tests/admin-overview-counts.test.mjs --timeout 10000",
+    "test:admin-overview-sales": "npx mocha tests/admin-overview-sales-search.test.mjs tests/admin-overview-panel.test.mjs --timeout 20000",
     "test:visitors": "npx mocha tests/visitor-counts.test.mjs --timeout 10000",
     "test:shop-modal-dedupe-images": "npx mocha tests/shop-modal-dedupe-images.test.mjs --timeout 10000",
     "test:rules": "firebase emulators:exec --only firestore \"npx mocha tests/shop-applications.rules.test.mjs --timeout 60000\"",
