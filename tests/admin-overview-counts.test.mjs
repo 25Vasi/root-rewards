@@ -109,7 +109,7 @@ describe("Admin Overview counts (real module)", () => {
     assert.equal(lib.countKnownAccounts(shops, []), 1);
   });
 
-  it("source: Overview + Sellers share shop counts; analytics placeholder; All caught up kept", () => {
+  it("source: Overview + Sellers share shop counts; visitor counts; All caught up kept", () => {
     const hook = readFileSync(
       join(root, "src/components/admin/use-admin-pending-queue.ts"),
       "utf8"
@@ -124,11 +124,11 @@ describe("Admin Overview counts (real module)", () => {
     assert.doesNotMatch(overview, /loadAllSellers/);
     assert.match(overview, /countKnownAccounts\(shops, members\)/);
     assert.match(overview, /shopCounts\.total/);
-    assert.match(overview, /Visitor numbers — coming soon/);
-    assert.match(
-      overview,
-      /Basic analytics will be added after launch\./
-    );
+    assert.match(overview, /Today's visitors/);
+    assert.match(overview, /Last 7 days visitors/);
+    assert.match(overview, /VISITOR_COUNTS_NOTE/);
+    assert.match(overview, /\/api\/admin\/visitors/);
+    assert.doesNotMatch(overview, /Visitor numbers — coming soon/);
     assert.doesNotMatch(overview, /Visitor analytics coming soon/);
     assert.match(overview, /emptyHeadline/);
 

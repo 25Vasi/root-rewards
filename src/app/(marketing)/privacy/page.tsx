@@ -17,7 +17,7 @@ export default function PrivacyPage() {
         Privacy Policy
       </h1>
       <p className="mt-3 text-sm text-muted-foreground">
-        Last updated: 9 October 2026
+        Last updated: 17 December 2026
       </p>
 
       <Separator className="my-8" />
@@ -46,6 +46,12 @@ export default function PrivacyPage() {
             <li>
               <strong className="text-foreground">This browser</strong> — some
               cart and draft data stays in this browser.
+            </li>
+            <li>
+              <strong className="text-foreground">Visitor counts</strong> —
+              public pages count one visit per browser per day. A first-party
+              cookie stores only the date already counted. The server keeps a
+              daily total, not a name, email, or IP address.
             </li>
             <li>
               <strong className="text-foreground">Optional messages</strong> —

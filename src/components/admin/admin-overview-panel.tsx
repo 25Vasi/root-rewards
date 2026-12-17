@@ -25,6 +25,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useAuth } from "@/contexts/auth-context";
 import { useModeration } from "@/contexts/moderation-context";
 import { cn } from "@/lib/utils";
 import {
@@ -51,6 +52,10 @@ import {
 } from "@/lib/admin-causes-ledger";
 import { SELLERS_STORAGE_KEY } from "@/lib/seller-storage";
 import { readLeaValleyShopForAdmin } from "@/lib/lea-valley-admin";
+import {
+  formatVisitorCount,
+  VISITOR_COUNTS_NOTE,
+} from "@/lib/visitor-counts";
 
 function StatTile({
   icon: Icon,
@@ -149,6 +154,7 @@ export function AdminOverviewPanel({
   onNavigate,
   pending,
 }: AdminOverviewPanelProps) {
+  const { user } = useAuth();
   const { openReports } = useModeration();
   const {
     ready: applicationsReady,
@@ -163,6 +169,13 @@ export function AdminOverviewPanel({
   const [pendingHires, setPendingHires] = useState(0);
   const [leaShopUid, setLeaShopUid] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [visitorStats, setVisitorStats] = useState<{
+    today: number;
+    last7Days: number;
+  } | null>(null);
+  const [visitorState, setVisitorState] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
 
   const knownAccounts = useMemo(
     () => countKnownAccounts(shops, members),
@@ -200,6 +213,50 @@ export function AdminOverviewPanel({
 
   const pendingTarget =
     pendingQueue.products[0]?.seller.uid ?? pendingQueue.shops[0]?.uid ?? null;
+
+  useEffect(() => {
+    const email = user?.email?.trim();
+    if (!email) {
+      setVisitorState("error");
+      setVisitorStats(null);
+      return;
+    }
+    let cancelled = false;
+    setVisitorState("loading");
+    void (async () => {
+      try {
+        const res = await fetch("/api/admin/visitors", {
+          headers: { "x-admin-email": email },
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => null)) as {
+          today?: unknown;
+          last7Days?: unknown;
+        } | null;
+        if (cancelled) return;
+        if (
+          !res.ok ||
+          !data ||
+          typeof data.today !== "number" ||
+          typeof data.last7Days !== "number"
+        ) {
+          setVisitorStats(null);
+          setVisitorState("error");
+          return;
+        }
+        setVisitorStats({ today: data.today, last7Days: data.last7Days });
+        setVisitorState("ready");
+      } catch {
+        if (!cancelled) {
+          setVisitorStats(null);
+          setVisitorState("error");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.email]);
 
   useEffect(() => {
     refresh();
@@ -430,28 +487,55 @@ export function AdminOverviewPanel({
         />
       </div>
 
-      <section aria-labelledby="admin-overview-analytics" className="space-y-3">
+      <section
+        aria-labelledby="admin-overview-analytics"
+        aria-describedby="admin-overview-visitor-note"
+        className="space-y-3"
+      >
         <h3
           id="admin-overview-analytics"
           className="font-heading text-lg font-semibold text-primary"
         >
-          Analytics
+          Visitors
         </h3>
-        <Card className="border-dashed border-border/80 bg-muted/20">
-          <CardContent className="flex items-start gap-3 p-4 sm:p-5">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <BarChart3 className="size-4" />
-            </span>
-            <div className="min-w-0">
-              <p className="font-medium text-primary">
-                Visitor numbers — coming soon
-              </p>
-              <p className="mt-0.5 text-sm text-muted-foreground">
-                Basic analytics will be added after launch.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <StatTile
+            icon={BarChart3}
+            label="Today's visitors"
+            value={
+              visitorState === "ready" && visitorStats
+                ? formatVisitorCount(visitorStats.today)
+                : visitorState === "loading"
+                  ? "…"
+                  : "—"
+            }
+            hint={
+              visitorState === "error"
+                ? "Could not load"
+                : "Unique browsers · London day"
+            }
+          />
+          <StatTile
+            icon={BarChart3}
+            label="Last 7 days visitors"
+            value={
+              visitorState === "ready" && visitorStats
+                ? formatVisitorCount(visitorStats.last7Days)
+                : visitorState === "loading"
+                  ? "…"
+                  : "—"
+            }
+            hint={
+              visitorState === "error" ? "Could not load" : "Includes today"
+            }
+          />
+        </div>
+        <p
+          id="admin-overview-visitor-note"
+          className="text-xs text-muted-foreground"
+        >
+          {VISITOR_COUNTS_NOTE}
+        </p>
       </section>
 
       <Card className="border-primary/15">
