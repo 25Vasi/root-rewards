@@ -14,7 +14,6 @@ import {
   EyeOff,
   MessageCircleHeart,
   Package,
-  Pencil,
   Plus,
   Shield,
   ShoppingBag,
@@ -41,6 +40,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { useModeration } from "@/contexts/moderation-context";
 import { useSeller } from "@/contexts/seller-context";
 import { AdminCausesPanel } from "@/components/admin/admin-causes-panel";
+import { AdminProductsPanel } from "@/components/admin/admin-products-panel";
 import { AdminFirestoreOpsBanner } from "@/components/admin/admin-firestore-ops-banner";
 import { AdminMembersPanel } from "@/components/admin/admin-members-panel";
 import { AdminOrdersPanel } from "@/components/admin/admin-orders-panel";
@@ -59,7 +59,6 @@ import {
   listAdminCatalogProducts,
   saveAdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
-import { commerceTypeLabel } from "@/lib/commerce-type";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
   adminListingKindFromProduct,
@@ -68,7 +67,6 @@ import {
   DEFAULT_BOOKING_NOTE,
   defaultCategoryFor,
   listingAndCommerceFromKind,
-  listingTypeLabel,
 } from "@/lib/listing-categories";
 import {
   deleteFeedback,
@@ -267,10 +265,6 @@ export default function AdminDashboard() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyProductForm);
   const productFormRef = useRef<HTMLDivElement>(null);
-  const [productQuery, setProductQuery] = useState("");
-  const [listingTypeFilter, setListingTypeFilter] = useState<
-    "All" | ListingType
-  >("All");
   const [feedbackItems, setFeedbackItems] = useState<FeedbackItem[]>([]);
   const [feedbackFilter, setFeedbackFilter] = useState<
     "All" | FeedbackStatus
@@ -393,20 +387,6 @@ export default function AdminDashboard() {
     () => users.map((row) => ({ id: row.id, email: row.email, name: row.name })),
     [users]
   );
-
-  const filteredProducts = products.filter((p) => {
-    const q = productQuery.toLowerCase();
-    const matchesQuery =
-      !q ||
-      p.name.toLowerCase().includes(q) ||
-      p.category.toLowerCase().includes(q) ||
-      listingTypeLabel(p.listingType).toLowerCase().includes(q) ||
-      (p.providerName?.toLowerCase().includes(q) ?? false);
-    const matchesType =
-      listingTypeFilter === "All" ||
-      (p.listingType ?? "product") === listingTypeFilter;
-    return matchesQuery && matchesType;
-  });
 
   function openAddForm() {
     setEditingId(null);
@@ -815,33 +795,22 @@ export default function AdminDashboard() {
               </Button>
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <input
-                type="text"
-                value={productQuery}
-                onChange={(e) => setProductQuery(e.target.value)}
-                placeholder="Search listings…"
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring sm:max-w-sm"
-              />
-              <select
-                value={listingTypeFilter}
-                onChange={(e) =>
-                  setListingTypeFilter(e.target.value as "All" | ListingType)
-                }
-                className="rounded-lg border border-input bg-background px-3 py-2 text-sm"
-              >
-                <option value="All">All types</option>
-                <option value="product">Product</option>
-                <option value="service">Service</option>
-                <option value="rental">Rental</option>
-              </select>
-              <span className="text-sm text-muted-foreground">
-                {productsLoading
-                  ? "Loading…"
-                  : `${filteredProducts.length} listing${filteredProducts.length === 1 ? "" : "s"}`}
-              </span>
-            </div>
-
+            <AdminProductsPanel
+              products={products}
+              productsLoading={productsLoading}
+              shops={pending.shops}
+              onEdit={openEditForm}
+              onDelete={(id) => {
+                void deleteProduct(id);
+              }}
+              onReviewed={() => refreshCatalogProducts()}
+              onOpenShop={(uid) => {
+                setSellersShopUid(uid);
+                setSellersView("shops");
+                setSellersPanelKey((k) => k + 1);
+                setTab("sellers");
+              }}
+            >
             {productSaveSuccess && (
               <div
                 role="status"
@@ -1443,123 +1412,7 @@ export default function AdminDashboard() {
               </div>
             )}
 
-            <Card>
-              <CardContent className="divide-y p-0">
-                {filteredProducts.map((product) => (
-                  <div
-                    key={product.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openEditForm(product)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        openEditForm(product);
-                      }
-                    }}
-                    className="flex cursor-pointer flex-col gap-3 px-5 py-4 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{product.name}</span>
-                        <Badge variant="outline">{product.category}</Badge>
-                        <Badge
-                          className={
-                            product.listingType === "service"
-                              ? "bg-sky-100 text-sky-900"
-                              : product.listingType === "rental"
-                                ? "bg-emerald-100 text-emerald-900"
-                                : product.commerceType === "affiliate"
-                                  ? "bg-emerald-100 text-emerald-900"
-                                  : "bg-secondary text-secondary-foreground"
-                          }
-                        >
-                          {product.listingType === "service" ||
-                          product.listingType === "rental"
-                            ? listingTypeLabel(product.listingType)
-                            : commerceTypeLabel(product.commerceType)}
-                        </Badge>
-                        {(product.listingType === "service" ||
-                          product.listingType === "rental") &&
-                          product.providerName && (
-                            <Badge variant="outline" className="font-normal">
-                              {product.providerType === "self_employed"
-                                ? "Self-employed"
-                                : "Company"}{" "}
-                              · {product.providerName}
-                            </Badge>
-                          )}
-                        {product.listingType === "product" &&
-                          product.commerceType !== "affiliate" &&
-                          product.stock != null &&
-                          product.stock < 60 && (
-                            <Badge className="bg-gold/25 text-primary">
-                              Low stock
-                            </Badge>
-                          )}
-                      </div>
-                      <p className="mt-1 line-clamp-1 text-sm text-muted-foreground">
-                        {product.description}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-4">
-                      <div className="text-right text-sm">
-                        <div className="font-semibold tabular-nums">
-                          £{product.price}
-                          {product.listingType === "rental" ? (
-                            <span className="text-xs font-normal text-muted-foreground">
-                              /day
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="text-xs text-emerald-700">
-                          {product.sustainabilityScore}% eco ·{" "}
-                          {product.listingType === "service"
-                            ? "Service"
-                            : product.listingType === "rental"
-                              ? "Rental"
-                              : product.commerceType === "affiliate"
-                                ? "Stock N/A"
-                                : `${product.stock ?? 0} in stock`}
-                        </div>
-                      </div>
-                      <div
-                        className="flex gap-1"
-                        onClick={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => e.stopPropagation()}
-                      >
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openEditForm(product)}
-                          className="gap-1"
-                        >
-                          <Pencil className="size-3.5" />
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-destructive"
-                          onClick={() => deleteProduct(product.id)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {filteredProducts.length === 0 && (
-                  <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-                    {productsLoading
-                      ? "Loading products…"
-                      : productQuery
-                        ? "No products match your search."
-                        : "No saved products yet — add an Amazon affiliate or first-party item."}
-                  </p>
-                )}
-              </CardContent>
-            </Card>
+            </AdminProductsPanel>
           </div>
         )}
 
