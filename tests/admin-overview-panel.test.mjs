@@ -45,9 +45,17 @@ let amazonMode = "ok";
 let amazonPayload = { today: 0, last7Days: 0 };
 let ordersOk = true;
 let ordersPayload = { orders: [] };
+let causesPayload = { contributions: [] };
 let userSearchPayload = { users: [] };
 globalThis.fetch = async (url) => {
   const path = String(url);
+  if (path.includes("/api/admin/causes")) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => causesPayload,
+    };
+  }
   if (path.includes("/api/admin/orders")) {
     return {
       ok: ordersOk,
@@ -197,6 +205,7 @@ describe("Admin overview panel", () => {
     amazonPayload = { today: 0, last7Days: 0 };
     ordersOk = true;
     ordersPayload = { orders: [] };
+    causesPayload = { contributions: [] };
     userSearchPayload = { users: [] };
     localStorage.clear();
   });
@@ -498,5 +507,167 @@ describe("Admin overview panel", () => {
         name: /search shops by name or users by email/i,
       })
     );
+  });
+
+  it("shows 0 for every cause when checkout and the ledger are empty", async () => {
+    await renderOverview();
+    const causes = () =>
+      document.querySelector('[aria-labelledby="admin-overview-causes"]');
+    await waitFor(() => {
+      assert.equal(tileValue(causes(), "Trees funded"), "0");
+    });
+    assert.equal(tileValue(causes(), "Ocean"), "£0.00");
+    assert.equal(tileValue(causes(), "Animals"), "£0.00");
+    assert.equal(tileValue(causes(), "Education"), "£0.00");
+    assert.equal(tileValue(causes(), "Climate"), "£0.00");
+    assert.match(causes().textContent, /0 cleanup kits/);
+    assert.match(causes().textContent, /0 habitat days/);
+    assert.match(causes().textContent, /0 lesson packs/);
+    assert.match(causes().textContent, /0 kWh funded/);
+    assert.equal(tileValue(document.body, "Causes this month"), "£0.00");
+    assert.ok(screen.getByRole("heading", { name: "Sales" }));
+    assert.ok(screen.getByRole("heading", { name: "Visitors" }));
+    assert.ok(screen.getByRole("heading", { name: "Recent activity" }));
+    assert.ok(screen.getByRole("heading", { name: "Quick search" }));
+  });
+
+  it("loads checkout gifts when this browser's ledger is empty, including older gifts", async () => {
+    const now = new Date().toISOString();
+    causesPayload = {
+      contributions: [
+        {
+          id: "cs_old:trees",
+          causeId: "trees",
+          causeName: "Trees",
+          units: 4,
+          amount: 20,
+          createdAt: "2020-01-01T00:00:00.000Z",
+          source: "checkout",
+          status: "recorded",
+          batchId: "cs_old",
+        },
+        {
+          id: "cs_now:ocean",
+          causeId: "ocean",
+          causeName: "Ocean",
+          units: 2,
+          amount: 10,
+          createdAt: now,
+          source: "checkout",
+          status: "recorded",
+          batchId: "cs_now",
+        },
+        {
+          id: "cs_now:animals",
+          causeId: "animals",
+          causeName: "Animals",
+          units: 1,
+          amount: 5,
+          createdAt: now,
+          source: "donate",
+          status: "recorded",
+          batchId: "cs_now",
+        },
+        {
+          id: "cs_now:education",
+          causeId: "education",
+          causeName: "Education",
+          units: 1,
+          amount: 3,
+          createdAt: now,
+          source: "donate",
+          status: "recorded",
+          batchId: "cs_now",
+        },
+        {
+          id: "cs_now:climate",
+          causeId: "climate",
+          causeName: "Climate",
+          units: 3,
+          amount: 9,
+          createdAt: now,
+          source: "checkout",
+          status: "recorded",
+          batchId: "cs_now",
+        },
+      ],
+    };
+    await renderOverview();
+    const causes = () =>
+      document.querySelector('[aria-labelledby="admin-overview-causes"]');
+    await waitFor(() => {
+      assert.equal(tileValue(causes(), "Trees funded"), "4");
+      assert.equal(tileValue(causes(), "Ocean"), "£10.00");
+    });
+    assert.match(causes().textContent, /4 trees · £20\.00/);
+    assert.match(causes().textContent, /2 cleanup kits/);
+    assert.equal(tileValue(causes(), "Animals"), "£5.00");
+    assert.match(causes().textContent, /1 habitat day/);
+    assert.equal(tileValue(causes(), "Education"), "£3.00");
+    assert.match(causes().textContent, /1 lesson pack/);
+    assert.equal(tileValue(causes(), "Climate"), "£9.00");
+    assert.match(causes().textContent, /3 kWh funded/);
+    assert.equal(tileValue(document.body, "Causes this month"), "£27.00");
+    assert.ok(screen.getByRole("heading", { name: "Sales" }));
+    assert.ok(screen.getByRole("heading", { name: "Pending" }));
+  });
+
+  it("does not double-count a gift stored in both checkout and the ledger", async () => {
+    const now = new Date().toISOString();
+    localStorage.setItem(
+      "forest-buddies-admin-causes",
+      JSON.stringify([
+        {
+          id: "local-trees",
+          causeId: "trees",
+          causeName: "Trees",
+          units: 2,
+          amount: 10,
+          createdAt: now,
+          source: "checkout",
+          status: "recorded",
+          batchId: "local",
+          userEmail: "ada@forest.co",
+        },
+      ])
+    );
+    causesPayload = {
+      contributions: [
+        {
+          id: "cs_1:trees",
+          causeId: "trees",
+          causeName: "Trees",
+          units: 2,
+          amount: 10,
+          createdAt: now,
+          source: "checkout",
+          status: "recorded",
+          batchId: "cs_1",
+          userEmail: "ada@forest.co",
+        },
+        {
+          id: "cs_1:ocean",
+          causeId: "ocean",
+          causeName: "Ocean",
+          units: 1,
+          amount: 4,
+          createdAt: now,
+          source: "checkout",
+          status: "recorded",
+          batchId: "cs_1",
+          userEmail: "ada@forest.co",
+        },
+      ],
+    };
+    await renderOverview();
+    const causes = () =>
+      document.querySelector('[aria-labelledby="admin-overview-causes"]');
+    await waitFor(() => {
+      assert.equal(tileValue(causes(), "Ocean"), "£4.00");
+    });
+    assert.equal(tileValue(causes(), "Trees funded"), "2");
+    assert.match(causes().textContent, /2 trees · £10\.00/);
+    assert.match(causes().textContent, /1 cleanup kit/);
+    assert.equal(tileValue(document.body, "Causes this month"), "£14.00");
   });
 });

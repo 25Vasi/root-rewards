@@ -20,6 +20,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 
+import { useAdminCauseContributions } from "@/components/admin/use-admin-cause-contributions";
 import type { AdminPendingQueueState } from "@/components/admin/use-admin-pending-queue";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -51,14 +52,7 @@ import {
   subscribeAdminMembers,
   type AdminMemberRecord,
 } from "@/lib/admin-members-ledger";
-import {
-  ADMIN_CAUSES_HREF,
-  loadAdminCauseContributions,
-  subscribeAdminCauses,
-  sumAdminCausesThisMonth,
-  summarizeAdminCauseTotals,
-  type AdminCauseTotal,
-} from "@/lib/admin-causes-ledger";
+import { ADMIN_CAUSES_HREF } from "@/lib/admin-causes-ledger";
 import { AMAZON_CLICK_COUNTS_NOTE } from "@/lib/amazon-click-counts";
 import { formatCauseUnits, getCause, type Cause } from "@/lib/causes";
 import { SELLERS_STORAGE_KEY } from "@/lib/seller-storage";
@@ -319,7 +313,11 @@ export function AdminOverviewPanel({
   } = pending;
   const [memberCount, setMemberCount] = useState(0);
   const [members, setMembers] = useState<AdminMemberRecord[]>([]);
-  const [causesMonth, setCausesMonth] = useState(0);
+  const {
+    rows: causeRows,
+    totals: causeTotals,
+    monthTotal: causesMonth,
+  } = useAdminCauseContributions();
   const [pendingHires, setPendingHires] = useState(0);
   const [leaShopUid, setLeaShopUid] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
@@ -337,9 +335,6 @@ export function AdminOverviewPanel({
   const [amazonState, setAmazonState] = useState<
     "loading" | "ready" | "error"
   >("loading");
-  const [causeTotals, setCauseTotals] = useState<AdminCauseTotal[]>(() =>
-    summarizeAdminCauseTotals([])
-  );
   const [signups, setSignups] = useState<AdminSignupRow[]>([]);
   const [signupState, setSignupState] = useState<
     "loading" | "ready" | "error"
@@ -375,8 +370,6 @@ export function AdminOverviewPanel({
   const refresh = () => {
     setMemberCount(countActiveAdminMembers());
     setMembers(loadAdminMembers());
-    setCausesMonth(sumAdminCausesThisMonth());
-    setCauseTotals(summarizeAdminCauseTotals(loadAdminCauseContributions()));
     try {
       const lea = readLeaValleyShopForAdmin();
       setPendingHires(lea.pendingHires);
@@ -608,7 +601,6 @@ export function AdminOverviewPanel({
   useEffect(() => {
     refresh();
     const unsubM = subscribeAdminMembers(refresh);
-    const unsubC = subscribeAdminCauses(refresh);
     const onStorage = (e: StorageEvent) => {
       if (e.key && e.key !== SELLERS_STORAGE_KEY) return;
       refresh();
@@ -617,7 +609,6 @@ export function AdminOverviewPanel({
     window.addEventListener("forest-buddies-sellers-updated", refresh);
     return () => {
       unsubM();
-      unsubC();
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("forest-buddies-sellers-updated", refresh);
     };
@@ -648,10 +639,10 @@ export function AdminOverviewPanel({
           id: "causes" as const,
           label: "Causes",
           description: "Tree & cause ledger",
-          count: loadAdminCauseContributions().length,
+          count: causeRows.length,
         },
       ] as const,
-    [openReports.length, memberCount, shopCounts.total]
+    [openReports.length, memberCount, shopCounts.total, causeRows.length]
   );
 
   return (
@@ -672,7 +663,7 @@ export function AdminOverviewPanel({
             variant="outline"
             className="h-11 gap-2 sm:h-9"
             onClick={() => {
-              const r = exportCausesCsv();
+              const r = exportCausesCsv(causeRows);
               setExportNote(
                 r.rowCount === 0
                   ? `Causes CSV: headers only (${r.filename}).`
@@ -704,7 +695,7 @@ export function AdminOverviewPanel({
             variant="ghost"
             className="h-11 gap-2 sm:h-9"
             onClick={() => {
-              const r = exportIncomeSummaryCsv();
+              const r = exportIncomeSummaryCsv(causeRows);
               setExportNote(
                 r.rowCount === 0
                   ? `Income summary: headers only (${r.filename}).`
@@ -873,8 +864,7 @@ export function AdminOverviewPanel({
               Trees and causes
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              Causes this month £{causesMonth.toFixed(2)} · donate and checkout
-              gifts.
+              {`Donate and checkout gifts, all time. Causes this month £${causesMonth.toFixed(2)}.`}
             </p>
           </div>
           <Link

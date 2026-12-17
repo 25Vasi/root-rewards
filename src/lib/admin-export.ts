@@ -131,7 +131,9 @@ export function exportMembersCsv(
 }
 
 /** Combined income-style rows from members + causes (v1 optional). */
-export function buildIncomeSummaryCsv(): string {
+export function buildIncomeSummaryCsv(
+  causes: AdminCauseContribution[] = loadAdminCauseContributions()
+): string {
   const headers = [
     "date",
     "type",
@@ -152,7 +154,7 @@ export function buildIncomeSummaryCsv(): string {
       m.id,
     ]);
   }
-  for (const c of loadAdminCauseContributions()) {
+  for (const c of causes) {
     rows.push([
       isoDate(c.createdAt),
       "cause",
@@ -167,12 +169,14 @@ export function buildIncomeSummaryCsv(): string {
   return toCsv(headers, rows);
 }
 
-export function exportIncomeSummaryCsv(): {
+export function exportIncomeSummaryCsv(
+  causes?: AdminCauseContribution[]
+): {
   ok: true;
   filename: string;
   rowCount: number;
 } {
-  const csv = buildIncomeSummaryCsv();
+  const csv = buildIncomeSummaryCsv(causes);
   const rowCount = Math.max(0, csv.trim().split(/\r?\n/).length - 1);
   const filename = stampFilename("forest-buddies-income-summary");
   downloadCsv(filename, csv);

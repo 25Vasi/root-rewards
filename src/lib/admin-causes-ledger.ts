@@ -1,14 +1,18 @@
 /**
- * Admin-only cause / tree contribution ledger (localStorage).
- * Internal batching view — not public. Fed by donate + checkout cause gifts.
+ * Admin cause ledger kept in this browser (localStorage).
+ * Donate and checkout write it on the donor's device.
+ * Overview totals also read paid checkout and donation sessions — see
+ * admin-cause-gifts.ts — because this store is empty on the admin's browser.
  */
 
 import {
+  CAUSE_GIFT_MIN_GBP,
   CAUSES,
   emptyCauseSelection,
   getCause,
+  illustrativeUnitsForGift,
   selectionCost,
-  selectionTotalUnits,
+  type CauseGiftAmounts,
   type CauseId,
   type CauseSelection,
 } from "@/lib/causes";
@@ -88,9 +92,69 @@ export type AdminCauseTotal = {
 };
 
 function finiteAmount(value: unknown): number {
+  if (typeof value === "string") {
+    value = value.trim().replace(/£/g, "").replace(/,/g, "");
+  }
   const amount = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(amount) || amount <= 0) return 0;
   return Math.round(amount * 100) / 100;
+}
+
+/** Pounds from amount, or from cost / gift / amountCents when amount was not stored. */
+function readContributionAmount(row: Record<string, unknown>): number {
+  let amount = finiteAmount(row.amount);
+  if (amount <= 0) amount = finiteAmount(row.cost);
+  if (amount <= 0) amount = finiteAmount(row.gift);
+  if (amount <= 0) amount = finiteAmount(row.pounds);
+  if (amount <= 0) {
+    const cents = finiteAmount(row.amountCents);
+    if (cents > 0) amount = Math.round(cents) / 100;
+  }
+  return amount;
+}
+
+/**
+ * One ledger or checkout row → cause, units, and pounds.
+ * Demo shop counters (`unitsSupported`) are ignored.
+ * Exact gift pounds win over units × catalogue price.
+ */
+export function normalizeAdminCauseContribution(
+  row: unknown
+): AdminCauseContribution | null {
+  if (!row || typeof row !== "object") return null;
+  const record = row as Record<string, unknown>;
+  const cause = getCause(String(record.causeId ?? "").trim().toLowerCase());
+  if (!cause) return null;
+  let units = finiteUnits(record.units);
+  let amount = readContributionAmount(record);
+  if (amount < CAUSE_GIFT_MIN_GBP && units > 0) {
+    amount = Math.round(units * cause.unitPrice * 100) / 100;
+  }
+  if (units <= 0 && amount >= CAUSE_GIFT_MIN_GBP) {
+    units = illustrativeUnitsForGift(cause, amount);
+  }
+  if (units <= 0 && amount < CAUSE_GIFT_MIN_GBP) return null;
+  const createdAt =
+    typeof record.createdAt === "string" && record.createdAt
+      ? record.createdAt
+      : new Date(0).toISOString();
+  const email =
+    typeof record.userEmail === "string" ? record.userEmail : null;
+  return {
+    id:
+      typeof record.id === "string" && record.id
+        ? record.id
+        : `${cause.id}-${createdAt}`,
+    causeId: cause.id,
+    causeName: cause.name,
+    units,
+    amount,
+    createdAt,
+    source: record.source === "donate" ? "donate" : "checkout",
+    status: record.status === "pending" ? "pending" : "recorded",
+    batchId: typeof record.batchId === "string" ? record.batchId : "",
+    userEmail: email,
+  };
 }
 
 function finiteUnits(value: unknown): number {
@@ -110,12 +174,11 @@ export function summarizeAdminCauseTotals(
   const units = emptyCauseSelection();
   const amount = emptyCauseSelection();
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (!row || typeof row !== "object") continue;
-    const cause = getCause(row.causeId);
-    if (!cause) continue;
-    units[cause.id] += finiteUnits(row.units);
-    amount[cause.id] = Number(
-      (amount[cause.id] + finiteAmount(row.amount)).toFixed(2)
+    const normalized = normalizeAdminCauseContribution(row);
+    if (!normalized) continue;
+    units[normalized.causeId] += normalized.units;
+    amount[normalized.causeId] = Number(
+      (amount[normalized.causeId] + normalized.amount).toFixed(2)
     );
   }
   return CAUSES.map((cause) => ({
@@ -126,16 +189,30 @@ export function summarizeAdminCauseTotals(
   }));
 }
 
-/** Sum of contribution amounts in the current calendar month. */
-export function sumAdminCausesThisMonth(now = new Date()): number {
+/**
+ * Sum of gift amounts in the calendar month of `now`.
+ * Cause cards use the all-time total; only this figure is month-scoped.
+ */
+export function sumCauseAmountsInMonth(
+  rows: AdminCauseContribution[] | null | undefined,
+  now = new Date()
+): number {
   const y = now.getFullYear();
   const m = now.getMonth();
-  return loadAdminCauseContributions()
-    .filter((row) => {
-      const d = new Date(row.createdAt);
-      return d.getFullYear() === y && d.getMonth() === m;
-    })
-    .reduce((sum, row) => sum + row.amount, 0);
+  let total = 0;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const normalized = normalizeAdminCauseContribution(row);
+    if (!normalized) continue;
+    const created = new Date(normalized.createdAt);
+    if (created.getFullYear() !== y || created.getMonth() !== m) continue;
+    total += normalized.amount;
+  }
+  return Math.round(total * 100) / 100;
+}
+
+/** Sum of device-ledger amounts in the current calendar month. */
+export function sumAdminCausesThisMonth(now = new Date()): number {
+  return sumCauseAmountsInMonth(loadAdminCauseContributions(), now);
 }
 
 export function recordAdminCauseContribution(
@@ -145,10 +222,10 @@ export function recordAdminCauseContribution(
     status?: CauseContributionStatus;
     createdAt?: string;
     userEmail?: string | null;
+    /** Exact £ charged. Wins over units × catalogue price. */
+    gifts?: CauseGiftAmounts | null;
   }
 ): AdminCauseContribution[] {
-  if (selectionTotalUnits(selection) < 1) return [];
-
   const createdAt = opts.createdAt ?? new Date().toISOString();
   const status = opts.status ?? "recorded";
   const batchId = `batch-${Date.now()}`;
@@ -157,14 +234,24 @@ export function recordAdminCauseContribution(
   const created: AdminCauseContribution[] = [];
 
   for (const cause of CAUSES) {
-    const units = selection[cause.id] || 0;
-    if (units <= 0) continue;
+    const exact = finiteAmount(opts.gifts?.[cause.id]);
+    const selectedUnits = Math.floor(selection[cause.id] || 0);
+    const units =
+      selectedUnits > 0
+        ? selectedUnits
+        : illustrativeUnitsForGift(cause, exact);
+    if (units <= 0 && exact < CAUSE_GIFT_MIN_GBP) continue;
+    const amount =
+      exact >= CAUSE_GIFT_MIN_GBP
+        ? exact
+        : Math.round(Math.max(units, 0) * cause.unitPrice * 100) / 100;
+    if (amount < CAUSE_GIFT_MIN_GBP && units <= 0) continue;
     const row: AdminCauseContribution = {
       id: `cause-${Date.now()}-${cause.id}-${Math.random().toString(36).slice(2, 6)}`,
       causeId: cause.id,
       causeName: cause.name,
-      units,
-      amount: units * cause.unitPrice,
+      units: Math.max(units, 0),
+      amount,
       createdAt,
       source: opts.source,
       status,

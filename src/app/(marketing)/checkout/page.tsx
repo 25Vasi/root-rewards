@@ -327,6 +327,7 @@ export default function CheckoutPage() {
     saveLastDonation(causeSelection, {
       source: "checkout",
       userEmail: email || null,
+      gifts: syncedGifts,
     });
     recordAffiliateConversion({
       orderTotal: firstPartySubtotal,
