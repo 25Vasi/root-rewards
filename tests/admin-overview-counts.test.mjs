@@ -132,13 +132,18 @@ describe("Admin Overview counts (real module)", () => {
     assert.doesNotMatch(overview, /Visitor numbers — coming soon/);
     assert.doesNotMatch(overview, /Visitor analytics coming soon/);
     assert.doesNotMatch(overview, /"—"/);
-    assert.match(overview, /Pending seller applications/);
-    assert.match(overview, /Pending products/);
+    assert.match(overview, /Seller applications/);
+    assert.match(overview, /Products awaiting approval/);
+    assert.match(overview, /Listing reports/);
+    assert.match(overview, /Needs attention/);
     assert.match(overview, /view: "shops"/);
     assert.match(overview, /view: "listings"/);
     assert.match(overview, /Recent activity/);
     assert.match(overview, /buildAdminRecentActivity/);
-    assert.match(overview, /emptyHeadline/);
+    assert.match(
+      overview,
+      /no seller applications, listings, or reports/
+    );
 
     const sellers = readFileSync(
       join(root, "src/components/admin/admin-sellers-panel.tsx"),

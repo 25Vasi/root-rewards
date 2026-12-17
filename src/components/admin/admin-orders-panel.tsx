@@ -263,7 +263,7 @@ export function AdminOrdersPanel() {
             Marketplace orders
           </CardTitle>
           <CardDescription>
-            Order number, customer email, GBP total, and status.
+            User, amount, status, and date for each Stripe marketplace order.
           </CardDescription>
           <div className="space-y-3 pt-3">
             <label htmlFor="admin-order-search" className="block">
@@ -338,10 +338,10 @@ export function AdminOrdersPanel() {
                   <thead className="border-b border-border/80 bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
                     <tr>
                       <th className="px-4 py-3 font-medium">Order</th>
-                      <th className="px-4 py-3 font-medium">Customer</th>
-                      <th className="px-4 py-3 font-medium">Placed</th>
+                      <th className="px-4 py-3 font-medium">User</th>
+                      <th className="px-4 py-3 font-medium">Date</th>
                       <th className="px-4 py-3 font-medium">Items</th>
-                      <th className="px-4 py-3 font-medium">Total</th>
+                      <th className="px-4 py-3 font-medium">Amount</th>
                       <th className="px-4 py-3 font-medium">Status</th>
                     </tr>
                   </thead>

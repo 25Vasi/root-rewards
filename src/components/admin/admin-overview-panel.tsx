@@ -384,6 +384,10 @@ export function AdminOverviewPanel({
   const pendingListingsAlert = pendingSummary.listings;
   const singlePendingShopUid =
     pendingQueue.shops.length === 1 ? pendingQueue.shops[0].uid : null;
+  const attentionTotal =
+    pendingSummary.applications +
+    pendingListingsAlert.total +
+    openReports.length;
 
   const pendingTarget =
     pendingQueue.products[0]?.seller.uid ?? pendingQueue.shops[0]?.uid ?? null;
@@ -709,18 +713,41 @@ export function AdminOverviewPanel({
         </div>
       </div>
 
-      {applicationsReady ? (
-        <div role="status" aria-live="polite">
-          {pendingSummary.total > 0 ? (
+      {applicationsReady || openReports.length > 0 ? (
+        <section
+          aria-labelledby="admin-overview-attention"
+          className="space-y-3"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <h3
+              id="admin-overview-attention"
+              className="font-heading text-lg font-semibold text-primary"
+            >
+              Needs attention
+            </h3>
+            {attentionTotal > 0 ? (
+              <Badge className="bg-amber-100 text-amber-950 tabular-nums">
+                {attentionTotal}
+              </Badge>
+            ) : applicationsReady ? (
+              <Badge
+                variant="secondary"
+                className="bg-emerald-100 text-emerald-900"
+              >
+                Clear
+              </Badge>
+            ) : null}
+          </div>
+          {attentionTotal > 0 ? (
             <div
               className={cn(
                 "grid gap-3",
-                pendingSummary.applications > 0 &&
-                  pendingListingsAlert.total > 0 &&
-                  "lg:grid-cols-2"
+                attentionTotal > 1 && "lg:grid-cols-2"
               )}
             >
-              {pendingSummary.applicationsHeadline ? (
+              {applicationsReady && pendingSummary.applicationsHeadline ? (
                 <PendingApprovalCard
                   icon={Store}
                   headline={pendingSummary.applicationsHeadline}
@@ -739,7 +766,7 @@ export function AdminOverviewPanel({
                   }
                 />
               ) : null}
-              {pendingListingsAlert.total > 0 ? (
+              {applicationsReady && pendingListingsAlert.total > 0 ? (
                 <PendingApprovalCard
                   icon={ShoppingBag}
                   headline={pendingListingsAlert.headline}
@@ -749,14 +776,35 @@ export function AdminOverviewPanel({
                   onOpen={() => onNavigate("sellers", null, "listings")}
                 />
               ) : null}
+              {openReports.length > 0 ? (
+                <PendingApprovalCard
+                  icon={Flag}
+                  headline={
+                    openReports.length === 1
+                      ? "1 listing report waiting for review"
+                      : `${openReports.length} listing reports waiting for review`
+                  }
+                  detail="Open Admin → Reports to resolve or dismiss."
+                  href="/admin?tab=reports"
+                  cta={
+                    openReports.length === 1
+                      ? "Review report"
+                      : "Review reports"
+                  }
+                  onOpen={() => onNavigate("reports")}
+                />
+              ) : null}
             </div>
-          ) : (
+          ) : applicationsReady ? (
             <div className="flex items-start gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-950">
               <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-800" />
-              <p>{pendingSummary.emptyHeadline}</p>
+              <p>
+                All caught up — no seller applications, listings, or reports
+                waiting for review
+              </p>
             </div>
-          )}
-        </div>
+          ) : null}
+        </section>
       ) : null}
 
       {exportNote ? (
@@ -770,24 +818,44 @@ export function AdminOverviewPanel({
           id="admin-overview-pending"
           className="font-heading text-lg font-semibold text-primary"
         >
-          Pending
+          Pending at a glance
         </h3>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <LinkedStatTile
             icon={Store}
-            label="Pending seller applications"
+            label="Seller applications"
             value={pendingApplicationsValue}
-            hint="Open Sellers"
+            hint={
+              applicationsReady && pendingSummary.applications > 0
+                ? "Needs review · Open Sellers"
+                : "Open Sellers"
+            }
             href={adminSellersHref({ view: "shops" })}
             onOpen={() => onNavigate("sellers", null, "shops")}
           />
           <LinkedStatTile
             icon={ShoppingBag}
-            label="Pending products"
+            label="Products awaiting approval"
             value={pendingProductsValue}
-            hint="Open Sellers → Listings"
+            hint={
+              applicationsReady && pendingQueue.products.length > 0
+                ? "Needs review · Sellers → Listings"
+                : "Open Sellers → Listings"
+            }
             href={adminSellersHref({ view: "listings" })}
             onOpen={() => onNavigate("sellers", null, "listings")}
+          />
+          <LinkedStatTile
+            icon={Flag}
+            label="Listing reports"
+            value={String(openReports.length)}
+            hint={
+              openReports.length > 0
+                ? "Needs review · Open Reports"
+                : "Open Reports"
+            }
+            href="/admin?tab=reports"
+            onOpen={() => onNavigate("reports")}
           />
         </div>
       </section>
@@ -837,12 +905,6 @@ export function AdminOverviewPanel({
           label="Active members"
           value={String(memberCount)}
           hint="Impact Member (ledger)"
-        />
-        <StatTile
-          icon={Flag}
-          label="New listing reports"
-          value={String(openReports.length)}
-          hint="Awaiting review"
         />
         <LinkedStatTile
           icon={TreePine}
