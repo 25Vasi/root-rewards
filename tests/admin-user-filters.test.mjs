@@ -127,7 +127,7 @@ describe("admin user filters", function () {
       "utf8"
     );
     const page = readFileSync(join(root, "src/app/admin/page.tsx"), "utf8");
-    assert.match(page, /AdminUsersPanel/);
+    assert.match(page, /<AdminUsersPanel \/>/);
     assert.match(panel, /Search by name or email/);
     assert.match(panel, /label: "Active"/);
     assert.match(panel, /label: "Suspended"/);
@@ -135,5 +135,7 @@ describe("admin user filters", function () {
     assert.match(panel, /lg:hidden/);
     assert.match(panel, /Total users/);
     assert.match(panel, /User tree total/);
+    assert.match(panel, /\/api\/admin\/users/);
+    assert.doesNotMatch(panel, /demo roster/);
   });
 });

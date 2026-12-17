@@ -1,13 +1,14 @@
 "use client";
 
-import { TreePine, TrendingUp, Users } from "lucide-react";
-import { useMemo, useState, type ComponentType } from "react";
+import { Loader2, RefreshCw, TreePine, TrendingUp, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
 
 import {
   AdminFilterChips,
   AdminStatusBadge,
 } from "@/components/admin/admin-status-controls";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -15,6 +16,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useAuth } from "@/contexts/auth-context";
+import { parseAdminDirectoryUsersResponse } from "@/lib/admin-directory-users";
 import {
   adminUserAccountStatus,
   adminUserRoleLabel,
@@ -45,12 +48,19 @@ function RoleBadge({ role }: { role: AdminDirectoryUserRole }) {
 }
 
 function UserIdentity({ user }: { user: AdminDirectoryUser }) {
+  const name = user.name.trim();
+  const email = user.email.trim();
+  const nameIsEmail = name.toLowerCase() === email.toLowerCase();
   return (
     <div className="min-w-0">
-      <div className="text-base font-semibold text-primary">{user.name}</div>
-      <div className="mt-0.5 break-all text-sm text-muted-foreground">
-        {user.email}
+      <div className="break-words text-base font-semibold text-primary">
+        {name || email}
       </div>
+      {!nameIsEmail && email ? (
+        <div className="mt-0.5 break-all text-sm text-muted-foreground">
+          {email}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -137,12 +147,66 @@ function StatCard({
   );
 }
 
-export function AdminUsersPanel({ users }: { users: AdminDirectoryUser[] }) {
+export function AdminUsersPanel() {
+  const { user } = useAuth();
+  const [users, setUsers] = useState<AdminDirectoryUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [source, setSource] = useState<"firestore" | "unconfigured" | null>(
+    null
+  );
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<AdminUserStatusFilter>("all");
 
-  const affiliateCount = users.filter((user) => user.role === "affiliate").length;
-  const treeTotal = users.reduce((sum, user) => sum + user.treesPlanted, 0);
+  const load = useCallback(async () => {
+    const email = user?.email?.trim();
+    if (!email) {
+      setError("Sign in as admin to load users.");
+      setUsers([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/admin/users?email=${encodeURIComponent(email)}`,
+        {
+          headers: { "x-admin-email": email },
+          cache: "no-store",
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        users?: unknown;
+        source?: "firestore" | "unconfigured";
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error ?? "Could not load users.");
+        setUsers([]);
+        setSource(null);
+        return;
+      }
+      setUsers(parseAdminDirectoryUsersResponse(data));
+      setSource(data.source ?? null);
+      if (data.error && (data.users == null || !Array.isArray(data.users) || data.users.length === 0)) {
+        setError(data.error);
+      }
+    } catch {
+      setError("Could not load users.");
+      setUsers([]);
+      setSource(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.email]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const affiliateCount = users.filter((row) => row.role === "affiliate").length;
+  const treeTotal = users.reduce((sum, row) => sum + row.treesPlanted, 0);
 
   const searched = useMemo(
     () => filterAdminUsers(users, "all", query),
@@ -165,7 +229,8 @@ export function AdminUsersPanel({ users }: { users: AdminDirectoryUser[] }) {
   ];
 
   const emptyMessage = (() => {
-    if (users.length === 0) return "No users on the demo roster yet.";
+    if (loading) return "Loading users…";
+    if (users.length === 0) return "No users yet.";
     if (query.trim()) return "No users match that name or email.";
     if (statusFilter === "active") return "No active users.";
     if (statusFilter === "suspended") return "No suspended users.";
@@ -174,34 +239,63 @@ export function AdminUsersPanel({ users }: { users: AdminDirectoryUser[] }) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-heading text-2xl font-semibold text-primary">
-          User management
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Customers and affiliates on the demo roster. Totals stay on the full
-          list when you search or filter.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="font-heading text-2xl font-semibold text-primary">
+            User management
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Real accounts from Firebase. Totals stay on the full list when you
+            search or filter.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-11 shrink-0 sm:h-9"
+          onClick={() => void load()}
+          disabled={loading}
+        >
+          {loading ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <RefreshCw className="size-4" />
+          )}
+          Refresh
+        </Button>
       </div>
+
+      {error ? (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          {error}
+        </p>
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard
           icon={Users}
           label="Total users"
-          value={String(users.length)}
-          hint="Demo roster"
+          value={loading ? "—" : String(users.length)}
+          hint={
+            source === "firestore"
+              ? "Firestore profiles"
+              : source === "unconfigured"
+                ? "Firebase Admin not configured"
+                : "Signed-in accounts"
+          }
         />
         <StatCard
           icon={TrendingUp}
           label="Affiliates"
-          value={String(affiliateCount)}
+          value={loading ? "—" : String(affiliateCount)}
           hint="Earning commissions"
         />
         <StatCard
           icon={TreePine}
           label="User tree total"
-          value={String(treeTotal)}
-          hint="From checkout donations"
+          value={loading ? "—" : String(treeTotal)}
+          hint="From profile totals when present"
           accent
         />
       </div>
@@ -237,31 +331,40 @@ export function AdminUsersPanel({ users }: { users: AdminDirectoryUser[] }) {
               options={filterOptions}
             />
             <p className="text-sm text-muted-foreground">
-              {visible.length === 1 ? "1 user" : `${visible.length} users`}
+              {loading
+                ? "Loading…"
+                : visible.length === 1
+                  ? "1 user"
+                  : `${visible.length} users`}
             </p>
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          {visible.length === 0 ? (
+          {loading ? (
+            <div className="flex items-center justify-center gap-2 px-6 py-12 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              Loading users…
+            </div>
+          ) : visible.length === 0 ? (
             <p className="px-6 py-12 text-center text-sm text-muted-foreground">
               {emptyMessage}
             </p>
           ) : (
             <>
               <ul className="divide-y lg:hidden">
-                {visible.map((user) => {
-                  const status = adminUserAccountStatus(user);
+                {visible.map((row) => {
+                  const status = adminUserAccountStatus(row);
                   const badge = adminUserStatusBadge(status);
                   return (
                     <li
-                      key={user.id}
+                      key={row.id}
                       className={`space-y-3 border-l-4 px-4 py-4 ${userEdge(status)} ${userTint(status)}`}
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <UserIdentity user={user} />
+                        <UserIdentity user={row} />
                         <AdminStatusBadge label={badge.label} tone={badge.tone} />
                       </div>
-                      <UserFacts user={user} />
+                      <UserFacts user={row} />
                     </li>
                   );
                 })}
@@ -280,24 +383,24 @@ export function AdminUsersPanel({ users }: { users: AdminDirectoryUser[] }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {visible.map((user) => {
-                      const status = adminUserAccountStatus(user);
+                    {visible.map((row) => {
+                      const status = adminUserAccountStatus(row);
                       const badge = adminUserStatusBadge(status);
                       return (
                         <tr
-                          key={user.id}
+                          key={row.id}
                           className={`align-top ${userTint(status)}`}
                         >
                           <td
                             className={`border-l-4 px-4 py-4 font-semibold text-primary ${userEdge(status)}`}
                           >
-                            {user.name}
+                            {row.name}
                           </td>
                           <td className="max-w-[240px] break-all px-4 py-4 text-foreground">
-                            {user.email}
+                            {row.email}
                           </td>
                           <td className="whitespace-nowrap px-4 py-4 text-muted-foreground">
-                            {user.joined}
+                            {row.joined}
                           </td>
                           <td className="px-4 py-4">
                             <AdminStatusBadge
@@ -306,13 +409,13 @@ export function AdminUsersPanel({ users }: { users: AdminDirectoryUser[] }) {
                             />
                           </td>
                           <td className="px-4 py-4">
-                            <RoleBadge role={user.role} />
+                            <RoleBadge role={row.role} />
                           </td>
                           <td className="px-4 py-4 tabular-nums text-foreground">
-                            {user.orders}
+                            {row.orders}
                           </td>
                           <td className="px-4 py-4 tabular-nums text-foreground">
-                            {user.treesPlanted}
+                            {row.treesPlanted}
                           </td>
                         </tr>
                       );

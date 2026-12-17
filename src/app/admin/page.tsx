@@ -51,7 +51,6 @@ import { AdminSellersPanel } from "@/components/admin/admin-sellers-panel";
 import { AdminUsersPanel } from "@/components/admin/admin-users-panel";
 import { useAdminPendingQueue } from "@/components/admin/use-admin-pending-queue";
 import { isAdminUser } from "@/lib/admin";
-import type { AdminDirectoryUser } from "@/lib/admin-user-filters";
 import {
   parseAdminSellersView,
   type AdminSellersView,
@@ -132,58 +131,6 @@ const CATEGORIES = [
 ];
 
 const INITIAL_ORDERS: AdminOrder[] = [];
-const INITIAL_USERS: AdminDirectoryUser[] = [
-  {
-    id: "u1",
-    name: "Maya Chen",
-    email: "maya@eco.co",
-    role: "affiliate",
-    joined: "Mar 2026",
-    orders: 12,
-    treesPlanted: 28,
-    status: "active",
-  },
-  {
-    id: "u2",
-    name: "Jake Rivera",
-    email: "jake@green.io",
-    role: "customer",
-    joined: "Apr 2026",
-    orders: 5,
-    treesPlanted: 8,
-    status: "active",
-  },
-  {
-    id: "u3",
-    name: "Luna Park",
-    email: "luna@root.app",
-    role: "affiliate",
-    joined: "Jan 2026",
-    orders: 21,
-    treesPlanted: 64,
-    status: "active",
-  },
-  {
-    id: "u4",
-    name: "Sam Okonkwo",
-    email: "sam@earth.org",
-    role: "customer",
-    joined: "May 2026",
-    orders: 3,
-    treesPlanted: 4,
-    status: "suspended",
-  },
-  {
-    id: "u5",
-    name: "Ada Forest",
-    email: "ada@forest.co",
-    role: "customer",
-    joined: "Feb 2026",
-    orders: 9,
-    treesPlanted: 17,
-    status: "active",
-  },
-];
 
 const emptyProductForm = {
   name: "",
@@ -235,7 +182,6 @@ export default function AdminDashboard() {
   );
   const [productSaving, setProductSaving] = useState(false);
   const [orders] = useState<AdminOrder[]>(INITIAL_ORDERS);
-  const [users] = useState<AdminDirectoryUser[]>(INITIAL_USERS);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyProductForm);
@@ -326,9 +272,7 @@ export default function AdminDashboard() {
       .filter((o) => o.status !== "Cancelled")
       .reduce((sum, o) => sum + o.total, 0);
     const treesFromOrders = orders.reduce((sum, o) => sum + o.trees, 0);
-    const treesFromUsers = users.reduce((sum, u) => sum + u.treesPlanted, 0);
-    const treesPlanted = treesFromOrders + treesFromUsers;
-    const activeUsers = users.length;
+    const treesPlanted = treesFromOrders;
     const openOrders = orders.filter(
       (o) => o.status === "Processing" || o.status === "Shipped"
     ).length;
@@ -350,18 +294,12 @@ export default function AdminDashboard() {
       totalSales,
       treesPlanted,
       treesThisMonth: treesFromOrders,
-      activeUsers,
       openOrders,
       avgOrderValue,
       lowStock,
       co2OffsetKg,
     };
-  }, [orders, products, users]);
-
-  const directoryUsers = useMemo(
-    () => users.map((row) => ({ id: row.id, email: row.email, name: row.name })),
-    [users]
-  );
+  }, [orders, products]);
 
   function openAddForm() {
     setEditingId(null);
@@ -733,7 +671,7 @@ export default function AdminDashboard() {
         {tab === "overview" && (
           <AdminOverviewPanel
             pending={pending}
-            directoryUsers={directoryUsers}
+            directoryUsers={[]}
             onNavigate={(t, shopUid, view) => {
               if (t === "sellers") {
                 setSellersShopUid(shopUid ?? null);
@@ -1740,7 +1678,7 @@ export default function AdminDashboard() {
 
         {tab === "orders" && <AdminOrdersPanel />}
 
-        {tab === "users" && <AdminUsersPanel users={users} />}
+        {tab === "users" && <AdminUsersPanel />}
 
         {tab === "trees" && (
           <div className="space-y-6">
@@ -1749,16 +1687,16 @@ export default function AdminDashboard() {
                 Trees planted tracking
               </h2>
               <p className="mt-1 text-muted-foreground">
-                Checkout donations and community impact (demo totals).
+                Checkout donations and community impact.
               </p>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <StatCard
                 icon={TreePine}
                 label="Total trees"
                 value={stats.treesPlanted.toLocaleString()}
-                hint="All sources"
+                hint="From checkout donations"
                 accent
               />
               <StatCard
@@ -1768,14 +1706,6 @@ export default function AdminDashboard() {
                 hint="Recent checkout donations"
               />
               <StatCard
-                icon={Users}
-                label="From users"
-                value={String(
-                  users.reduce((sum, u) => sum + u.treesPlanted, 0)
-                )}
-                hint="Lifetime lifetime totals"
-              />
-              <StatCard
                 icon={TrendingUp}
                 label="CO₂ offset"
                 value={`${(stats.co2OffsetKg / 1000).toFixed(1)}t`}
@@ -1783,15 +1713,19 @@ export default function AdminDashboard() {
               />
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-2">
-              <Card className="border-emerald-200 bg-emerald-50/40">
-                <CardHeader>
-                  <CardTitle className="font-heading text-emerald-800">
-                    Donations by order
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {orders
+            <Card className="border-emerald-200 bg-emerald-50/40">
+              <CardHeader>
+                <CardTitle className="font-heading text-emerald-800">
+                  Donations by order
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {orders.filter((o) => o.trees > 0).length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    No tree donations from orders yet.
+                  </p>
+                ) : (
+                  orders
                     .filter((o) => o.trees > 0)
                     .map((order) => (
                       <div
@@ -1808,44 +1742,10 @@ export default function AdminDashboard() {
                           {order.trees} trees
                         </div>
                       </div>
-                    ))}
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle className="font-heading">Top planters</CardTitle>
-                  <CardDescription>
-                    Users with the most trees donated.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {[...users]
-                    .sort((a, b) => b.treesPlanted - a.treesPlanted)
-                    .map((u, index) => (
-                      <div
-                        key={u.id}
-                        className="flex items-center justify-between rounded-xl border px-4 py-3 text-sm"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                            {index + 1}
-                          </span>
-                          <div>
-                            <div className="font-medium">{u.name}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {u.email}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="font-semibold text-emerald-700">
-                          {u.treesPlanted}
-                        </div>
-                      </div>
-                    ))}
-                </CardContent>
-              </Card>
-            </div>
+                    ))
+                )}
+              </CardContent>
+            </Card>
           </div>
         )}
 
