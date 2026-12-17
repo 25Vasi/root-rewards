@@ -209,7 +209,7 @@ describe("Admin overview quick search", () => {
     const page = readFileSync(join(root, "src/app/admin/page.tsx"), "utf8");
     assert.match(page, /parseAdminSellersView\(params\.get\("view"\)\)/);
     assert.match(page, /tab === "orders"/);
-    assert.match(page, /directoryUsers=\{directoryUsers\}/);
+    assert.match(page, /directoryUsers=\{\[\]\}/);
     assert.match(page, /tab === "orders" && <AdminOrdersPanel \/>/);
 
     const route = readFileSync(
@@ -218,6 +218,7 @@ describe("Admin overview quick search", () => {
     );
     assert.match(route, /isAdminUser/);
     assert.match(route, /searchAdminUsersByEmail/);
+    assert.match(route, /listAdminDirectoryUsers/);
     assert.equal(lib.ADMIN_ORDERS_HREF, "/admin?tab=orders");
   });
 });

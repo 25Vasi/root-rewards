@@ -1,5 +1,5 @@
 /**
- * Admin → Users filters for the demo roster.
+ * Admin → Users filters for the Firestore directory.
  * Status is Active or Suspended. Search matches name or email.
  */
 
