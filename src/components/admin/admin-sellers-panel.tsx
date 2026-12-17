@@ -14,6 +14,13 @@ import {
   XCircle,
 } from "lucide-react";
 
+import {
+  AdminFilterChips,
+  AdminStatusBadge,
+  adminApproveButtonClass,
+  adminRejectButtonClass,
+  type AdminStatusTone,
+} from "@/components/admin/admin-status-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,10 +52,18 @@ import {
   readLeaValleyShopForAdmin,
 } from "@/lib/lea-valley-admin";
 import {
+  approveStudioTeeListing,
+  ensureLocalSellerListingForReview,
+} from "@/lib/admin-listing-review";
+import {
+  matchesShopSearch,
+  matchesShopStatus,
+  type AdminShopStatusFilter,
+} from "@/lib/admin-queue-filters";
+import {
   buildShopsForAdmin,
   isAdminListingRow,
   isDemoLeaValleyShop,
-  isForestBuddiesStudio,
   isLeaValleyCycleHireShop,
   pendingOnAdminShops,
   refreshShopApplicationsNow,
@@ -143,20 +158,23 @@ function legalTypeLabel(sellerType?: SellerType | null): string {
   return "—";
 }
 
-function sellerAccountBadge(status: SellerStatus) {
+function sellerAccountBadge(status: SellerStatus): {
+  label: string;
+  tone: AdminStatusTone;
+} {
   switch (status) {
     case "approved":
-      return { label: "Approved", className: "bg-emerald-100 text-emerald-800" };
+      return { label: "Approved", tone: "approved" };
     case "paused":
-      return { label: "Paused", className: "bg-amber-100 text-amber-950" };
+      return { label: "Paused", tone: "paused" };
     case "rejected":
-      return { label: "Rejected", className: "bg-destructive/10 text-destructive" };
+      return { label: "Rejected", tone: "rejected" };
     case "pending":
-      return { label: "Pending", className: "bg-gold/25 text-primary" };
+      return { label: "Pending", tone: "pending" };
     case "none":
-      return { label: "Canceled", className: "bg-muted text-muted-foreground" };
+      return { label: "Canceled", tone: "neutral" };
     default:
-      return { label: status, className: "bg-muted text-muted-foreground" };
+      return { label: status, tone: "neutral" };
   }
 }
 
@@ -166,14 +184,17 @@ function listingTypeBadgeClass(listingType?: string) {
   return undefined;
 }
 
-function listingBadge(status: ProductApprovalStatus) {
+function listingBadge(status: ProductApprovalStatus): {
+  label: string;
+  tone: AdminStatusTone;
+} {
   switch (status) {
     case "approved":
-      return { label: "Approved", className: "bg-emerald-100 text-emerald-800" };
+      return { label: "Live", tone: "live" };
     case "rejected":
-      return { label: "Rejected", className: "bg-destructive/10 text-destructive" };
+      return { label: "Rejected", tone: "rejected" };
     default:
-      return { label: "Pending", className: "bg-gold/25 text-primary" };
+      return { label: "Pending", tone: "pending" };
   }
 }
 
@@ -273,21 +294,25 @@ function ShopActions({
   onClearTrust: () => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
       {shop.status !== "approved" && shop.status !== "paused" && (
-        <Button size="sm" className="gap-1" onClick={onApprove}>
-          <Check className="size-3.5" />
+        <Button className={adminApproveButtonClass} onClick={onApprove}>
+          <Check className="size-4" />
           Approve
         </Button>
       )}
       {shop.status === "paused" && (
-        <Button size="sm" className="gap-1" onClick={onApprove}>
-          <Check className="size-3.5" />
+        <Button className={adminApproveButtonClass} onClick={onApprove}>
+          <Check className="size-4" />
           Resume
         </Button>
       )}
       {shop.status === "approved" && (
-        <Button size="sm" variant="outline" onClick={onPause}>
+        <Button
+          variant="outline"
+          className="h-11 min-h-11 w-full px-4 font-semibold sm:w-auto"
+          onClick={onPause}
+        >
           Pause
         </Button>
       )}
@@ -308,13 +333,81 @@ function ShopActions({
         </Button>
       )}
       {shop.status !== "rejected" && shop.status !== "none" && (
+        <Button className={adminRejectButtonClass} onClick={onReject}>
+          <XCircle className="size-4" />
+          Reject
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function shopLiveListingCount(shop: SellerProfile, sellers: SellerProfile[]) {
+  const approved = shop.products.filter((product) => product.status === "approved")
+    .length;
+  const extraServices = isLeaValleyCycleHireShop(shop)
+    ? pendingServiceRows(sellers).filter(
+        (row) => !shop.products.some((product) => product.id === row.product.id)
+      ).length
+    : 0;
+  return { approved, total: shop.products.length + extraServices };
+}
+
+function ShopListActions({
+  shop,
+  approving,
+  onView,
+  onApprove,
+  onResume,
+  onPause,
+  onReject,
+}: {
+  shop: SellerProfile;
+  approving: boolean;
+  onView: () => void;
+  onApprove: () => void;
+  onResume: () => void;
+  onPause: () => void;
+  onReject: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+      <Button
+        variant="outline"
+        className="h-11 min-h-11 w-full gap-1.5 font-semibold sm:w-auto"
+        onClick={onView}
+      >
+        <Eye className="size-4" />
+        View
+      </Button>
+      {shop.status !== "approved" && shop.status !== "paused" && (
         <Button
-          size="sm"
-          variant="outline"
-          className="gap-1 text-destructive"
-          onClick={onReject}
+          className={adminApproveButtonClass}
+          disabled={approving}
+          onClick={onApprove}
         >
-          <XCircle className="size-3.5" />
+          <Check className="size-4" />
+          {approving ? "Approving…" : "Approve"}
+        </Button>
+      )}
+      {shop.status === "paused" && (
+        <Button className={adminApproveButtonClass} onClick={onResume}>
+          <Check className="size-4" />
+          Resume
+        </Button>
+      )}
+      {shop.status === "approved" && (
+        <Button
+          variant="outline"
+          className="h-11 min-h-11 w-full font-semibold sm:w-auto"
+          onClick={onPause}
+        >
+          Pause
+        </Button>
+      )}
+      {shop.status !== "rejected" && shop.status !== "none" && (
+        <Button className={adminRejectButtonClass} onClick={onReject}>
+          <XCircle className="size-4" />
           Reject
         </Button>
       )}
@@ -342,6 +435,9 @@ export function AdminSellersPanel({
   const [listingFilter, setListingFilter] = useState<
     "All" | ProductApprovalStatus
   >("pending");
+  const [shopQuery, setShopQuery] = useState("");
+  const [shopStatusFilter, setShopStatusFilter] =
+    useState<AdminShopStatusFilter>("all");
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState("");
   const [leaListings, setLeaListings] = useState<{
@@ -374,60 +470,14 @@ export function AdminSellersPanel({
     setListingReviewError(null);
     // Ensure local row exists so marketplace sync can read full product fields
     // when Admin is reviewing a Firestore-only listing (other device submitted).
-    if (product) {
-      const all = loadAllSellers();
-      const shop = all[sellerUid];
-      if (shop && !shop.products.some((row) => row.id === productId)) {
-        all[sellerUid] = {
-          ...shop,
-          products: [{ ...product, status }, ...shop.products],
-        };
-        saveAllSellers(all);
-      } else if (!shop) {
-        const app = shopApplications.find(
-          (row) =>
-            row.id.trim().toLowerCase() === sellerUid.trim().toLowerCase() ||
-            (row.slug || "").trim().toLowerCase() ===
-              sellerUid.trim().toLowerCase()
-        );
-        const fromLocal = allSellers.find((row) => row.uid === sellerUid);
-        const base = fromLocal ??
-          (app
-            ? {
-                uid: app.id,
-                email: app.email,
-                shopName: app.shopName,
-                slug: app.slug || app.id,
-                status: "approved" as const,
-                products: [] as SellerProduct[],
-                earnings: {
-                  total: 0,
-                  pending: 0,
-                  available: 0,
-                  thisMonth: 0,
-                  orders: 0,
-                },
-                analytics: {
-                  views: 0,
-                  viewsThisMonth: 0,
-                  sales: 0,
-                  salesThisMonth: 0,
-                  conversionRate: 0,
-                },
-                payouts: [],
-                appliedAt: app.appliedAt,
-                bio: "",
-              }
-            : null);
-        if (base) {
-          all[sellerUid] = {
-            ...base,
-            products: [{ ...product, status }],
-          };
-          saveAllSellers(all);
-        }
-      }
-    }
+    ensureLocalSellerListingForReview({
+      sellerUid,
+      productId,
+      product,
+      status,
+      shopApplications,
+      sellers: allSellers,
+    });
     const result = await setProductApproval(
       sellerUid,
       productId,
@@ -756,59 +806,16 @@ export function AdminSellersPanel({
     const adminEmail = user?.email?.trim() || "";
     void (async () => {
       const idToken = user ? await user.getIdToken() : "";
-      const res = await fetch("/api/shop-applications", {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "x-admin-email": adminEmail,
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
-        body: JSON.stringify({ id: STUDIO_TEE_ID, adminEmail }),
-      });
-      if (!res.ok) return;
-      return res;
-    })()
-      .then((res) => {
-        if (!res) return;
-        setShopApplications((prev) =>
-          prev.map((row) =>
-            row.id === STUDIO_TEE_ID ? { ...row, status: "approved" } : row
-          )
-        );
-        const all = loadAllSellers();
-        let changed = false;
-        for (const key of Object.keys(all)) {
-          if (key.startsWith("demo-")) continue;
-          const shop = all[key];
-          if (!shop || !isForestBuddiesStudio(shop)) continue;
-          if (
-            !shop.products?.some(
-              (product) =>
-                isStudioTeeName(product.name) && product.status !== "approved"
-            )
-          ) {
-            continue;
-          }
-          all[key] = {
-            ...shop,
-            products: shop.products.map((product) =>
-              isStudioTeeName(product.name)
-                ? {
-                    ...product,
-                    status: "approved" as const,
-                    autoApproved: false,
-                    reviewedAt: new Date().toISOString(),
-                  }
-                : product
-            ),
-          };
-          changed = true;
-        }
-        if (changed) saveAllSellers(all);
-      })
-      .catch((err) => {
-        console.warn("[admin] Studio tee was not approved", err);
-      });
+      const ok = await approveStudioTeeListing({ idToken, adminEmail });
+      if (!ok) return;
+      setShopApplications((prev) =>
+        prev.map((row) =>
+          row.id === STUDIO_TEE_ID ? { ...row, status: "approved" } : row
+        )
+      );
+    })().catch((err) => {
+      console.warn("[admin] Studio tee was not approved", err);
+    });
   }
 
   const shopCounts = useMemo(
@@ -910,9 +917,30 @@ export function AdminSellersPanel({
     });
   }, [shopsForAdmin]);
 
+  const searchedShops = useMemo(
+    () => sortedShops.filter((shop) => matchesShopSearch(shop, shopQuery)),
+    [sortedShops, shopQuery]
+  );
+  const shopStatusCounts = useMemo(
+    () => ({
+      all: searchedShops.length,
+      pending: searchedShops.filter((shop) => shop.status === "pending").length,
+      approved: searchedShops.filter((shop) => shop.status === "approved")
+        .length,
+      paused: searchedShops.filter((shop) => shop.status === "paused").length,
+    }),
+    [searchedShops]
+  );
+  const filteredShops = useMemo(
+    () =>
+      searchedShops.filter((shop) =>
+        matchesShopStatus(shop.status, shopStatusFilter)
+      ),
+    [searchedShops, shopStatusFilter]
+  );
   const tableShops = useMemo(
-    () => sortedShops.slice(0, ADMIN_SELLERS_TABLE_CAP),
-    [sortedShops]
+    () => filteredShops.slice(0, ADMIN_SELLERS_TABLE_CAP),
+    [filteredShops]
   );
 
   useEffect(() => {
@@ -1074,7 +1102,7 @@ export function AdminSellersPanel({
                 Status
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-2">
-                <Badge className={badge.className}>{badge.label}</Badge>
+                <AdminStatusBadge label={badge.label} tone={badge.tone} />
                 <Badge className={trustBadge(selectedShop.trustTier).className}>
                   {trustBadge(selectedShop.trustTier).label}
                 </Badge>
@@ -1197,8 +1225,10 @@ export function AdminSellersPanel({
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{product.name}</span>
-                          <Badge className={lb.className}>{lb.label}</Badge>
+                          <span className="text-base font-semibold text-primary">
+                            {product.name}
+                          </span>
+                          <AdminStatusBadge label={lb.label} tone={lb.tone} />
                           <Badge
                             variant="secondary"
                             className={listingTypeBadgeClass(product.listingType)}
@@ -1253,10 +1283,9 @@ export function AdminSellersPanel({
                         ) : null}
                       </div>
                       {!isRejecting && (
-                        <div className="flex shrink-0 flex-wrap gap-2">
+                        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
                           <Button
-                            size="sm"
-                            className="gap-1"
+                            className={adminApproveButtonClass}
                             onClick={() => {
                               if (
                                 isLeaValleyLiveBike(product) ||
@@ -1300,19 +1329,17 @@ export function AdminSellersPanel({
                               );
                             }}
                           >
-                            <Check className="size-3.5" />
+                            <Check className="size-4" />
                             Approve
                           </Button>
                           <Button
-                            size="sm"
-                            variant="outline"
-                            className="gap-1 text-destructive"
+                            className={adminRejectButtonClass}
                             onClick={() => {
                               setRejectingKey(key);
                               setRejectNote(product.reviewNote ?? "");
                             }}
                           >
-                            <XCircle className="size-3.5" />
+                            <XCircle className="size-4" />
                             Reject
                           </Button>
                         </div>
@@ -1327,13 +1354,11 @@ export function AdminSellersPanel({
                           value={rejectNote}
                           onChange={(e) => setRejectNote(e.target.value)}
                           placeholder="e.g. Please clarify materials and eco score"
-                          className="mb-3 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
+                          className="mb-3 h-11 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm"
                         />
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-col gap-2 sm:flex-row">
                           <Button
-                            size="sm"
-                            variant="destructive"
-                            className="gap-1"
+                            className={adminRejectButtonClass}
                             onClick={() => {
                               void reviewShopListing(
                                 ownerUid,
@@ -1352,8 +1377,8 @@ export function AdminSellersPanel({
                             Confirm reject
                           </Button>
                           <Button
-                            size="sm"
-                            variant="ghost"
+                            variant="outline"
+                            className="h-11 min-h-11 w-full sm:w-auto"
                             onClick={() => {
                               setRejectingKey(null);
                               setRejectNote("");
@@ -1409,8 +1434,10 @@ export function AdminSellersPanel({
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{product.name}</span>
-                          <Badge className={lb.className}>{lb.label}</Badge>
+                          <span className="text-base font-semibold text-primary">
+                            {product.name}
+                          </span>
+                          <AdminStatusBadge label={lb.label} tone={lb.tone} />
                           {missingPhoto ? (
                             <Badge className="bg-amber-100 text-amber-900">
                               No photo
@@ -1467,9 +1494,7 @@ export function AdminSellersPanel({
                           !isLeaValleyLiveBike(product) &&
                           serverHires.some((row) => row.id === product.id) && (
                             <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1 text-destructive"
+                              className={adminRejectButtonClass}
                               onClick={() => {
                                 if (
                                   isLeaValleyLiveBike(product) ||
@@ -1629,9 +1654,55 @@ export function AdminSellersPanel({
             <CardTitle className="font-heading">Shops</CardTitle>
             <CardDescription>
               Every seller shop — self-employed vs company, status, and
-              listings. Counts above match this table ({shopCounts.total}{" "}
-              shops).
+              listings. {shopCounts.total} shops on the platform.
             </CardDescription>
+            <div className="space-y-3 pt-3">
+              <label htmlFor="admin-shop-search" className="block">
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-primary/80">
+                  Search by shop name or email
+                </span>
+                <input
+                  id="admin-shop-search"
+                  type="search"
+                  value={shopQuery}
+                  onChange={(event) => setShopQuery(event.target.value)}
+                  placeholder="Search by shop name or email"
+                  autoComplete="off"
+                  className="h-11 w-full rounded-lg border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+                />
+              </label>
+              <AdminFilterChips
+                label="Shop status"
+                value={shopStatusFilter}
+                onChange={setShopStatusFilter}
+                options={[
+                  { value: "all", label: "All", count: shopStatusCounts.all },
+                  {
+                    value: "pending",
+                    label: "Pending",
+                    count: shopStatusCounts.pending,
+                  },
+                  {
+                    value: "approved",
+                    label: "Approved",
+                    count: shopStatusCounts.approved,
+                  },
+                  {
+                    value: "paused",
+                    label: "Paused",
+                    count: shopStatusCounts.paused,
+                  },
+                ]}
+              />
+              <p className="text-sm text-muted-foreground">
+                {filteredShops.length === 1
+                  ? "1 shop"
+                  : `${filteredShops.length} shops`}
+                {filteredShops.length > tableShops.length
+                  ? ` · showing the first ${tableShops.length}`
+                  : ""}
+              </p>
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             {sortedShops.length === 0 ? (
@@ -1641,142 +1712,160 @@ export function AdminSellersPanel({
                   No seller shops yet. Sellers apply from the Seller Hub.
                 </p>
               </div>
+            ) : filteredShops.length === 0 ? (
+              <p className="px-6 py-10 text-center text-sm text-muted-foreground">
+                {shopQuery.trim()
+                  ? "No shops match that name or email."
+                  : shopStatusFilter === "pending"
+                    ? "No shops are waiting for approval."
+                    : shopStatusFilter === "approved"
+                      ? "No approved shops."
+                      : "No paused shops."}
+              </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-left text-sm">
-                  <thead className="border-b border-border/80 bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">Shop name</th>
-                      <th className="px-4 py-3 font-medium">Contact email</th>
-                      <th className="px-4 py-3 font-medium">Legal type</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium">Listings</th>
-                      <th className="px-4 py-3 font-medium">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {tableShops.map((s) => {
-                      const badge = sellerAccountBadge(s.status);
-                      const approved = s.products.filter(
-                        (p) => p.status === "approved"
-                      ).length;
-                      const extraServices = isLeaValleyCycleHireShop(s)
-                        ? pendingServiceRows(allSellers).filter(
-                            (row) =>
-                              !s.products.some((p) => p.id === row.product.id)
-                          ).length
-                        : 0;
-                      return (
-                        <tr
-                          key={s.uid}
-                          className={`cursor-pointer transition-colors hover:bg-emerald-50/40 ${
-                            s.status === "pending" ? "bg-gold/10" : ""
-                          }`}
+              <>
+                <ul className="divide-y lg:hidden">
+                  {tableShops.map((s) => {
+                    const badge = sellerAccountBadge(s.status);
+                    const counts = shopLiveListingCount(s, allSellers);
+                    return (
+                      <li
+                        key={s.uid}
+                        className={`space-y-3 px-4 py-4 ${
+                          s.status === "pending" ? "bg-gold/10" : ""
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          className="flex w-full items-start justify-between gap-3 text-left"
                           onClick={() => setSelectedShopUid(s.uid)}
                         >
-                          <td className="px-4 py-3 font-medium text-primary">
-                            {s.shopName}
-                          </td>
-                          <td className="max-w-[200px] truncate px-4 py-3 text-muted-foreground">
-                            {s.email || "—"}
-                          </td>
-                          <td className="px-4 py-3">
-                            <Badge
-                              variant="outline"
-                              className={
-                                s.sellerType === "individual"
-                                  ? "border-sky-300 bg-sky-50 text-sky-900"
-                                  : s.sellerType === "business"
-                                    ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                                    : undefined
-                              }
-                            >
+                          <span className="min-w-0">
+                            <span className="block text-base font-semibold text-primary">
+                              {s.shopName}
+                            </span>
+                            <span className="mt-1 block break-all text-sm text-muted-foreground">
+                              {s.email || "—"}
+                            </span>
+                          </span>
+                          <AdminStatusBadge
+                            label={badge.label}
+                            tone={badge.tone}
+                          />
+                        </button>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                          <span>
+                            <span className="font-medium text-foreground">
                               {legalTypeLabel(s.sellerType)}
-                            </Badge>
-                          </td>
-                          <td className="px-4 py-3">
-                            <Badge className={badge.className}>
-                              {badge.label}
-                            </Badge>
-                          </td>
-                          <td className="px-4 py-3 tabular-nums text-muted-foreground">
-                            {approved} / {s.products.length + extraServices}
-                          </td>
-                          <td
-                            className="px-4 py-3"
-                            onClick={(e) => e.stopPropagation()}
+                            </span>
+                          </span>
+                          <span className="tabular-nums">
+                            {counts.approved} live / {counts.total} listings
+                          </span>
+                        </div>
+                        <ShopListActions
+                          shop={s}
+                          approving={approvingUid === s.uid}
+                          onView={() => setSelectedShopUid(s.uid)}
+                          onApprove={() => {
+                            void approveListedShop(s.uid);
+                          }}
+                          onResume={() =>
+                            setSellerAccountStatus(s.uid, "approved")
+                          }
+                          onPause={() =>
+                            setSellerAccountStatus(s.uid, "paused")
+                          }
+                          onReject={() =>
+                            setSellerAccountStatus(s.uid, "rejected")
+                          }
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="hidden overflow-x-auto lg:block">
+                  <table className="w-full min-w-[760px] text-left text-sm">
+                    <thead className="border-b border-border/80 bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Shop name</th>
+                        <th className="px-4 py-3 font-medium">Contact email</th>
+                        <th className="px-4 py-3 font-medium">Legal type</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium">Listings</th>
+                        <th className="px-4 py-3 font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {tableShops.map((s) => {
+                        const badge = sellerAccountBadge(s.status);
+                        const counts = shopLiveListingCount(s, allSellers);
+                        return (
+                          <tr
+                            key={s.uid}
+                            className={`cursor-pointer transition-colors hover:bg-emerald-50/40 ${
+                              s.status === "pending" ? "bg-gold/10" : ""
+                            }`}
+                            onClick={() => setSelectedShopUid(s.uid)}
                           >
-                            <div className="flex flex-wrap gap-1.5">
-                              <Button
-                                size="sm"
+                            <td className="px-4 py-4 text-base font-semibold text-primary">
+                              {s.shopName}
+                            </td>
+                            <td className="max-w-[240px] break-all px-4 py-4 text-muted-foreground">
+                              {s.email || "—"}
+                            </td>
+                            <td className="px-4 py-4">
+                              <Badge
                                 variant="outline"
-                                className="gap-1"
-                                onClick={() => setSelectedShopUid(s.uid)}
+                                className={
+                                  s.sellerType === "individual"
+                                    ? "border-sky-300 bg-sky-50 text-sky-900"
+                                    : s.sellerType === "business"
+                                      ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                      : undefined
+                                }
                               >
-                                <Eye className="size-3.5" />
-                                View
-                              </Button>
-                              {s.status !== "approved" &&
-                                s.status !== "paused" && (
-                                  <Button
-                                    size="sm"
-                                    className="gap-1"
-                                    disabled={approvingUid === s.uid}
-                                    onClick={() => {
-                                      void approveListedShop(s.uid);
-                                    }}
-                                  >
-                                    <Check className="size-3.5" />
-                                    {approvingUid === s.uid
-                                      ? "Approving…"
-                                      : "Approve"}
-                                  </Button>
-                                )}
-                              {s.status === "paused" && (
-                                <Button
-                                  size="sm"
-                                  className="gap-1"
-                                  onClick={() =>
-                                    setSellerAccountStatus(s.uid, "approved")
-                                  }
-                                >
-                                  <Check className="size-3.5" />
-                                  Resume
-                                </Button>
-                              )}
-                              {s.status === "approved" && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() =>
-                                    setSellerAccountStatus(s.uid, "paused")
-                                  }
-                                >
-                                  Pause
-                                </Button>
-                              )}
-                              {s.status !== "rejected" &&
-                                s.status !== "none" && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="gap-1 text-destructive"
-                                    onClick={() =>
-                                      setSellerAccountStatus(s.uid, "rejected")
-                                    }
-                                  >
-                                    <XCircle className="size-3.5" />
-                                    Reject
-                                  </Button>
-                                )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                {legalTypeLabel(s.sellerType)}
+                              </Badge>
+                            </td>
+                            <td className="px-4 py-4">
+                              <AdminStatusBadge
+                                label={badge.label}
+                                tone={badge.tone}
+                              />
+                            </td>
+                            <td className="px-4 py-4 tabular-nums text-muted-foreground">
+                              {counts.approved} live / {counts.total}
+                            </td>
+                            <td
+                              className="px-4 py-4"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <ShopListActions
+                                shop={s}
+                                approving={approvingUid === s.uid}
+                                onView={() => setSelectedShopUid(s.uid)}
+                                onApprove={() => {
+                                  void approveListedShop(s.uid);
+                                }}
+                                onResume={() =>
+                                  setSellerAccountStatus(s.uid, "approved")
+                                }
+                                onPause={() =>
+                                  setSellerAccountStatus(s.uid, "paused")
+                                }
+                                onReject={() =>
+                                  setSellerAccountStatus(s.uid, "rejected")
+                                }
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </CardContent>
         </Card>
@@ -1795,38 +1884,34 @@ export function AdminSellersPanel({
               hire listings go live under Marketplace Rentals ({liveListings.length}{" "}
               live).
             </CardDescription>
-            <div className="flex flex-wrap gap-2 pt-2">
-              {(
-                [
-                  ["pending", "Pending"],
-                  ["approved", "Approved"],
-                  ["rejected", "Rejected"],
-                  ["All", "All"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setListingFilter(value)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                    listingFilter === value
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-background text-foreground/70 ring-1 ring-border hover:text-primary"
-                  }`}
-                >
-                  {label}
-                  {value !== "All" && (
-                    <span className="ml-1 opacity-70">
-                      (
-                      {value === "pending"
-                        ? pendingListings.length
-                        : allListings.filter((r) => r.product.status === value)
-                            .length}
-                      )
-                    </span>
-                  )}
-                </button>
-              ))}
+            <div className="pt-3">
+              <AdminFilterChips
+                label="Listing status"
+                value={listingFilter}
+                onChange={setListingFilter}
+                options={[
+                  { value: "All", label: "All", count: allListings.length },
+                  {
+                    value: "pending",
+                    label: "Pending",
+                    count: pendingListings.length,
+                  },
+                  {
+                    value: "approved",
+                    label: "Live",
+                    count: allListings.filter(
+                      (row) => row.product.status === "approved"
+                    ).length,
+                  },
+                  {
+                    value: "rejected",
+                    label: "Rejected",
+                    count: allListings.filter(
+                      (row) => row.product.status === "rejected"
+                    ).length,
+                  },
+                ]}
+              />
             </div>
           </CardHeader>
           <CardContent className="divide-y p-0">
@@ -1860,10 +1945,13 @@ export function AdminSellersPanel({
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{product.name}</span>
-                          <Badge className={badge.className}>
-                            {badge.label}
-                          </Badge>
+                          <span className="text-base font-semibold text-primary">
+                            {product.name}
+                          </span>
+                          <AdminStatusBadge
+                            label={badge.label}
+                            tone={badge.tone}
+                          />
                           <Badge
                             variant="secondary"
                             className={listingTypeBadgeClass(product.listingType)}
@@ -1921,13 +2009,12 @@ export function AdminSellersPanel({
                       </div>
                       {!isRejecting && (
                         <div
-                          className="flex shrink-0 flex-wrap gap-2"
+                          className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row"
                           onClick={(event) => event.stopPropagation()}
                         >
                           {product.status !== "approved" && (
                             <Button
-                              size="sm"
-                              className="gap-1"
+                              className={adminApproveButtonClass}
                               onClick={() => {
                                 setRejectingKey(null);
                                 if (isStudioTeeName(product.name)) {
@@ -1943,15 +2030,13 @@ export function AdminSellersPanel({
                                 );
                               }}
                             >
-                              <Check className="size-3.5" />
+                              <Check className="size-4" />
                               Approve
                             </Button>
                           )}
                           {product.status !== "rejected" && (
                             <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1 text-destructive"
+                              className={adminRejectButtonClass}
                               onClick={() => {
                                 setRejectingKey(key);
                                 setRejectNote(product.reviewNote ?? "");
@@ -1976,13 +2061,11 @@ export function AdminSellersPanel({
                           value={rejectNote}
                           onChange={(e) => setRejectNote(e.target.value)}
                           placeholder="e.g. Please clarify materials and eco score"
-                          className="mb-3 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
+                          className="mb-3 h-11 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm"
                         />
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-col gap-2 sm:flex-row">
                           <Button
-                            size="sm"
-                            variant="destructive"
-                            className="gap-1"
+                            className={adminRejectButtonClass}
                             onClick={() => {
                               void reviewShopListing(
                                 s.uid,
@@ -2001,8 +2084,8 @@ export function AdminSellersPanel({
                             Confirm reject
                           </Button>
                           <Button
-                            size="sm"
-                            variant="ghost"
+                            variant="outline"
+                            className="h-11 min-h-11 w-full sm:w-auto"
                             onClick={() => {
                               setRejectingKey(null);
                               setRejectNote("");
