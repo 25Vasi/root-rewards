@@ -9,7 +9,8 @@ export type AdminStatusTone =
   | "pending"
   | "paused"
   | "rejected"
-  | "neutral";
+  | "neutral"
+  | "sky";
 
 const TONE_CLASS: Record<AdminStatusTone, string> = {
   live: "border-emerald-400 bg-emerald-100 text-emerald-950",
@@ -18,9 +19,10 @@ const TONE_CLASS: Record<AdminStatusTone, string> = {
   paused: "border-orange-300 bg-orange-50 text-orange-950",
   rejected: "border-red-300 bg-red-100 text-red-900",
   neutral: "border-border bg-muted text-muted-foreground",
+  sky: "border-sky-400 bg-sky-100 text-sky-950",
 };
 
-/** High-contrast status pill used on Admin Products and Sellers. */
+/** High-contrast status pill used across the admin lists. */
 export function AdminStatusBadge({
   label,
   tone,

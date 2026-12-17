@@ -45,6 +45,7 @@ import { AdminFirestoreOpsBanner } from "@/components/admin/admin-firestore-ops-
 import { AdminMembersPanel } from "@/components/admin/admin-members-panel";
 import { AdminOrdersPanel } from "@/components/admin/admin-orders-panel";
 import { AdminOverviewPanel } from "@/components/admin/admin-overview-panel";
+import { AdminModerationPanel } from "@/components/admin/admin-moderation-panel";
 import { AdminReportsPanel } from "@/components/admin/admin-reports-panel";
 import { AdminSellersPanel } from "@/components/admin/admin-sellers-panel";
 import { useAdminPendingQueue } from "@/components/admin/use-admin-pending-queue";
@@ -75,7 +76,6 @@ import {
   setFeedbackStatus,
   subscribeFeedback,
 } from "@/lib/feedback-storage";
-import { TRUST_CONFIG, REPORT_FLAG_THRESHOLD } from "@/lib/moderation";
 import {
   deleteReview,
   formatReviewDate,
@@ -92,7 +92,6 @@ import type {
   ListingType,
   ProviderType,
 } from "@/types";
-import { REPORT_REASON_LABELS } from "@/types/moderation";
 import type { ProductReviewRecord, ReviewStatus } from "@/types/reviews";
 
 type AdminTab =
@@ -221,31 +220,10 @@ const emptyProductForm = {
   whatsNotIncluded: "",
 };
 
-function flagSeverityClass(severity: string) {
-  switch (severity) {
-    case "block":
-    case "high":
-      return "bg-destructive/10 text-destructive";
-    case "warn":
-      return "bg-gold/25 text-primary";
-    default:
-      return "bg-muted text-muted-foreground";
-  }
-}
-
 export default function AdminDashboard() {
   const { user, loading } = useAuth();
-  const {
-    allSellers,
-    refreshSellers,
-  } = useSeller();
-  const {
-    openFlags,
-    openReports,
-    resolveFlag,
-    setReportStatus,
-    refresh: refreshModeration,
-  } = useModeration();
+  const { refreshSellers } = useSeller();
+  const { openReports, refresh: refreshModeration } = useModeration();
   const router = useRouter();
 
   const [tab, setTab] = useState<AdminTab>("overview");
@@ -323,7 +301,8 @@ export default function AdminDashboard() {
       tab === "users" ||
       tab === "members" ||
       tab === "reports" ||
-      tab === "causes"
+      tab === "causes" ||
+      tab === "moderation"
     ) {
       setTab(tab);
     }
@@ -1425,162 +1404,7 @@ export default function AdminDashboard() {
         )}
 
         {tab === "moderation" && (
-          <div className="space-y-8">
-            <div>
-              <h2 className="font-heading text-2xl font-semibold text-primary">
-                Moderation queue
-              </h2>
-              <p className="mt-1 text-muted-foreground">
-                Rule flags, user reports, and trusted-seller automation.
-              </p>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-3">
-              <StatCard
-                icon={Flag}
-                label="Open flags"
-                value={String(openFlags.length)}
-                hint="Rule + report escalations"
-                accent
-              />
-              <StatCard
-                icon={Shield}
-                label="Open reports"
-                value={String(openReports.length)}
-                hint="Shopper submissions"
-              />
-              <StatCard
-                icon={Store}
-                label="Trusted shops"
-                value={String(
-                  allSellers.filter((s) => s.trustTier === "trusted").length
-                )}
-                hint="Eligible for auto-approve"
-              />
-            </div>
-
-            <Card className="overflow-hidden border-primary/20">
-              <CardHeader className="border-b border-primary/10 bg-emerald-50/40">
-                <CardTitle className="font-heading">AI-like flags</CardTitle>
-                <CardDescription>
-                  Low eco scores, greenwashing risk, spam titles, and suspicious
-                  prices.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="divide-y p-0">
-                {openFlags.length === 0 ? (
-                  <p className="px-6 py-10 text-center text-sm text-muted-foreground">
-                    No open flags. Queue is clear.
-                  </p>
-                ) : (
-                  openFlags.map((flag) => (
-                    <div
-                      key={flag.id}
-                      className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{flag.productName}</span>
-                          <Badge className={flagSeverityClass(flag.severity)}>
-                            {flag.severity}
-                          </Badge>
-                          <Badge variant="outline">{flag.ruleId}</Badge>
-                          <Badge variant="secondary">{flag.source}</Badge>
-                        </div>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {flag.message}
-                        </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {flag.shopName ?? "Catalog"} · {flag.createdAt.slice(0, 10)}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          className="gap-1"
-                          onClick={() => resolveFlag(flag.id, "resolved")}
-                        >
-                          <Check className="size-3.5" />
-                          Resolve
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => resolveFlag(flag.id, "dismissed")}
-                        >
-                          Dismiss
-                        </Button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
-
-            <Card className="overflow-hidden border-primary/20">
-              <CardHeader className="border-b border-primary/10 bg-gold/10">
-                <CardTitle className="font-heading">User reports</CardTitle>
-                <CardDescription>
-                  New listing reports also appear under Reports.{" "}
-                  {REPORT_FLAG_THRESHOLD}+ new reports escalate to a high flag.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="divide-y p-0">
-                {openReports.length === 0 ? (
-                  <p className="px-6 py-10 text-center text-sm text-muted-foreground">
-                    No new reports.{" "}
-                    <button
-                      type="button"
-                      className="font-medium text-primary underline-offset-2 hover:underline"
-                      onClick={() => setTab("reports")}
-                    >
-                      Open Reports inbox
-                    </button>
-                  </p>
-                ) : (
-                  openReports.map((report) => (
-                    <div
-                      key={report.id}
-                      className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{report.productName}</span>
-                          <Badge className="bg-gold/25 text-primary">
-                            {REPORT_REASON_LABELS[report.reason]}
-                          </Badge>
-                        </div>
-                        {report.note ? (
-                          <p className="mt-1 text-sm text-muted-foreground">
-                            {report.note}
-                          </p>
-                        ) : null}
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {report.shopName ?? "Catalog"} ·{" "}
-                          {report.createdAt.slice(0, 10)}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => setReportStatus(report.id, "reviewed")}
-                        >
-                          Reviewed
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setReportStatus(report.id, "resolved")}
-                        >
-                          Resolved
-                        </Button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
-          </div>
+          <AdminModerationPanel onOpenReports={() => setTab("reports")} />
         )}
 
         {tab === "reviews" && (

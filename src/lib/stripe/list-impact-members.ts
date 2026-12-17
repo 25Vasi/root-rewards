@@ -30,16 +30,26 @@ function customerIdOf(sub: Stripe.Subscription): string | null {
   return null;
 }
 
-function emailFromExpandedCustomer(
+type CustomerContact = { email: string | null; name: string | null };
+
+/** Email and name from a Stripe customer. Missing fields stay null — never invented. */
+function contactFromCustomer(
+  customer: Stripe.Customer | Stripe.DeletedCustomer | null | undefined
+): CustomerContact {
+  if (!customer || ("deleted" in customer && customer.deleted)) {
+    return { email: null, name: null };
+  }
+  return {
+    email: customer.email?.trim() || null,
+    name: customer.name?.trim() || null,
+  };
+}
+
+function contactFromExpandedSubscription(
   sub: Stripe.Subscription
-): string | null {
-  if (
-    sub.customer &&
-    typeof sub.customer === "object" &&
-    !("deleted" in sub.customer && sub.customer.deleted)
-  ) {
-    const e = (sub.customer as Stripe.Customer).email?.trim();
-    return e || null;
+): CustomerContact | null {
+  if (sub.customer && typeof sub.customer === "object" && "id" in sub.customer) {
+    return contactFromCustomer(sub.customer);
   }
   return null;
 }
@@ -133,7 +143,7 @@ async function collectSubscriptions(
 
 /**
  * List Impact Member subscriptions from Stripe (Test or live — same secret key).
- * Email comes from the Stripe customer; never invent a display name.
+ * Email and name come from the Stripe customer; never invent a display name.
  */
 export async function listImpactMembersFromStripe(): Promise<{
   mode: "live" | "demo";
@@ -145,7 +155,7 @@ export async function listImpactMembersFromStripe(): Promise<{
 
   const stripe = getStripe();
   const subs = await collectSubscriptions(stripe);
-  const emailCache = new Map<string, string | null>();
+  const contactCache = new Map<string, CustomerContact>();
   const members: AdminStripeMember[] = [];
 
   for (const sub of subs) {
@@ -154,28 +164,28 @@ export async function listImpactMembersFromStripe(): Promise<{
     const customerId = customerIdOf(sub);
     if (!customerId) continue;
 
-    let email = emailFromExpandedCustomer(sub);
-    if (email === null) {
-      if (emailCache.has(customerId)) {
-        email = emailCache.get(customerId) ?? null;
+    let contact = contactFromExpandedSubscription(sub);
+    if (!contact) {
+      const cached = contactCache.get(customerId);
+      if (cached) {
+        contact = cached;
       } else {
         try {
           const cust = await stripe.customers.retrieve(customerId);
-          if (cust && !("deleted" in cust && cust.deleted)) {
-            email = (cust as Stripe.Customer).email?.trim() || null;
-          }
+          contact = contactFromCustomer(cust);
         } catch {
-          email = null;
+          contact = { email: null, name: null };
         }
-        emailCache.set(customerId, email);
+        contactCache.set(customerId, contact);
       }
     }
 
     members.push({
       subscriptionId: sub.id,
       customerId,
-      email,
-      emailMissing: !email,
+      email: contact.email,
+      name: contact.name,
+      emailMissing: !contact.email,
       status,
       plan: "Impact Member",
       periodEndsAt: getSubscriptionPeriodEnd(sub),
