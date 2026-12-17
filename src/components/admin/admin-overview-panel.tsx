@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import type { AdminPendingQueueState } from "@/components/admin/use-admin-pending-queue";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Card,
   CardContent,
@@ -63,6 +64,18 @@ import {
   visitorCountValue,
   VISITOR_COUNTS_NOTE,
 } from "@/lib/visitor-counts";
+import {
+  ADMIN_ORDERS_HREF,
+  formatAdminGbp,
+  overviewSearchHitHref,
+  overviewUsersFromSources,
+  parseAdminUserSearchResponse,
+  searchAdminOverview,
+  summarizeAdminSales,
+  type AdminSalesSummary,
+  type AdminUserEmailRecord,
+  type OverviewSearchHit,
+} from "@/lib/admin-overview-search";
 
 function StatTile({
   icon: Icon,
@@ -103,7 +116,15 @@ export type OverviewNavigateTab =
   | "reports"
   | "members"
   | "causes"
-  | "sellers";
+  | "sellers"
+  | "orders"
+  | "users";
+
+type DirectoryUser = {
+  id: string;
+  email: string;
+  name?: string | null;
+};
 
 type AdminOverviewPanelProps = {
   onNavigate: (
@@ -112,6 +133,8 @@ type AdminOverviewPanelProps = {
     sellersView?: AdminSellersView
   ) => void;
   pending: AdminPendingQueueState;
+  /** Users tab roster, searched by email. */
+  directoryUsers?: DirectoryUser[];
 };
 
 function preferInAppNavigation(
@@ -265,6 +288,7 @@ function PendingApprovalCard({
 export function AdminOverviewPanel({
   onNavigate,
   pending,
+  directoryUsers = [],
 }: AdminOverviewPanelProps) {
   const { user } = useAuth();
   const { openReports } = useModeration();
@@ -292,6 +316,18 @@ export function AdminOverviewPanel({
   const [signupState, setSignupState] = useState<
     "loading" | "ready" | "error"
   >("loading");
+  const [sales, setSales] = useState<AdminSalesSummary>({
+    totalOrders: 0,
+    totalSalesGbp: 0,
+  });
+  const [salesState, setSalesState] = useState<"loading" | "ready" | "error">(
+    "loading"
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [remoteUsers, setRemoteUsers] = useState<AdminUserEmailRecord[]>([]);
+  const [userSearchState, setUserSearchState] = useState<
+    "idle" | "loading" | "ready"
+  >("idle");
 
   const knownAccounts = useMemo(
     () => countKnownAccounts(shops, members),
@@ -388,6 +424,81 @@ export function AdminOverviewPanel({
     };
   }, [user?.email]);
 
+  useEffect(() => {
+    const email = user?.email?.trim();
+    if (!email) {
+      setSales(summarizeAdminSales([]));
+      setSalesState("error");
+      return;
+    }
+    let cancelled = false;
+    setSalesState("loading");
+    void (async () => {
+      try {
+        const res = await fetch("/api/admin/orders", {
+          headers: { "x-admin-email": email },
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => null)) as {
+          orders?: unknown;
+        } | null;
+        if (cancelled) return;
+        setSales(summarizeAdminSales(res.ok ? data?.orders : []));
+        setSalesState(res.ok ? "ready" : "error");
+      } catch {
+        if (!cancelled) {
+          setSales(summarizeAdminSales([]));
+          setSalesState("error");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.email]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    setRemoteUsers([]);
+    if (q.length < 2) {
+      setUserSearchState("idle");
+      return;
+    }
+    const email = user?.email?.trim();
+    if (!email) {
+      setUserSearchState("idle");
+      return;
+    }
+    let cancelled = false;
+    setUserSearchState("loading");
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await fetch(
+            `/api/admin/users?q=${encodeURIComponent(q)}`,
+            {
+              headers: { "x-admin-email": email },
+              cache: "no-store",
+            }
+          );
+          const data = await res.json().catch(() => null);
+          if (cancelled) return;
+          setRemoteUsers(res.ok ? parseAdminUserSearchResponse(data) : []);
+          setUserSearchState("ready");
+        } catch {
+          if (!cancelled) {
+            setRemoteUsers([]);
+            setUserSearchState("ready");
+          }
+        }
+      })();
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, user?.email]);
+
   const recentActivity = useMemo(
     () =>
       buildAdminRecentActivity({
@@ -403,6 +514,34 @@ export function AdminOverviewPanel({
   const pendingProductsValue = applicationsReady
     ? String(pendingQueue.products.length)
     : "…";
+  const ordersValue =
+    salesState === "loading" ? "…" : String(sales.totalOrders);
+  const salesValue =
+    salesState === "loading" ? "…" : formatAdminGbp(sales.totalSalesGbp);
+  const salesHint = salesState === "error" ? "Could not load" : "GBP";
+  const searchableUsers = useMemo(
+    () =>
+      overviewUsersFromSources({
+        shops,
+        members,
+        directory: directoryUsers,
+        remote: remoteUsers,
+      }),
+    [shops, members, directoryUsers, remoteUsers]
+  );
+  const searchHits = useMemo(
+    () => searchAdminOverview(searchQuery, shops, searchableUsers),
+    [searchQuery, shops, searchableUsers]
+  );
+  const trimmedSearch = searchQuery.trim();
+
+  const openSearchHit = (hit: OverviewSearchHit) => {
+    if (hit.target === "sellers") {
+      onNavigate("sellers", hit.shopUid, "shops");
+      return;
+    }
+    onNavigate(hit.target);
+  };
 
   useEffect(() => {
     refresh();
@@ -660,6 +799,53 @@ export function AdminOverviewPanel({
         />
       </div>
 
+      <section aria-labelledby="admin-overview-sales" className="space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <h3
+            id="admin-overview-sales"
+            className="font-heading text-lg font-semibold text-primary"
+          >
+            Sales
+          </h3>
+          <Link
+            href={ADMIN_ORDERS_HREF}
+            onClick={(event) =>
+              preferInAppNavigation(event, () => onNavigate("orders"))
+            }
+            className={cn(
+              buttonVariants({ variant: "outline" }),
+              "h-11 shrink-0 sm:h-9"
+            )}
+          >
+            Orders
+          </Link>
+        </div>
+        <Card className="border-border/70">
+          <CardContent className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Total orders
+              </p>
+              <p className="font-heading mt-0.5 text-2xl font-semibold tabular-nums text-primary">
+                {ordersValue}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {salesState === "error" ? "Could not load" : "Marketplace orders"}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Total sales GBP
+              </p>
+              <p className="font-heading mt-0.5 text-2xl font-semibold tabular-nums text-primary">
+                {salesValue}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{salesHint}</p>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+
       <section
         aria-labelledby="admin-overview-analytics"
         aria-describedby="admin-overview-visitor-note"
@@ -734,6 +920,76 @@ export function AdminOverviewPanel({
                 Loading recent activity…
               </p>
             )}
+          </CardContent>
+        </Card>
+      </section>
+
+      <section aria-labelledby="admin-overview-search" className="space-y-3">
+        <h3
+          id="admin-overview-search"
+          className="font-heading text-lg font-semibold text-primary"
+        >
+          Quick search
+        </h3>
+        <Card className="border-primary/15">
+          <CardHeader className="pb-3">
+            <CardDescription>
+              Shops by name, or users by email.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Input
+              aria-label="Search shops by name or users by email"
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Shop name or user email"
+              autoComplete="off"
+            />
+            {trimmedSearch.length >= 2 ? (
+              <div aria-live="polite">
+                {searchHits.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {userSearchState === "loading"
+                      ? "Searching accounts…"
+                      : "No matching shops or users."}
+                  </p>
+                ) : (
+                  <ul
+                    id="admin-overview-search-results"
+                    className="divide-y overflow-hidden rounded-xl border border-border/70"
+                  >
+                    {searchHits.map((hit) => (
+                      <li key={hit.id}>
+                        <Link
+                          href={overviewSearchHitHref(hit)}
+                          onClick={(event) =>
+                            preferInAppNavigation(event, () => openSearchHit(hit))
+                          }
+                          className="flex min-h-14 items-center gap-3 px-3.5 py-3 transition-colors hover:bg-emerald-50/50"
+                        >
+                          <Badge variant="secondary">
+                            {hit.kind === "shop" ? "Shop" : "User"}
+                          </Badge>
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-primary">
+                              {hit.title}
+                            </span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {hit.subtitle}
+                            </span>
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : trimmedSearch.length > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Type at least 2 characters.
+              </p>
+            ) : null}
           </CardContent>
         </Card>
       </section>

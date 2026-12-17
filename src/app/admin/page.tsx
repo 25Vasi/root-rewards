@@ -312,15 +312,27 @@ export default function AdminDashboard() {
   }, [isAdmin, refreshSellers, refreshModeration]);
 
   // Admin review emails link to /admin?tab=sellers&shop={applicationId};
-  // Overview deep links add &view=shops|listings.
+  // Overview deep links add &view=shops|listings. Sales and search use ?tab=.
   useEffect(() => {
     if (!isAdmin) return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("tab") !== "sellers") return;
-    setSellersShopUid(params.get("shop")?.trim() || null);
-    setSellersView(parseAdminSellersView(params.get("view")) ?? "shops");
-    setSellersPanelKey((k) => k + 1);
-    setTab("sellers");
+    const tab = params.get("tab");
+    if (tab === "sellers") {
+      setSellersShopUid(params.get("shop")?.trim() || null);
+      setSellersView(parseAdminSellersView(params.get("view")) ?? "shops");
+      setSellersPanelKey((k) => k + 1);
+      setTab("sellers");
+      return;
+    }
+    if (
+      tab === "orders" ||
+      tab === "users" ||
+      tab === "members" ||
+      tab === "reports" ||
+      tab === "causes"
+    ) {
+      setTab(tab);
+    }
   }, [isAdmin]);
 
   useEffect(() => {
@@ -376,6 +388,11 @@ export default function AdminDashboard() {
       affiliates: users.filter((u) => u.role === "affiliate").length,
     };
   }, [orders, products, users]);
+
+  const directoryUsers = useMemo(
+    () => users.map((row) => ({ id: row.id, email: row.email, name: row.name })),
+    [users]
+  );
 
   const filteredProducts = products.filter((p) => {
     const q = productQuery.toLowerCase();
@@ -761,6 +778,7 @@ export default function AdminDashboard() {
         {tab === "overview" && (
           <AdminOverviewPanel
             pending={pending}
+            directoryUsers={directoryUsers}
             onNavigate={(t, shopUid, view) => {
               if (t === "sellers") {
                 setSellersShopUid(shopUid ?? null);
