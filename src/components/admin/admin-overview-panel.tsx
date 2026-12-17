@@ -4,11 +4,15 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
+  CreditCard,
   Download,
   Flag,
   HeartHandshake,
   MousePointerClick,
+  Package,
   PawPrint,
+  PoundSterling,
+  Receipt,
   ShoppingBag,
   Store,
   Sun,
@@ -80,6 +84,12 @@ import {
   type AdminUserEmailRecord,
   type OverviewSearchHit,
 } from "@/lib/admin-overview-search";
+import {
+  AMAZON_AFFILIATE_EARNINGS_PLACEHOLDER,
+  PLATFORM_FEE_OVERVIEW,
+  PLATFORM_FIXED_COSTS,
+  sumKnownPlatformCostsGbp,
+} from "@/lib/admin-platform-finances";
 
 function StatTile({
   icon: Icon,
@@ -139,6 +149,10 @@ type AdminOverviewPanelProps = {
   pending: AdminPendingQueueState;
   /** Users tab roster, searched by email. */
   directoryUsers?: DirectoryUser[];
+  /** Amazon affiliate products currently in the admin catalog. */
+  amazonListedCount?: number;
+  /** True while the catalog is still loading. */
+  amazonListedLoading?: boolean;
 };
 
 function preferInAppNavigation(
@@ -301,6 +315,8 @@ export function AdminOverviewPanel({
   onNavigate,
   pending,
   directoryUsers = [],
+  amazonListedCount = 0,
+  amazonListedLoading = false,
 }: AdminOverviewPanelProps) {
   const { user } = useAuth();
   const { openReports } = useModeration();
@@ -578,6 +594,13 @@ export function AdminOverviewPanel({
   const salesValue =
     salesState === "loading" ? "…" : formatAdminGbp(sales.totalSalesGbp);
   const salesHint = salesState === "error" ? "Could not load" : "GBP";
+  const amazonListedValue = amazonListedLoading
+    ? "…"
+    : formatVisitorCount(amazonListedCount);
+  const affiliateEarnings = AMAZON_AFFILIATE_EARNINGS_PLACEHOLDER;
+  const knownFixedCosts = sumKnownPlatformCostsGbp();
+  const fixedCostsValue =
+    knownFixedCosts == null ? "TBD" : formatAdminGbp(knownFixedCosts);
   const searchableUsers = useMemo(
     () =>
       overviewUsersFromSources({
@@ -1066,9 +1089,15 @@ export function AdminOverviewPanel({
           id="admin-overview-amazon"
           className="font-heading text-lg font-semibold text-primary"
         >
-          Amazon visits
+          Amazon
         </h3>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <StatTile
+            icon={Package}
+            label="Amazon products listed"
+            value={amazonListedValue}
+            hint="Affiliate catalog · Admin → Products"
+          />
           <StatTile
             icon={MousePointerClick}
             label="Today's Amazon clicks"
@@ -1088,12 +1117,106 @@ export function AdminOverviewPanel({
             }
           />
         </div>
+        <Card
+          className="border-border/70"
+          aria-labelledby="admin-overview-amazon-earnings"
+        >
+          <CardContent className="flex items-start gap-3 p-4 sm:p-5">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-800/10 text-emerald-900">
+              <PoundSterling className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <p
+                id="admin-overview-amazon-earnings"
+                className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
+              >
+                Amazon affiliate earnings
+              </p>
+              <p className="font-heading mt-0.5 text-2xl font-semibold tabular-nums text-primary">
+                {formatAdminGbp(affiliateEarnings.amountGbp)}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {affiliateEarnings.statusLabel} · {affiliateEarnings.connectNote}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
         <p
           id="admin-overview-amazon-note"
           className="text-xs text-muted-foreground"
         >
           {AMAZON_CLICK_COUNTS_NOTE}
         </p>
+      </section>
+
+      <section
+        aria-labelledby="admin-overview-platform-finances"
+        className="space-y-3"
+      >
+        <div>
+          <h3
+            id="admin-overview-platform-finances"
+            className="font-heading text-lg font-semibold text-primary"
+          >
+            Platform finances
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Forest Buddies fee, fixed running costs, and a simple payment
+            schedule. Placeholders until invoices are connected.
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <StatTile
+            icon={Receipt}
+            label="Platform fee"
+            value={`${PLATFORM_FEE_OVERVIEW.percent}%`}
+            hint={`${PLATFORM_FEE_OVERVIEW.label} · ${PLATFORM_FEE_OVERVIEW.hint}`}
+          />
+          <StatTile
+            icon={CreditCard}
+            label="Fixed costs / subscriptions"
+            value={fixedCostsValue}
+            hint={
+              knownFixedCosts == null
+                ? "Amounts TBD · see schedule below"
+                : "Known lines total · GBP"
+            }
+          />
+        </div>
+        <Card className="border-border/70">
+          <CardHeader className="pb-2">
+            <CardTitle className="font-heading text-base">
+              Cost schedule
+            </CardTitle>
+            <CardDescription>
+              Monthly and yearly running costs with next payment notes.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="px-4 pb-4 sm:px-5 sm:pb-5">
+            <ul className="divide-y divide-border/60">
+              {PLATFORM_FIXED_COSTS.map((line) => (
+                <li
+                  key={line.id}
+                  className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-primary">{line.label}</p>
+                    <p className="text-xs capitalize text-muted-foreground">
+                      {line.cadence}
+                      {" · "}
+                      {line.nextPaymentNote}
+                    </p>
+                  </div>
+                  <p className="shrink-0 font-heading text-base font-semibold tabular-nums text-primary">
+                    {line.amountGbp == null
+                      ? "TBD"
+                      : formatAdminGbp(line.amountGbp)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       </section>
 
       <section aria-labelledby="admin-overview-activity" className="space-y-3">

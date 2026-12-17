@@ -222,7 +222,8 @@ describe("Admin overview panel", () => {
       visitors().textContent,
       /Basic counts only — full analytics later\./
     );
-    assert.doesNotMatch(document.body.textContent, /coming soon/i);
+    // Visitors must not use a placeholder; Amazon earnings may say Coming soon.
+    assert.doesNotMatch(visitors().textContent, /coming soon/i);
     assert.doesNotMatch(visitors().textContent, /Could not load/);
   });
 
@@ -276,7 +277,7 @@ describe("Admin overview panel", () => {
       assert.equal(tileValue(visitors(), "Today's visitors"), "0");
       assert.equal(tileValue(visitors(), "Last 7 days visitors"), "0");
     });
-    assert.doesNotMatch(document.body.textContent, /coming soon/i);
+    assert.doesNotMatch(visitors().textContent, /coming soon/i);
   });
 
   it("shows order totals in GBP and links to the Orders tab", async () => {
@@ -420,15 +421,21 @@ describe("Admin overview panel", () => {
 
   it("shows today's and last 7 days Amazon clicks, including zero", async () => {
     amazonPayload = { today: 4, last7Days: 11 };
-    await renderOverview();
+    await renderOverview({ amazonListedCount: 3 });
     const amazon = () =>
       document.querySelector('[aria-labelledby="admin-overview-amazon"]');
     await waitFor(() => {
       assert.equal(tileValue(amazon(), "Today's Amazon clicks"), "4");
       assert.equal(tileValue(amazon(), "Last 7 days Amazon clicks"), "11");
+      assert.equal(tileValue(amazon(), "Amazon products listed"), "3");
     });
+    assert.match(amazon().textContent, /Amazon affiliate earnings/);
+    assert.match(amazon().textContent, /£0\.00/);
+    assert.match(amazon().textContent, /Coming soon/);
     assert.match(amazon().textContent, /Click counts only\./);
     assert.doesNotMatch(amazon().textContent, /Could not load/);
+    assert.ok(screen.getByRole("heading", { name: "Amazon" }));
+    assert.ok(screen.getByRole("heading", { name: "Platform finances" }));
     assert.ok(screen.getByRole("heading", { name: "Visitors" }));
     assert.ok(screen.getByRole("heading", { name: "Sales" }));
     assert.ok(screen.getByRole("heading", { name: "Quick search" }));
@@ -445,6 +452,22 @@ describe("Admin overview panel", () => {
       assert.equal(tileValue(amazon(), "Today's Amazon clicks"), "0");
       assert.equal(tileValue(amazon(), "Last 7 days Amazon clicks"), "0");
     });
+  });
+
+  it("shows platform fee, fixed-cost placeholders, and a cost schedule", async () => {
+    await renderOverview();
+    const finances = () =>
+      document.querySelector(
+        '[aria-labelledby="admin-overview-platform-finances"]'
+      );
+    assert.ok(finances());
+    assert.equal(tileValue(finances(), "Platform fee"), "10%");
+    assert.equal(tileValue(finances(), "Fixed costs / subscriptions"), "TBD");
+    assert.match(finances().textContent, /Hosting \(Vercel\)/);
+    assert.match(finances().textContent, /Firebase \/ Firestore/);
+    assert.match(finances().textContent, /Domain & email/);
+    assert.match(finances().textContent, /Next payment: TBD/);
+    assert.match(finances().textContent, /Cost schedule/);
   });
 
   it("shows trees funded and each cause gift, and keeps this month's total", async () => {

@@ -62,6 +62,7 @@ import {
   listAdminCatalogProducts,
   saveAdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
+import { countAmazonAffiliateListings } from "@/lib/admin-platform-finances";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
   adminListingKindFromProduct,
@@ -674,6 +675,8 @@ export default function AdminDashboard() {
           <AdminOverviewPanel
             pending={pending}
             directoryUsers={[]}
+            amazonListedCount={countAmazonAffiliateListings(products)}
+            amazonListedLoading={productsLoading}
             onNavigate={(t, shopUid, view) => {
               if (t === "sellers") {
                 setSellersShopUid(shopUid ?? null);
