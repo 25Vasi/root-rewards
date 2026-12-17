@@ -159,7 +159,12 @@ describe("Admin Overview pending listings alert", () => {
     assert.match(overview, /onNavigate\("sellers", null, "listings"\)/);
     assert.match(overview, /onNavigate\("sellers", singlePendingShopUid, "shops"\)/);
     assert.match(overview, /adminSellersHref\(\{ view: "listings" \}\)/);
-    assert.match(overview, /emptyHeadline/);
+    assert.match(overview, /Needs attention/);
+    assert.match(
+      overview,
+      /no seller applications, listings, or reports/
+    );
+    assert.match(overview, /listing reports waiting for review/);
   });
 
   it("source: admin page shares one pending queue, deep-links view, badges Sellers nav", () => {

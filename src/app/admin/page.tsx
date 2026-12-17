@@ -39,6 +39,7 @@ import {
 import { useAuth } from "@/contexts/auth-context";
 import { useModeration } from "@/contexts/moderation-context";
 import { useSeller } from "@/contexts/seller-context";
+import { AdminAmazonAffiliateForm } from "@/components/admin/admin-amazon-affiliate-form";
 import { AdminCausesPanel } from "@/components/admin/admin-causes-panel";
 import { AdminProductsPanel } from "@/components/admin/admin-products-panel";
 import { AdminFirestoreOpsBanner } from "@/components/admin/admin-firestore-ops-banner";
@@ -707,6 +708,16 @@ export default function AdminDashboard() {
                 Add product
               </Button>
             </div>
+
+            <AdminAmazonAffiliateForm
+              onSaved={async (product) => {
+                setProducts((prev) => {
+                  const without = prev.filter((p) => p.id !== product.id);
+                  return [product, ...without];
+                });
+                await refreshCatalogProducts();
+              }}
+            />
 
             <AdminProductsPanel
               products={products}

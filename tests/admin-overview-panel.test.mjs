@@ -229,24 +229,29 @@ describe("Admin overview panel", () => {
   it("links pending seller applications and pending products, including a zero-free count", async () => {
     await renderOverview();
     const applications = screen.getByRole("link", {
-      name: /Pending seller applications/i,
+      name: /Seller applications/i,
     });
     const products = screen.getByRole("link", {
-      name: /Pending products/i,
+      name: /Products awaiting approval/i,
+    });
+    const reports = screen.getByRole("link", {
+      name: /Listing reports/i,
     });
     assert.equal(applications.getAttribute("href"), "/admin?tab=sellers&view=shops");
     assert.equal(
       products.getAttribute("href"),
       "/admin?tab=sellers&view=listings"
     );
+    assert.equal(reports.getAttribute("href"), "/admin?tab=reports");
     assert.match(applications.textContent, /1/);
     assert.match(products.textContent, /1/);
+    assert.ok(screen.getByRole("heading", { name: "Needs attention" }));
   });
 
   it("opens the sellers tab in the admin shell when a pending count is clicked", async () => {
     const { calls } = await renderOverview();
     fireEvent.click(
-      screen.getByRole("link", { name: /Pending products/i })
+      screen.getByRole("link", { name: /Products awaiting approval/i })
     );
     assert.deepEqual(calls[0], ["sellers", null, "listings"]);
   });
@@ -609,7 +614,8 @@ describe("Admin overview panel", () => {
     assert.match(causes().textContent, /3 kWh funded/);
     assert.equal(tileValue(document.body, "Causes this month"), "£27.00");
     assert.ok(screen.getByRole("heading", { name: "Sales" }));
-    assert.ok(screen.getByRole("heading", { name: "Pending" }));
+    assert.ok(screen.getByRole("heading", { name: "Pending at a glance" }));
+    assert.ok(screen.getByRole("heading", { name: "Needs attention" }));
   });
 
   it("does not double-count a gift stored in both checkout and the ledger", async () => {

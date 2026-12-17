@@ -213,6 +213,9 @@ describe("admin order filters", function () {
     assert.match(panel, /AdminStatusBadge/);
     assert.match(panel, /AdminFilterChips/);
     assert.match(panel, /lg:hidden/);
+    assert.match(panel, />User</);
+    assert.match(panel, />Amount</);
+    assert.match(panel, />Date</);
 
     const page = readFileSync(join(root, "src/app/admin/page.tsx"), "utf8");
     assert.match(page, /tab === "orders" && <AdminOrdersPanel \/>/);
