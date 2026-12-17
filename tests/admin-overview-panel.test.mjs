@@ -41,6 +41,8 @@ window.matchMedia =
   };
 
 let visitorsMode = "ok";
+let amazonMode = "ok";
+let amazonPayload = { today: 0, last7Days: 0 };
 let ordersOk = true;
 let ordersPayload = { orders: [] };
 let userSearchPayload = { users: [] };
@@ -59,6 +61,20 @@ globalThis.fetch = async (url) => {
       ok: true,
       status: 200,
       json: async () => userSearchPayload,
+    };
+  }
+  if (path.includes("/api/admin/amazon-clicks")) {
+    if (amazonMode === "fail") {
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({ error: "Could not load Amazon click counts." }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => amazonPayload,
     };
   }
   if (path.includes("/api/admin/visitors")) {
@@ -177,6 +193,8 @@ describe("Admin overview panel", () => {
   afterEach(() => {
     cleanup();
     visitorsMode = "ok";
+    amazonMode = "ok";
+    amazonPayload = { today: 0, last7Days: 0 };
     ordersOk = true;
     ordersPayload = { orders: [] };
     userSearchPayload = { users: [] };
@@ -384,5 +402,101 @@ describe("Admin overview panel", () => {
     await waitFor(() => {
       assert.match(document.body.textContent, /No matching shops or users/);
     });
+  });
+
+  it("shows today's and last 7 days Amazon clicks, including zero", async () => {
+    amazonPayload = { today: 4, last7Days: 11 };
+    await renderOverview();
+    const amazon = () =>
+      document.querySelector('[aria-labelledby="admin-overview-amazon"]');
+    await waitFor(() => {
+      assert.equal(tileValue(amazon(), "Today's Amazon clicks"), "4");
+      assert.equal(tileValue(amazon(), "Last 7 days Amazon clicks"), "11");
+    });
+    assert.match(amazon().textContent, /Click counts only\./);
+    assert.doesNotMatch(amazon().textContent, /Could not load/);
+    assert.ok(screen.getByRole("heading", { name: "Visitors" }));
+    assert.ok(screen.getByRole("heading", { name: "Sales" }));
+    assert.ok(screen.getByRole("heading", { name: "Quick search" }));
+    assert.ok(screen.getByRole("heading", { name: "Recent activity" }));
+  });
+
+  it("shows 0 Amazon clicks when the request fails", async () => {
+    amazonMode = "fail";
+    await renderOverview();
+    const amazon = () =>
+      document.querySelector('[aria-labelledby="admin-overview-amazon"]');
+    await waitFor(() => {
+      assert.match(amazon().textContent, /Could not load/);
+      assert.equal(tileValue(amazon(), "Today's Amazon clicks"), "0");
+      assert.equal(tileValue(amazon(), "Last 7 days Amazon clicks"), "0");
+    });
+  });
+
+  it("shows trees funded and each cause gift, and keeps this month's total", async () => {
+    const now = new Date().toISOString();
+    localStorage.setItem(
+      "forest-buddies-admin-causes",
+      JSON.stringify([
+        {
+          id: "old-trees",
+          causeId: "trees",
+          causeName: "Trees",
+          units: 10,
+          amount: 50,
+          createdAt: "2020-01-01T00:00:00.000Z",
+          source: "donate",
+          status: "recorded",
+          batchId: "old",
+        },
+        {
+          id: "new-trees",
+          causeId: "trees",
+          causeName: "Trees",
+          units: 2,
+          amount: 10,
+          createdAt: now,
+          source: "checkout",
+          status: "recorded",
+          batchId: "new",
+        },
+        {
+          id: "ocean",
+          causeId: "ocean",
+          causeName: "Ocean",
+          units: 4,
+          amount: 16,
+          createdAt: now,
+          source: "donate",
+          status: "recorded",
+          batchId: "new",
+        },
+      ])
+    );
+    const { calls } = await renderOverview();
+    const causes = () =>
+      document.querySelector('[aria-labelledby="admin-overview-causes"]');
+    await waitFor(() => {
+      assert.equal(tileValue(causes(), "Trees funded"), "12");
+      assert.equal(tileValue(causes(), "Ocean"), "£16.00");
+    });
+    assert.match(causes().textContent, /12 trees · £60\.00/);
+    assert.match(causes().textContent, /4 cleanup kits/);
+    assert.equal(tileValue(causes(), "Animals"), "£0.00");
+    assert.equal(tileValue(causes(), "Education"), "£0.00");
+    assert.equal(tileValue(causes(), "Climate"), "£0.00");
+    assert.match(causes().textContent, /0 habitat days/);
+    assert.match(causes().textContent, /Causes this month £26\.00/);
+    assert.equal(tileValue(document.body, "Causes this month"), "£26.00");
+    const link = screen.getByRole("link", { name: /^Causes$/ });
+    assert.equal(link.getAttribute("href"), "/admin?tab=causes");
+    fireEvent.click(link);
+    assert.deepEqual(calls.at(-1), ["causes"]);
+    assert.ok(screen.getByRole("link", { name: /^Orders$/ }));
+    assert.ok(
+      screen.getByRole("searchbox", {
+        name: /search shops by name or users by email/i,
+      })
+    );
   });
 });

@@ -488,6 +488,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Daily Amazon affiliate click totals (one number per London day).
+    // No product ids, emails, IPs, or URLs. Admin SDK writes only.
+    match /amazonClickDaily/{dayId} {
+      allow read, write: if false;
+    }
+
     // Deny everything else by default
     match /{document=**} {
       allow read, write: if false;
