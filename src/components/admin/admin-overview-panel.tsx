@@ -2,14 +2,19 @@
 
 import {
   BarChart3,
+  BookOpen,
   CheckCircle2,
   Download,
   Flag,
   HeartHandshake,
+  MousePointerClick,
+  PawPrint,
   ShoppingBag,
   Store,
+  Sun,
   TreePine,
   Users,
+  Waves,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -47,10 +52,15 @@ import {
   type AdminMemberRecord,
 } from "@/lib/admin-members-ledger";
 import {
+  ADMIN_CAUSES_HREF,
   loadAdminCauseContributions,
   subscribeAdminCauses,
   sumAdminCausesThisMonth,
+  summarizeAdminCauseTotals,
+  type AdminCauseTotal,
 } from "@/lib/admin-causes-ledger";
+import { AMAZON_CLICK_COUNTS_NOTE } from "@/lib/amazon-click-counts";
+import { formatCauseUnits, getCause, type Cause } from "@/lib/causes";
 import { SELLERS_STORAGE_KEY } from "@/lib/seller-storage";
 import { readLeaValleyShopForAdmin } from "@/lib/lea-valley-admin";
 import {
@@ -153,6 +163,14 @@ function preferInAppNavigation(
   event.preventDefault();
   onOpen();
 }
+
+const CAUSE_TILE_ICONS: Record<Cause["icon"], LucideIcon> = {
+  trees: TreePine,
+  waves: Waves,
+  paw: PawPrint,
+  book: BookOpen,
+  sun: Sun,
+};
 
 function visitorTileValue(
   state: "loading" | "ready" | "error",
@@ -312,6 +330,16 @@ export function AdminOverviewPanel({
   const [visitorState, setVisitorState] = useState<
     "loading" | "ready" | "error"
   >("loading");
+  const [amazonClicks, setAmazonClicks] = useState<{
+    today: number;
+    last7Days: number;
+  }>({ today: 0, last7Days: 0 });
+  const [amazonState, setAmazonState] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [causeTotals, setCauseTotals] = useState<AdminCauseTotal[]>(() =>
+    summarizeAdminCauseTotals([])
+  );
   const [signups, setSignups] = useState<AdminSignupRow[]>([]);
   const [signupState, setSignupState] = useState<
     "loading" | "ready" | "error"
@@ -348,6 +376,7 @@ export function AdminOverviewPanel({
     setMemberCount(countActiveAdminMembers());
     setMembers(loadAdminMembers());
     setCausesMonth(sumAdminCausesThisMonth());
+    setCauseTotals(summarizeAdminCauseTotals(loadAdminCauseContributions()));
     try {
       const lea = readLeaValleyShopForAdmin();
       setPendingHires(lea.pendingHires);
@@ -371,12 +400,15 @@ export function AdminOverviewPanel({
     if (!email) {
       setVisitorStats({ today: 0, last7Days: 0 });
       setVisitorState("error");
+      setAmazonClicks({ today: 0, last7Days: 0 });
+      setAmazonState("error");
       setSignups([]);
       setSignupState("error");
       return;
     }
     let cancelled = false;
     setVisitorState("loading");
+    setAmazonState("loading");
     setSignupState("loading");
     const headers = { "x-admin-email": email };
     void (async () => {
@@ -399,6 +431,29 @@ export function AdminOverviewPanel({
         if (!cancelled) {
           setVisitorStats({ today: 0, last7Days: 0 });
           setVisitorState("error");
+        }
+      }
+    })();
+    void (async () => {
+      try {
+        const res = await fetch("/api/admin/amazon-clicks", {
+          headers,
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => null)) as {
+          today?: unknown;
+          last7Days?: unknown;
+        } | null;
+        if (cancelled) return;
+        setAmazonClicks({
+          today: visitorCountValue(data?.today),
+          last7Days: visitorCountValue(data?.last7Days),
+        });
+        setAmazonState(res.ok ? "ready" : "error");
+      } catch {
+        if (!cancelled) {
+          setAmazonClicks({ today: 0, last7Days: 0 });
+          setAmazonState("error");
         }
       }
     })();
@@ -514,6 +569,13 @@ export function AdminOverviewPanel({
   const pendingProductsValue = applicationsReady
     ? String(pendingQueue.products.length)
     : "…";
+  const treesTotal = causeTotals.find((row) => row.id === "trees") ?? {
+    id: "trees" as const,
+    name: "Trees",
+    units: 0,
+    amount: 0,
+  };
+  const treesCause = getCause("trees");
   const ordersValue =
     salesState === "loading" ? "…" : String(sales.totalOrders);
   const salesValue =
@@ -791,13 +853,71 @@ export function AdminOverviewPanel({
           value={String(openReports.length)}
           hint="Awaiting review"
         />
-        <StatTile
+        <LinkedStatTile
           icon={TreePine}
           label="Causes this month"
           value={`£${causesMonth.toFixed(2)}`}
           hint={`Donate + checkout · ${ADMIN_EXPORT_CURRENCY}`}
+          href={ADMIN_CAUSES_HREF}
+          onOpen={() => onNavigate("causes")}
         />
       </div>
+
+      <section aria-labelledby="admin-overview-causes" className="space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h3
+              id="admin-overview-causes"
+              className="font-heading text-lg font-semibold text-primary"
+            >
+              Trees and causes
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Causes this month £{causesMonth.toFixed(2)} · donate and checkout
+              gifts.
+            </p>
+          </div>
+          <Link
+            href={ADMIN_CAUSES_HREF}
+            onClick={(event) =>
+              preferInAppNavigation(event, () => onNavigate("causes"))
+            }
+            className={cn(
+              buttonVariants({ variant: "outline" }),
+              "h-11 shrink-0 sm:h-9"
+            )}
+          >
+            Causes
+          </Link>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <StatTile
+            icon={TreePine}
+            label="Trees funded"
+            value={formatVisitorCount(treesTotal?.units ?? 0)}
+            hint={
+              treesCause
+                ? `${formatCauseUnits(treesCause, treesTotal.units)} · £${treesTotal.amount.toFixed(2)}`
+                : `£${treesTotal.amount.toFixed(2)}`
+            }
+          />
+          {causeTotals
+            .filter((row) => row.id !== "trees")
+            .map((row) => {
+              const cause = getCause(row.id);
+              if (!cause) return null;
+              return (
+                <StatTile
+                  key={row.id}
+                  icon={CAUSE_TILE_ICONS[cause.icon]}
+                  label={cause.name}
+                  value={`£${row.amount.toFixed(2)}`}
+                  hint={formatCauseUnits(cause, row.units)}
+                />
+              );
+            })}
+        </div>
+      </section>
 
       <section aria-labelledby="admin-overview-sales" className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -882,6 +1002,45 @@ export function AdminOverviewPanel({
           className="text-xs text-muted-foreground"
         >
           {VISITOR_COUNTS_NOTE}
+        </p>
+      </section>
+
+      <section
+        aria-labelledby="admin-overview-amazon"
+        aria-describedby="admin-overview-amazon-note"
+        className="space-y-3"
+      >
+        <h3
+          id="admin-overview-amazon"
+          className="font-heading text-lg font-semibold text-primary"
+        >
+          Amazon visits
+        </h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <StatTile
+            icon={MousePointerClick}
+            label="Today's Amazon clicks"
+            value={visitorTileValue(amazonState, amazonClicks.today)}
+            hint={
+              amazonState === "error"
+                ? "Could not load"
+                : "Affiliate click-throughs · London day"
+            }
+          />
+          <StatTile
+            icon={MousePointerClick}
+            label="Last 7 days Amazon clicks"
+            value={visitorTileValue(amazonState, amazonClicks.last7Days)}
+            hint={
+              amazonState === "error" ? "Could not load" : "Includes today"
+            }
+          />
+        </div>
+        <p
+          id="admin-overview-amazon-note"
+          className="text-xs text-muted-foreground"
+        >
+          {AMAZON_CLICK_COUNTS_NOTE}
         </p>
       </section>
 

@@ -5,6 +5,8 @@
 
 import {
   CAUSES,
+  emptyCauseSelection,
+  getCause,
   selectionCost,
   selectionTotalUnits,
   type CauseId,
@@ -13,6 +15,8 @@ import {
 
 const KEY = "forest-buddies-admin-causes";
 const EVENT = "forest-buddies-admin-causes-updated";
+
+export const ADMIN_CAUSES_HREF = "/admin?tab=causes";
 
 export type CauseContributionSource = "donate" | "checkout";
 export type CauseContributionStatus = "pending" | "recorded";
@@ -74,6 +78,52 @@ export function loadAdminCauseContributions(): AdminCauseContribution[] {
   return loadRaw().sort(
     (a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)
   );
+}
+
+export type AdminCauseTotal = {
+  id: CauseId;
+  name: string;
+  units: number;
+  amount: number;
+};
+
+function finiteAmount(value: unknown): number {
+  const amount = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  return Math.round(amount * 100) / 100;
+}
+
+function finiteUnits(value: unknown): number {
+  const units = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(units) || units <= 0) return 0;
+  return Math.floor(units);
+}
+
+/**
+ * All recorded donate and checkout gifts, one row per cause.
+ * Trees units are trees funded. Amounts are the cause gifts.
+ * Includes zeros so Ocean, Animals, Education, and Climate stay visible.
+ */
+export function summarizeAdminCauseTotals(
+  rows: AdminCauseContribution[] | null | undefined
+): AdminCauseTotal[] {
+  const units = emptyCauseSelection();
+  const amount = emptyCauseSelection();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row !== "object") continue;
+    const cause = getCause(row.causeId);
+    if (!cause) continue;
+    units[cause.id] += finiteUnits(row.units);
+    amount[cause.id] = Number(
+      (amount[cause.id] + finiteAmount(row.amount)).toFixed(2)
+    );
+  }
+  return CAUSES.map((cause) => ({
+    id: cause.id,
+    name: cause.name,
+    units: units[cause.id],
+    amount: amount[cause.id],
+  }));
 }
 
 /** Sum of contribution amounts in the current calendar month. */

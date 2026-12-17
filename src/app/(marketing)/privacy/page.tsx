@@ -54,6 +54,12 @@ export default function PrivacyPage() {
               daily total, not a name, email, or IP address.
             </li>
             <li>
+              <strong className="text-foreground">Amazon click counts</strong>{" "}
+              — an Amazon affiliate click adds one to the total for that
+              day. The server keeps the daily total only, not the product,
+              email, or IP address.
+            </li>
+            <li>
               <strong className="text-foreground">Optional messages</strong> —
               feedback, support chat, and product reports you choose to send.
             </li>

@@ -6,6 +6,7 @@ import {
   generateAffiliateCode,
   isAttributionValid,
 } from "@/lib/affiliate";
+import { reportAmazonAffiliateClick } from "@/lib/amazon-click-counts";
 import {
   getAffiliatePlatform,
   type AffiliatePlatform,
@@ -271,6 +272,7 @@ export function recordPartnerOutboundClick(opts: {
     amazonAffiliateUrl: opts.amazonAffiliateUrl,
     affiliateCode: code,
   });
+  reportAmazonAffiliateClick(opts.platformId);
 
   const event: AffiliateEvent = {
     id: `ob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
