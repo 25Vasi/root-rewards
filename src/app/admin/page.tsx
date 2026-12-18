@@ -40,6 +40,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { useModeration } from "@/contexts/moderation-context";
 import { useSeller } from "@/contexts/seller-context";
 import { AdminAmazonAffiliateForm } from "@/components/admin/admin-amazon-affiliate-form";
+import { AdminAmazonBulkAffiliateForm } from "@/components/admin/admin-amazon-bulk-affiliate-form";
 import { AdminCausesPanel } from "@/components/admin/admin-causes-panel";
 import { AdminProductsPanel } from "@/components/admin/admin-products-panel";
 import { AdminFirestoreOpsBanner } from "@/components/admin/admin-firestore-ops-banner";
@@ -713,15 +714,26 @@ export default function AdminDashboard() {
               </Button>
             </div>
 
-            <AdminAmazonAffiliateForm
-              onSaved={async (product) => {
-                setProducts((prev) => {
-                  const without = prev.filter((p) => p.id !== product.id);
-                  return [product, ...without];
-                });
-                await refreshCatalogProducts();
-              }}
-            />
+            <div className="grid gap-6 xl:grid-cols-2">
+              <AdminAmazonAffiliateForm
+                onSaved={async (product) => {
+                  setProducts((prev) => {
+                    const without = prev.filter((p) => p.id !== product.id);
+                    return [product, ...without];
+                  });
+                  await refreshCatalogProducts();
+                }}
+              />
+              <AdminAmazonBulkAffiliateForm
+                onSaved={async (product) => {
+                  setProducts((prev) => {
+                    const without = prev.filter((p) => p.id !== product.id);
+                    return [product, ...without];
+                  });
+                  await refreshCatalogProducts();
+                }}
+              />
+            </div>
 
             <AdminProductsPanel
               products={products}
