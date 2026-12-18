@@ -69,4 +69,41 @@ describe("Amazon product fetch / parse", () => {
     );
     assert.equal(url, "https://www.amazon.co.uk/dp/B07Y32TDQJ");
   });
+
+  it("reads buybox GBP from customerVisiblePrice and apex price-to-pay", () => {
+    const html = `
+      <input type="hidden" name="items[0.base][customerVisiblePrice][displayString]" value="£8.22" />
+      <span class="a-price apex-pricetopay-value"><span class="a-offscreen">£8.22</span></span>
+      <div id="corePrice_feature_div"><span class="a-offscreen">£0.79</span></div>
+    `;
+    const parsed = fetchLib.extractPrice(html);
+    assert.equal(parsed.price, 8.22);
+    assert.equal(parsed.currency, "GBP");
+  });
+
+  it("parses title, image, and GBP price from reader markdown", () => {
+    const text = readFileSync(
+      join(root, "tests/fixtures/amazon-product-jina-sample.md"),
+      "utf8"
+    );
+    const parsed = fetchLib.parseAmazonReaderText(text, {
+      sourceUrl: "https://www.amazon.co.uk/gp/aw/d/B08GMBM71Q",
+      asin: "B08GMBM71Q",
+    });
+    assert.equal(parsed.detailsFetched, true);
+    assert.match(parsed.title, /HUMBLE CO/i);
+    assert.match(parsed.imageUrl, /61NQ7xLfPeL/);
+    assert.equal(parsed.price, 1.57);
+    assert.equal(parsed.currency, "GBP");
+  });
+
+  it("rejects reader 503 / bare Amazon titles", () => {
+    const blocked = fetchLib.parseAmazonReaderText(
+      "Title: 503 - Service Unavailable Error\n\nMarkdown Content: blocked",
+      { sourceUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q", asin: "B08GMBM71Q" }
+    );
+    assert.equal(blocked.detailsFetched, false);
+    assert.equal(blocked.title, null);
+    assert.match(blocked.imageUrl, /B08GMBM71Q/);
+  });
 });

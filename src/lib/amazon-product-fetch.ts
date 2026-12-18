@@ -4,10 +4,13 @@
  *
  * Uses node:https (not undici fetch) — Amazon often 503s TLS-fingerprinted
  * fetch() from datacenter IPs while https.request still returns product HTML.
+ * When Amazon 503s the product HTML (common on Vercel), fall back to the
+ * unpaid Jina reader for the UK mobile product page, then CDN image + slug title.
  */
 
 import https from "node:https";
 import { URL } from "node:url";
+import zlib from "node:zlib";
 
 import {
   amazonCdnImageUrl,
@@ -35,9 +38,54 @@ export type AmazonProductDetails = {
 };
 
 const FETCH_TIMEOUT_MS = 12_000;
+const READER_TIMEOUT_MS = 18_000;
+const RETRY_DELAY_MS = 350;
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+
+const AMAZON_HTML_HEADERS: Record<string, string> = {
+  "User-Agent": BROWSER_UA,
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-GB,en;q=0.9",
+  "Cache-Control": "no-cache",
+  Cookie: "i18n-prefs=GBP; lc-acbuk=en_GB",
+  Referer: "https://www.amazon.co.uk/",
+  Connection: "close",
+};
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isIsbnAsin(asin: string | null): boolean {
+  return Boolean(asin && /^[0-9]{9}[0-9X]$/.test(asin));
+}
+
+function isCdnPlaceholderImage(url: string | null | undefined): boolean {
+  return Boolean(url && /\/images\/P\/[A-Z0-9]+\./i.test(url));
+}
+
+function looksLikeBlockedHtml(html: string): boolean {
+  const head = html.slice(0, 4000);
+  return (
+    /api-services-support@amazon\.com/i.test(head) ||
+    /Robot Check/i.test(head) ||
+    /<title[^>]*>\s*503\s*-/i.test(head)
+  );
+}
+
+function isWeakAmazonTitle(title: string | null | undefined): boolean {
+  if (!title) return true;
+  const t = title.trim();
+  return (
+    !t ||
+    /^amazon(\.co\.uk|\.com)?$/i.test(t) ||
+    /^page not found$/i.test(t) ||
+    /^503\b/i.test(t) ||
+    /^Amazon product [A-Z0-9]{8,10}$/i.test(t)
+  );
+}
 
 function decodeHtmlEntities(raw: string): string {
   return raw
@@ -168,7 +216,7 @@ function extractImage(html: string, asin: string | null): string | null {
   if (og?.startsWith("https://")) return og;
 
   const imgI = html.match(
-    /(https:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9._%-]+\.jpg)/i
+    /(https:\/\/(?:m\.media-amazon\.com|images-eu\.ssl-images-amazon\.com)\/images\/I\/[A-Za-z0-9+._%,-]+\.(?:jpg|png))/i
   );
   if (imgI?.[1]) return imgI[1];
 
@@ -177,7 +225,7 @@ function extractImage(html: string, asin: string | null): string | null {
 }
 
 function parseMoneyToken(raw: string): { price: number; currency: string } | null {
-  const s = collapseWs(decodeHtmlEntities(raw));
+  const s = collapseWs(decodeHtmlEntities(raw.replace(/&pound;/gi, "£")));
   if (!s) return null;
 
   // £12.99 / GBP 12.99 / 12.99 GBP
@@ -218,6 +266,34 @@ export function extractPrice(html: string): {
     if (parsed.price > 50_000) return;
     candidates.push({ ...parsed, rank });
   };
+
+  const visible = html.match(
+    /customerVisiblePrice\]\[displayString\]"\s+value="([^"]+)"/i
+  );
+  if (visible?.[1]) push(visible[1], 0);
+
+  const visibleAmount = html.match(
+    /customerVisiblePrice\]\[amount\]"\s+value="([0-9]+(?:\.[0-9]+)?)"/i
+  );
+  if (visibleAmount?.[1]) {
+    const n = Number(visibleAmount[1]);
+    if (Number.isFinite(n) && n >= 0 && n <= 50_000) {
+      candidates.push({ price: n, currency: "GBP", rank: 0 });
+    }
+  }
+
+  const payBlocks = [
+    ...html.matchAll(
+      /(?:apex-pricetopay-value|priceToPay)[\s\S]{0,500}/gi
+    ),
+  ].map((m) => m[0]);
+  for (const block of payBlocks) {
+    for (const m of block.matchAll(
+      /<span class=["']a-offscreen["']>\s*([^<]+)/gi
+    )) {
+      if (m[1]) push(m[1], 0);
+    }
+  }
 
   // High-confidence buybox / core price containers only
   const priceBlocks = [
@@ -296,6 +372,172 @@ function extractDescription(html: string): string | null {
   return null;
 }
 
+function pickReaderImage(text: string, asin: string | null): string | null {
+  const urls = [
+    ...text.matchAll(
+      /https:\/\/(?:m\.media-amazon\.com|images-eu\.ssl-images-amazon\.com)\/images\/I\/[A-Za-z0-9+._%,-]+\.(?:jpg|png)/gi
+    ),
+  ].map((m) => m[0]);
+  const ranked = urls.filter(
+    (u) => !/_AC_US40_/i.test(u) && !/_AC_UL165_/i.test(u)
+  );
+  const hi =
+    ranked.find((u) => /_AC_SL1[0-9]{3}_/i.test(u)) ||
+    ranked.find((u) => /_AC_SX6[0-9]{2}_/i.test(u)) ||
+    ranked[0] ||
+    urls[0];
+  if (hi) return hi;
+  return asin ? amazonCdnImageUrl(asin) : null;
+}
+
+function extractReaderPrice(text: string): {
+  price: number | null;
+  currency: string | null;
+} {
+  const display = text.match(
+    /"displayPrice"\s*:\s*"((?:£|GBP|US\$|USD|\$|€|EUR)[^"]{1,20})"/i
+  );
+  if (display?.[1]) {
+    const parsed = parseMoneyToken(display[1]);
+    if (parsed) return parsed;
+  }
+  const amount = text.match(/"priceAmount"\s*:\s*([0-9]+(?:\.[0-9]+)?)/);
+  if (amount?.[1]) {
+    const n = Number(amount[1]);
+    if (Number.isFinite(n) && n >= 0 && n <= 50_000) {
+      const cur = text.match(/"priceCurrency"\s*:\s*"([A-Z]{3})"/);
+      return { price: n, currency: cur?.[1] || "GBP" };
+    }
+  }
+
+  // Buybox-adjacent £ amounts in reader markdown; skip per-count and delivery.
+  const buybox = text.match(
+    /(?:^|\n)#\s+[^\n]{8,200}[\s\S]{0,1200}/
+  );
+  const window = buybox?.[0] || text.slice(0, 8000);
+  for (const m of window.matchAll(/£\s*([0-9]{1,5}(?:\.[0-9]{2})?)/g)) {
+    const around = window.slice(Math.max(0, (m.index ?? 0) - 24), (m.index ?? 0) + 28);
+    if (/per count|delivery|RRP|\/\s*count/i.test(around)) continue;
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 50_000) {
+      return { price: n, currency: "GBP" };
+    }
+  }
+  return { price: null, currency: null };
+}
+
+/** Parse Jina/reader markdown (or mixed HTML) from a UK product page. */
+export function parseAmazonReaderText(
+  text: string,
+  opts: { sourceUrl: string; asin?: string | null }
+): AmazonProductDetails {
+  const asin =
+    opts.asin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
+    extractAsinFromAmazonUrl(opts.sourceUrl);
+
+  if (
+    /503\s*-\s*Service Unavailable/i.test(text.slice(0, 400)) ||
+    looksLikeBlockedHtml(text)
+  ) {
+    return emptyDetails(asin, opts.sourceUrl);
+  }
+
+  if (/<html[\s>]/i.test(text) && /productTitle/i.test(text)) {
+    return parseAmazonProductHtml(text, opts);
+  }
+
+  const titleLine = text.match(/^Title:\s*(.+)$/m)?.[1] ?? null;
+  let title = titleLine
+    ? collapseWs(
+        decodeHtmlEntities(titleLine)
+          .replace(/\s*[|:]\s*Amazon\.co\.uk.*$/i, "")
+          .replace(/\s*[|:]\s*Amazon\.com.*$/i, "")
+      )
+    : null;
+  if (isWeakAmazonTitle(title)) {
+    const heading = text.match(/^#\s+(.+)$/m)?.[1] ?? null;
+    title = heading ? collapseWs(decodeHtmlEntities(heading)).slice(0, 200) : null;
+  }
+  if (isWeakAmazonTitle(title)) title = null;
+  else if (title) title = title.slice(0, 200);
+
+  const imageUrl = pickReaderImage(text, asin);
+  const { price, currency } = extractReaderPrice(text);
+  const descMatch = text.match(
+    /(?:^|\n)(?:About this item|Product Description)\s*\n+([\s\S]{40,700}?)(?:\n#{1,3}\s|\n\* \* \*|$)/i
+  );
+  let description = descMatch?.[1]
+    ? collapseWs(descMatch[1].replace(/[#*_`\[\]]/g, " ")).slice(0, 500)
+    : null;
+  if (
+    description &&
+    (/https?:\/\//i.test(description) || /feature div|buybox/i.test(description))
+  ) {
+    description = null;
+  }
+
+  return {
+    asin,
+    title,
+    imageUrl,
+    price,
+    currency,
+    description,
+    detailsFetched: Boolean(title),
+    sourceUrl: opts.sourceUrl,
+  };
+}
+
+function emptyDetails(
+  asin: string | null,
+  sourceUrl: string,
+  title?: string | null
+): AmazonProductDetails {
+  return {
+    asin,
+    title: title && !isWeakAmazonTitle(title) ? title : null,
+    imageUrl: asin ? amazonCdnImageUrl(asin) : null,
+    price: null,
+    currency: null,
+    description: null,
+    detailsFetched: Boolean(title && !isWeakAmazonTitle(title)),
+    sourceUrl,
+  };
+}
+
+function mergeDetails(
+  primary: AmazonProductDetails,
+  extra: AmazonProductDetails
+): AmazonProductDetails {
+  const title = primary.title || extra.title;
+  const imageUrl =
+    (!isCdnPlaceholderImage(primary.imageUrl) && primary.imageUrl) ||
+    (!isCdnPlaceholderImage(extra.imageUrl) && extra.imageUrl) ||
+    primary.imageUrl ||
+    extra.imageUrl;
+  const price = primary.price ?? extra.price;
+  const currency = primary.price != null ? primary.currency : extra.currency;
+  return {
+    asin: primary.asin || extra.asin,
+    title,
+    imageUrl,
+    price,
+    currency,
+    description: primary.description || extra.description,
+    detailsFetched: Boolean(title),
+    sourceUrl: primary.detailsFetched ? primary.sourceUrl : extra.sourceUrl,
+  };
+}
+
+function hasFullDetails(details: AmazonProductDetails): boolean {
+  return Boolean(
+    details.title &&
+      details.price != null &&
+      details.imageUrl &&
+      !isCdnPlaceholderImage(details.imageUrl)
+  );
+}
+
 /** Parse Amazon product HTML into catalog fields. Pure — used by tests + fetch. */
 export function parseAmazonProductHtml(
   html: string,
@@ -339,11 +581,7 @@ export function parseAmazonProductHtml(
   const placeholder =
     asin != null ? `Amazon product ${asin}` : "Amazon product";
   const realTitle =
-    title &&
-    title !== placeholder &&
-    !/^Amazon product [A-Z0-9]{8,10}$/i.test(title)
-      ? title
-      : null;
+    title && title !== placeholder && !isWeakAmazonTitle(title) ? title : null;
 
   return {
     asin,
@@ -357,10 +595,30 @@ export function parseAmazonProductHtml(
   };
 }
 
+function decodeBody(buf: Buffer, encoding: string | undefined): Buffer {
+  const enc = (encoding || "").toLowerCase();
+  try {
+    if (enc.includes("br")) return zlib.brotliDecompressSync(buf);
+    if (enc.includes("gzip")) return zlib.gunzipSync(buf);
+    if (enc.includes("deflate")) return zlib.inflateSync(buf);
+  } catch {
+    return buf;
+  }
+  return buf;
+}
+
 function httpsGet(
   url: string,
-  redirectLeft = 4
+  opts?: {
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    redirectLeft?: number;
+  }
 ): Promise<{ status: number; body: string; finalUrl: string }> {
+  const headers = opts?.headers ?? AMAZON_HTML_HEADERS;
+  const timeoutMs = opts?.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const redirectLeft = opts?.redirectLeft ?? 4;
+
   return new Promise((resolve, reject) => {
     let settled = false;
     const u = new URL(url);
@@ -371,28 +629,18 @@ function httpsGet(
         port: u.port || 443,
         path: `${u.pathname}${u.search}`,
         method: "GET",
-        headers: {
-          "User-Agent": BROWSER_UA,
-          Accept:
-            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "en-GB,en;q=0.9",
-          "Cache-Control": "no-cache",
-          Cookie: "i18n-prefs=GBP; lc-acbuk=en_GB",
-          Connection: "close",
-        },
+        headers,
       },
       (res) => {
         const status = res.statusCode ?? 0;
         const loc = res.headers.location;
-        if (
-          status >= 300 &&
-          status < 400 &&
-          loc &&
-          redirectLeft > 0
-        ) {
+        if (status >= 300 && status < 400 && loc && redirectLeft > 0) {
           res.resume();
           const next = new URL(loc, url).toString();
-          httpsGet(next, redirectLeft - 1).then(resolve, reject);
+          httpsGet(next, { headers, timeoutMs, redirectLeft: redirectLeft - 1 }).then(
+            resolve,
+            reject
+          );
           return;
         }
 
@@ -401,16 +649,22 @@ function httpsGet(
         res.on("end", () => {
           if (settled) return;
           settled = true;
+          const raw = decodeBody(
+            Buffer.concat(chunks),
+            typeof res.headers["content-encoding"] === "string"
+              ? res.headers["content-encoding"]
+              : undefined
+          );
           resolve({
             status,
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: raw.toString("utf8"),
             finalUrl: url,
           });
         });
       }
     );
 
-    req.setTimeout(FETCH_TIMEOUT_MS, () => {
+    req.setTimeout(timeoutMs, () => {
       req.destroy(new Error("Amazon product fetch timed out"));
     });
     req.on("error", (err) => {
@@ -427,15 +681,126 @@ async function fetchAmazonHtml(url: string): Promise<string | null> {
     const res = await httpsGet(url);
     if (res.status < 200 || res.status >= 300) return null;
     if (!res.body || res.body.length < 500) return null;
+    if (looksLikeBlockedHtml(res.body)) return null;
     return res.body;
   } catch {
     return null;
   }
 }
 
+async function fetchReaderText(amazonUrl: string): Promise<string | null> {
+  const readerUrl = `https://r.jina.ai/${amazonUrl}`;
+  try {
+    const res = await httpsGet(readerUrl, {
+      timeoutMs: READER_TIMEOUT_MS,
+      headers: {
+        Accept: "text/plain",
+        "User-Agent": BROWSER_UA,
+        "X-Return-Format": "markdown",
+        "X-Locale": "en-GB",
+      },
+    });
+    if (res.status < 200 || res.status >= 300) return null;
+    if (!res.body || res.body.length < 80) return null;
+    return res.body;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchOpenLibraryTitle(isbn: string): Promise<string | null> {
+  try {
+    const res = await httpsGet(
+      `https://openlibrary.org/isbn/${encodeURIComponent(isbn)}.json`,
+      {
+        timeoutMs: 8000,
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "ForestBuddiesAdmin/1.0 (catalog import)",
+        },
+      }
+    );
+    if (res.status < 200 || res.status >= 300) return null;
+    const data = JSON.parse(res.body) as { title?: string };
+    const title = data.title?.trim();
+    return title && !isWeakAmazonTitle(title) ? title.slice(0, 200) : null;
+  } catch {
+    return null;
+  }
+}
+
+let gbpRateCache: { from: string; rate: number; at: number } | null = null;
+
+async function convertAmountToGbp(
+  price: number,
+  currency: string | null
+): Promise<{ price: number; currency: "GBP" } | null> {
+  const from = (currency || "GBP").toUpperCase();
+  if (from === "GBP") return { price, currency: "GBP" };
+
+  const now = Date.now();
+  if (
+    gbpRateCache &&
+    gbpRateCache.from === from &&
+    now - gbpRateCache.at < 6 * 60 * 60 * 1000
+  ) {
+    return {
+      price: Math.round(price * gbpRateCache.rate * 100) / 100,
+      currency: "GBP",
+    };
+  }
+
+  try {
+    const res = await httpsGet(
+      `https://api.frankfurter.dev/v1/latest?from=${encodeURIComponent(from)}&to=GBP`,
+      {
+        timeoutMs: 8000,
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "ForestBuddiesAdmin/1.0 (catalog import)",
+        },
+      }
+    );
+    if (res.status < 200 || res.status >= 300) return null;
+    const data = JSON.parse(res.body) as { rates?: { GBP?: number } };
+    const rate = data.rates?.GBP;
+    if (!rate || !Number.isFinite(rate)) return null;
+    gbpRateCache = { from, rate, at: now };
+    return {
+      price: Math.round(price * rate * 100) / 100,
+      currency: "GBP",
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function withGbpPrice(
+  details: AmazonProductDetails
+): Promise<AmazonProductDetails> {
+  if (details.price == null) return { ...details, currency: details.currency };
+  const converted = await convertAmountToGbp(details.price, details.currency);
+  if (!converted) {
+    // Catalog cards always render £ — drop non-GBP amounts we could not convert.
+    if ((details.currency || "GBP") !== "GBP") {
+      return { ...details, price: null, currency: null };
+    }
+    return { ...details, currency: "GBP" };
+  }
+  return { ...details, price: converted.price, currency: "GBP" };
+}
+
+function ukProductUrls(asin: string): string[] {
+  return [
+    `https://www.amazon.co.uk/gp/aw/d/${asin}`,
+    `https://www.amazon.co.uk/dp/${asin}`,
+  ];
+}
+
 /**
  * Fetch product details for an Amazon URL or bare ASIN.
- * Falls back gracefully (detailsFetched: false) when Amazon blocks or 404s.
+ * Prefers amazon.co.uk HTML via node:https, then the unpaid Jina reader when
+ * Amazon blocks datacenter IPs. Falls back to CDN image + slug/ISBN title.
  */
 export async function fetchAmazonProductDetails(input: {
   urlOrAsin: string;
@@ -448,53 +813,69 @@ export async function fetchAmazonProductDetails(input: {
 
   if (isBareAmazonAsin(raw)) {
     asin = raw.toUpperCase();
-    sourceUrl = `https://${getAmazonHost()}/dp/${asin}`;
+    sourceUrl = `https://www.amazon.co.uk/dp/${asin}`;
   } else {
     sourceUrl = amazonProductFetchUrl(raw, asin);
     asin = asin || extractAsinFromAmazonUrl(sourceUrl);
   }
 
-  // Prefer .co.uk for UK Associates when host is ambiguous / default US but
-  // the pasted link was already .co.uk (amazonProductFetchUrl preserves host).
-  const html = await fetchAmazonHtml(sourceUrl);
+  let best = emptyDetails(asin, sourceUrl);
+  const slugTitle = !isBareAmazonAsin(raw)
+    ? titleFromAmazonProductUrl(raw, asin)
+    : null;
 
-  if (!html) {
-    // Retry once on amazon.co.uk when the first host failed (common for bare ASINs).
-    if (asin && !sourceUrl.includes("amazon.co.uk")) {
-      const ukUrl = `https://www.amazon.co.uk/dp/${asin}`;
-      const ukHtml = await fetchAmazonHtml(ukUrl);
-      if (ukHtml) {
-        return parseAmazonProductHtml(ukHtml, { sourceUrl: ukUrl, asin });
+  const htmlUrls = asin
+    ? [
+        ...ukProductUrls(asin),
+        ...(sourceUrl.includes("amazon.co.uk") ? [] : [sourceUrl]),
+      ]
+    : [sourceUrl];
+
+  for (let i = 0; i < htmlUrls.length; i += 1) {
+    const url = htmlUrls[i]!;
+    if (i > 0) await sleep(RETRY_DELAY_MS);
+    const html = await fetchAmazonHtml(url);
+    if (!html) continue;
+    best = mergeDetails(
+      best,
+      parseAmazonProductHtml(html, { sourceUrl: url, asin })
+    );
+    if (hasFullDetails(best)) break;
+  }
+
+  if (asin && !hasFullDetails(best)) {
+    for (const url of ukProductUrls(asin)) {
+      await sleep(RETRY_DELAY_MS);
+      const reader = await fetchReaderText(url);
+      if (!reader) continue;
+      best = mergeDetails(
+        best,
+        parseAmazonReaderText(reader, { sourceUrl: url, asin })
+      );
+      if (hasFullDetails(best) || (best.detailsFetched && best.price != null)) {
+        break;
       }
     }
-    return {
-      asin,
-      title: null,
-      imageUrl: asin ? amazonCdnImageUrl(asin) : null,
-      price: null,
-      currency: null,
-      description: null,
-      detailsFetched: false,
-      sourceUrl,
-    };
   }
 
-  const parsed = parseAmazonProductHtml(html, { sourceUrl, asin });
-
-  // If .com/other host returned no title, try .co.uk once.
-  if (!parsed.detailsFetched && asin && !sourceUrl.includes("amazon.co.uk")) {
-    const ukUrl = `https://www.amazon.co.uk/dp/${asin}`;
-    const ukHtml = await fetchAmazonHtml(ukUrl);
-    if (ukHtml) {
-      const ukParsed = parseAmazonProductHtml(ukHtml, {
-        sourceUrl: ukUrl,
-        asin,
-      });
-      if (ukParsed.detailsFetched) return ukParsed;
+  if (!best.title && asin && isIsbnAsin(asin)) {
+    const bookTitle = await fetchOpenLibraryTitle(asin);
+    if (bookTitle) {
+      best = { ...best, title: bookTitle, detailsFetched: true };
     }
   }
 
-  return parsed;
+  if (!best.title && slugTitle && !/^Amazon product /i.test(slugTitle)) {
+    // Keep detailsFetched false so bulk UI still counts this as ASIN/slug fallback,
+    // but surface the slug so callers can show a human title if they choose.
+    best = { ...best, title: slugTitle };
+  }
+
+  if (!best.imageUrl && asin) {
+    best = { ...best, imageUrl: amazonCdnImageUrl(asin) };
+  }
+
+  return withGbpPrice(best);
 }
 
 /** Fallback display name when fetch fails (same as bulk parse). */

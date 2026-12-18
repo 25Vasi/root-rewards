@@ -7,10 +7,14 @@ import {
   isValidAmazonAffiliateUrl,
   normalizeAmazonProductUrl,
 } from "@/lib/amazon-affiliate";
-import { fetchAmazonProductDetails } from "@/lib/amazon-product-fetch";
+import {
+  amazonCdnImageUrl,
+  fetchAmazonProductDetails,
+} from "@/lib/amazon-product-fetch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -99,11 +103,15 @@ export async function POST(request: Request) {
       "[admin] Amazon product fetch failed",
       err instanceof Error ? err.message : err
     );
+    const fallbackAsin =
+      asinRaw.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
+      extractAsinFromAmazonUrl(urlRaw) ||
+      null;
     return NextResponse.json(
       {
-        asin: asinRaw || extractAsinFromAmazonUrl(urlRaw) || null,
+        asin: fallbackAsin,
         title: null,
-        imageUrl: null,
+        imageUrl: fallbackAsin ? amazonCdnImageUrl(fallbackAsin) : null,
         price: null,
         currency: null,
         description: null,
