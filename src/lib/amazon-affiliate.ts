@@ -208,3 +208,108 @@ export function buildAmazonAffiliateUrl(opts: {
   }
   return url.toString();
 }
+
+/** Bare ASIN paste (no URL) — Amazon ASINs are typically 10 chars. */
+export function isBareAmazonAsin(raw: string): boolean {
+  return /^[A-Z0-9]{8,10}$/i.test(raw.trim());
+}
+
+/**
+ * Best-effort title from an Amazon product URL slug, else “Amazon product {ASIN}”.
+ */
+export function titleFromAmazonProductUrl(
+  rawUrl: string,
+  asin: string | null
+): string {
+  try {
+    const url = new URL(normalizeAmazonProductUrl(rawUrl));
+    const slugMatch = url.pathname.match(
+      /\/([^/]+)\/(?:dp|gp\/product|gp\/aw\/d)\//i
+    );
+    const slug = slugMatch?.[1] ? decodeURIComponent(slugMatch[1]).trim() : "";
+    if (
+      slug &&
+      slug.length >= 3 &&
+      !isBareAmazonAsin(slug) &&
+      !/^(dp|gp)$/i.test(slug)
+    ) {
+      const titled = slug
+        .replace(/[-_+]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+      if (titled) return titled.slice(0, 120);
+    }
+  } catch {
+    // fall through
+  }
+  return asin ? `Amazon product ${asin}` : "Amazon product";
+}
+
+export type AmazonBulkParseOk = {
+  ok: true;
+  input: string;
+  affiliateUrl: string;
+  asin: string | null;
+  name: string;
+};
+
+export type AmazonBulkParseFail = {
+  ok: false;
+  input: string;
+  reason: string;
+};
+
+export type AmazonBulkParseResult = AmazonBulkParseOk | AmazonBulkParseFail;
+
+/**
+ * Parse one bulk-add line: Amazon URL or bare ASIN → tagged affiliate URL + name.
+ */
+export function parseAmazonBulkLine(raw: string): AmazonBulkParseResult {
+  const input = raw.trim();
+  if (!input) {
+    return { ok: false, input: raw, reason: "Empty line" };
+  }
+
+  if (isBareAmazonAsin(input)) {
+    const asin = input.toUpperCase();
+    const affiliateUrl = buildAmazonAffiliateUrl({
+      productName: `Amazon product ${asin}`,
+      amazonAsin: asin,
+    });
+    return {
+      ok: true,
+      input,
+      affiliateUrl,
+      asin,
+      name: `Amazon product ${asin}`,
+    };
+  }
+
+  const normalized = normalizeAmazonProductUrl(input);
+  if (!isValidAmazonAffiliateUrl(normalized)) {
+    return {
+      ok: false,
+      input,
+      reason: "Not a valid Amazon URL or ASIN",
+    };
+  }
+
+  const asin = extractAsinFromAmazonUrl(normalized);
+  const affiliateUrl = ensureAmazonAffiliateTag(normalized);
+  return {
+    ok: true,
+    input,
+    affiliateUrl,
+    asin,
+    name: titleFromAmazonProductUrl(affiliateUrl, asin),
+  };
+}
+
+/** Split a textarea into non-empty lines (preserves invalid lines for reporting). */
+export function splitAmazonBulkLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
