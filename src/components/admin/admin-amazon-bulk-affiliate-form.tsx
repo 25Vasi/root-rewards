@@ -125,14 +125,16 @@ export function AdminAmazonBulkAffiliateForm({
             input: parsed.input,
           });
 
-          const gotDetails = Boolean(
-            fetched.detailsFetched && fetched.title?.trim()
+          const fetchedTitle = fetched.title?.trim() || "";
+          const usefulTitle = Boolean(
+            fetchedTitle &&
+              !/^Amazon product [A-Z0-9]{8,10}$/i.test(fetchedTitle)
           );
-          const name = gotDetails
-            ? fetched.title!.trim().slice(0, 200)
+          const gotDetails = Boolean(fetched.detailsFetched && usefulTitle);
+          const name = usefulTitle
+            ? fetchedTitle.slice(0, 200)
             : parsed.name;
           const price =
-            gotDetails &&
             typeof fetched.price === "number" &&
             Number.isFinite(fetched.price) &&
             fetched.price >= 0
@@ -145,10 +147,9 @@ export function AdminAmazonBulkAffiliateForm({
               : null) ||
             (parsed.asin ? amazonCdnImageUrl(parsed.asin) : null) ||
             "/eco-cards.svg";
-          const description =
-            gotDetails && fetched.description?.trim()
-              ? fetched.description.trim().slice(0, 500)
-              : "";
+          const description = fetched.description?.trim()
+            ? fetched.description.trim().slice(0, 500)
+            : "";
 
           const result = await saveAdminCatalogProduct(
             {
