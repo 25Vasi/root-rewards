@@ -18,6 +18,7 @@ import {
   type AdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
 import {
+  amazonCdnImageUrl,
   parseAmazonBulkLine,
   splitAmazonBulkLines,
 } from "@/lib/amazon-affiliate";
@@ -33,9 +34,18 @@ export type AdminAmazonBulkAffiliateFormProps = {
 
 type BulkFailure = { input: string; reason: string };
 
+type AmazonFetchPayload = {
+  title?: string | null;
+  imageUrl?: string | null;
+  price?: number | null;
+  description?: string | null;
+  detailsFetched?: boolean;
+  error?: string;
+};
+
 /**
  * Admin-only bulk add: paste Amazon URLs or ASINs (one per line).
- * Reuses saveAdminCatalogProduct + platform affiliate tagging.
+ * Fetches title / image / price when possible, then saveAdminCatalogProduct.
  */
 export function AdminAmazonBulkAffiliateForm({
   onSaved,
@@ -46,14 +56,45 @@ export function AdminAmazonBulkAffiliateForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successCount, setSuccessCount] = useState<number | null>(null);
+  const [detailsCount, setDetailsCount] = useState(0);
+  const [fallbackCount, setFallbackCount] = useState(0);
   const [failures, setFailures] = useState<BulkFailure[]>([]);
 
   const categories = categoriesForListingType("product");
+
+  async function fetchProductDetails(opts: {
+    affiliateUrl: string;
+    asin: string | null;
+    input: string;
+  }): Promise<AmazonFetchPayload> {
+    const email = user?.email?.trim();
+    if (!email) return { detailsFetched: false };
+
+    try {
+      const res = await fetch("/api/admin/amazon-product", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-email": email,
+        },
+        body: JSON.stringify({
+          url: opts.affiliateUrl || opts.input,
+          asin: opts.asin || undefined,
+        }),
+      });
+      if (!res.ok) return { detailsFetched: false };
+      return (await res.json()) as AmazonFetchPayload;
+    } catch {
+      return { detailsFetched: false };
+    }
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setSuccessCount(null);
+    setDetailsCount(0);
+    setFallbackCount(0);
     setFailures([]);
 
     const rawLines = splitAmazonBulkLines(lines);
@@ -65,6 +106,8 @@ export function AdminAmazonBulkAffiliateForm({
     const categoryValue = category.trim() || defaultCategoryFor("product");
     const nextFailures: BulkFailure[] = [];
     let added = 0;
+    let withDetails = 0;
+    let withFallback = 0;
 
     setSaving(true);
     try {
@@ -76,18 +119,49 @@ export function AdminAmazonBulkAffiliateForm({
         }
 
         try {
+          const fetched = await fetchProductDetails({
+            affiliateUrl: parsed.affiliateUrl,
+            asin: parsed.asin,
+            input: parsed.input,
+          });
+
+          const gotDetails = Boolean(
+            fetched.detailsFetched && fetched.title?.trim()
+          );
+          const name = gotDetails
+            ? fetched.title!.trim().slice(0, 200)
+            : parsed.name;
+          const price =
+            gotDetails &&
+            typeof fetched.price === "number" &&
+            Number.isFinite(fetched.price) &&
+            fetched.price >= 0
+              ? fetched.price
+              : 0;
+          const imageUrl =
+            (fetched.imageUrl?.trim() &&
+            /^https?:\/\//i.test(fetched.imageUrl.trim())
+              ? fetched.imageUrl.trim()
+              : null) ||
+            (parsed.asin ? amazonCdnImageUrl(parsed.asin) : null) ||
+            "/eco-cards.svg";
+          const description =
+            gotDetails && fetched.description?.trim()
+              ? fetched.description.trim().slice(0, 500)
+              : "";
+
           const result = await saveAdminCatalogProduct(
             {
-              name: parsed.name,
+              name,
               category: categoryValue,
-              price: 0,
+              price,
               ecoScore: 90,
               stock: null,
-              description: "",
+              description,
               listingType: "product",
               commerceType: "affiliate",
               amazonAffiliateUrl: parsed.affiliateUrl,
-              imageUrl: "/eco-cards.svg",
+              imageUrl,
             },
             { adminEmail: user?.email }
           );
@@ -103,6 +177,8 @@ export function AdminAmazonBulkAffiliateForm({
 
           await onSaved(result.product);
           added += 1;
+          if (gotDetails) withDetails += 1;
+          else withFallback += 1;
         } catch (err) {
           nextFailures.push({
             input: parsed.input,
@@ -114,6 +190,8 @@ export function AdminAmazonBulkAffiliateForm({
 
       setFailures(nextFailures);
       setSuccessCount(added);
+      setDetailsCount(withDetails);
+      setFallbackCount(withFallback);
       if (added > 0) {
         setLines("");
       }
@@ -133,9 +211,10 @@ export function AdminAmazonBulkAffiliateForm({
           Bulk add Amazon products
         </CardTitle>
         <CardDescription>
-          Paste Amazon product URLs or ASINs, one per line. Each valid entry
-          becomes a Shop Amazon listing with the platform affiliate tag.
-          Invalid lines are reported; the rest still save.
+          Paste Amazon product URLs or ASINs, one per line. We fetch title,
+          image, and price when Amazon allows; otherwise the ASIN fallback is
+          saved so the affiliate link still works. Invalid lines are reported;
+          the rest still save.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -200,7 +279,11 @@ export function AdminAmazonBulkAffiliateForm({
               role="status"
             >
               Added {successCount} Amazon product
-              {successCount === 1 ? "" : "s"} to the catalog.{" "}
+              {successCount === 1 ? "" : "s"} to the catalog
+              {detailsCount > 0 || fallbackCount > 0
+                ? ` (${detailsCount} with full details, ${fallbackCount} ASIN fallback)`
+                : ""}
+              .{" "}
               <a
                 href="/marketplace"
                 className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
@@ -242,7 +325,7 @@ export function AdminAmazonBulkAffiliateForm({
               ) : (
                 <ListPlus className="size-4" />
               )}
-              {saving ? "Adding…" : "Bulk add Amazon products"}
+              {saving ? "Fetching & adding…" : "Bulk add Amazon products"}
             </Button>
           </div>
         </form>

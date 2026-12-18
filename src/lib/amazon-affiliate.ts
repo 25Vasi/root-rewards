@@ -214,6 +214,12 @@ export function isBareAmazonAsin(raw: string): boolean {
   return /^[A-Z0-9]{8,10}$/i.test(raw.trim());
 }
 
+/** Public CDN image URL for an ASIN (works even when product HTML is blocked). */
+export function amazonCdnImageUrl(asin: string): string {
+  const clean = asin.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  return `https://m.media-amazon.com/images/P/${clean}.01._SCLZZZZZZZ_SX500_.jpg`;
+}
+
 /**
  * Best-effort title from an Amazon product URL slug, else “Amazon product {ASIN}”.
  */
