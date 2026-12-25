@@ -106,4 +106,36 @@ describe("Amazon product fetch / parse", () => {
     assert.equal(blocked.title, null);
     assert.match(blocked.imageUrl, /B08GMBM71Q/);
   });
+
+  it("parses markdown.new title and USD buybox, ignoring later sponsored images", () => {
+    const text = readFileSync(
+      join(root, "tests/fixtures/amazon-product-markdown-new-sample.md"),
+      "utf8"
+    );
+    const parsed = fetchLib.parseAmazonReaderText(text, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q",
+      asin: "B08GMBM71Q",
+    });
+    assert.equal(parsed.detailsFetched, true);
+    assert.match(parsed.title, /HUMBLE CO/i);
+    assert.equal(parsed.price, 2.01);
+    assert.equal(parsed.currency, "USD");
+    assert.match(parsed.imageUrl, /images\/P\/B08GMBM71Q/);
+    assert.doesNotMatch(parsed.imageUrl, /71y\+WZX\+G2L/);
+  });
+
+  it("parses urltomarkdown title and upgrades the product thumbnail", () => {
+    const text = readFileSync(
+      join(root, "tests/fixtures/amazon-product-urltomarkdown-sample.md"),
+      "utf8"
+    );
+    const parsed = fetchLib.parseAmazonReaderText(text, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q",
+      asin: "B08GMBM71Q",
+    });
+    assert.equal(parsed.detailsFetched, true);
+    assert.match(parsed.title, /HUMBLE CO/i);
+    assert.match(parsed.imageUrl, /31qVApXVe6L/);
+    assert.match(parsed.imageUrl, /_AC_SL1500_/);
+  });
 });
