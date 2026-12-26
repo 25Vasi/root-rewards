@@ -46,6 +46,13 @@ export function MarketplaceProductImage({
     setFailed(false);
   }, [src]);
 
+  function rejectTinyImage(img: HTMLImageElement | null) {
+    // Amazon returns a 1×1 GIF when the ASIN has no product photo.
+    if (img && img.naturalWidth > 0 && img.naturalWidth < 16) {
+      setFailed(true);
+    }
+  }
+
   const box =
     size === "detail"
       ? "size-16 sm:size-20 rounded-2xl"
@@ -65,7 +72,13 @@ export function MarketplaceProductImage({
       {showImage ? (
         dataUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={src!} alt={name} className="size-full object-cover" />
+          <img
+            src={src!}
+            alt={name}
+            className="size-full object-cover"
+            onLoad={(e) => rejectTinyImage(e.currentTarget)}
+            onError={() => setFailed(true)}
+          />
         ) : (
           <Image
             src={src!}
@@ -74,6 +87,7 @@ export function MarketplaceProductImage({
             className="object-cover"
             sizes={size === "detail" ? "80px" : "64px"}
             unoptimized={src!.startsWith("https://")}
+            onLoadingComplete={(img) => rejectTinyImage(img)}
             onError={() => setFailed(true)}
           />
         )

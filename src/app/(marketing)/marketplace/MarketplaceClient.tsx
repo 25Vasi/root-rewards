@@ -50,11 +50,14 @@ import { isAffiliateProduct } from "@/lib/commerce-type";
 import {
   BOOKING_AVAILABILITY_DISCLAIMER,
   canAddProductToCart,
-  formatListingPrice,
   isRentalListing,
   isServiceListing,
   listingTypeLabel,
 } from "@/lib/listing-categories";
+import {
+  AMAZON_SEE_PRICE_LABEL,
+  formatCatalogPrice,
+} from "@/lib/amazon-catalog-display";
 import { hasProductSpecs } from "@/lib/product-details";
 import { mergeLeaValleyHires, isLeaValleyHireListing } from "@/lib/lea-valley-guest";
 import { isStudioOrganicTee, STUDIO_TEE_ECO } from "@/lib/studio-listing";
@@ -1436,7 +1439,7 @@ function ListingGrid({
                 name={product.name}
                 service={isService || isRental}
               />
-              <CardTitle className="font-heading text-lg leading-tight sm:text-xl">
+              <CardTitle className="font-heading line-clamp-3 text-lg leading-tight sm:text-xl">
                 {product.name}
               </CardTitle>
               <ProductRatingBadge
@@ -1550,8 +1553,14 @@ function ListingGrid({
                   Details to book
                 </span>
               ) : (
-                <span className="text-lg font-semibold tabular-nums text-primary sm:text-xl">
-                  {formatListingPrice(product.price, product.priceNote)}
+                <span
+                  className={
+                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
+                      ? "text-sm font-semibold text-primary sm:text-base"
+                      : "text-lg font-semibold tabular-nums text-primary sm:text-xl"
+                  }
+                >
+                  {formatCatalogPrice(product)}
                 </span>
               )}
               <div className="grid w-full grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">

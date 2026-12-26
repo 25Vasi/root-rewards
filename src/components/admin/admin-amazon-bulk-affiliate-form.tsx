@@ -22,6 +22,11 @@ import {
   parseAmazonBulkLine,
   splitAmazonBulkLines,
 } from "@/lib/amazon-affiliate";
+import {
+  amazonDisplayDescription,
+  amazonDisplayTitle,
+  amazonHasListedPrice,
+} from "@/lib/amazon-catalog-display";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
   categoriesForListingType,
@@ -89,6 +94,21 @@ export function AdminAmazonBulkAffiliateForm({
     }
   }
 
+  async function fetchProductDetailsWithRetry(opts: {
+    affiliateUrl: string;
+    asin: string | null;
+    input: string;
+  }): Promise<AmazonFetchPayload> {
+    const first = await fetchProductDetails(opts);
+    if (first.detailsFetched && first.title?.trim()) return first;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const second = await fetchProductDetails(opts);
+    if (second.detailsFetched || second.title?.trim() || second.price != null) {
+      return second;
+    }
+    return first.title?.trim() || first.price != null ? first : second;
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -119,7 +139,7 @@ export function AdminAmazonBulkAffiliateForm({
         }
 
         try {
-          const fetched = await fetchProductDetails({
+          const fetched = await fetchProductDetailsWithRetry({
             affiliateUrl: parsed.affiliateUrl,
             asin: parsed.asin,
             input: parsed.input,
@@ -128,18 +148,18 @@ export function AdminAmazonBulkAffiliateForm({
           const fetchedTitle = fetched.title?.trim() || "";
           const usefulTitle = Boolean(
             fetchedTitle &&
-              !/^Amazon product [A-Z0-9]{8,10}$/i.test(fetchedTitle)
+              !/^Amazon product [A-Z0-9]{8,10}$/i.test(fetchedTitle) &&
+              !/^amazon uk product$/i.test(fetchedTitle)
           );
           const gotDetails = Boolean(fetched.detailsFetched && usefulTitle);
-          const name = usefulTitle
-            ? fetchedTitle.slice(0, 200)
-            : parsed.name;
-          const price =
-            typeof fetched.price === "number" &&
-            Number.isFinite(fetched.price) &&
-            fetched.price >= 0
-              ? fetched.price
-              : 0;
+          const name = amazonDisplayTitle({
+            name: usefulTitle ? fetchedTitle : parsed.name,
+            asin: parsed.asin,
+            amazonAffiliateUrl: parsed.affiliateUrl,
+          });
+          const price = amazonHasListedPrice(fetched.price)
+            ? fetched.price!
+            : 0;
           const imageUrl =
             (fetched.imageUrl?.trim() &&
             /^https?:\/\//i.test(fetched.imageUrl.trim())
@@ -147,9 +167,11 @@ export function AdminAmazonBulkAffiliateForm({
               : null) ||
             (parsed.asin ? amazonCdnImageUrl(parsed.asin) : null) ||
             "/eco-cards.svg";
-          const description = fetched.description?.trim()
-            ? fetched.description.trim().slice(0, 500)
-            : "";
+          const description = amazonDisplayDescription(
+            fetched.description?.trim()
+              ? fetched.description.trim().slice(0, 500)
+              : ""
+          );
 
           const result = await saveAdminCatalogProduct(
             {

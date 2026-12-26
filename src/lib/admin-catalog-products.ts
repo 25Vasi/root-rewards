@@ -16,6 +16,7 @@ import {
   isValidAmazonAffiliateUrl,
   normalizeAmazonProductUrl,
 } from "@/lib/amazon-affiliate";
+import { polishAmazonCatalogProduct } from "@/lib/amazon-catalog-display";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import { getFirebaseFirestore } from "@/lib/firebase/firestore";
 import {
@@ -361,7 +362,7 @@ function normalizeAdminProduct(
     ? optionalTrimmed(raw.whatsNotIncluded)
     : undefined;
 
-  return {
+  const normalized: AdminCatalogProduct = {
     id: raw.id,
     name: String(raw.name ?? "").trim() || "Untitled",
     description: String(raw.description ?? "").trim(),
@@ -416,6 +417,10 @@ function normalizeAdminProduct(
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
   };
+
+  if (commerceType !== "affiliate") return normalized;
+  const polished = polishAmazonCatalogProduct(normalized);
+  return { ...normalized, ...polished };
 }
 
 /** Map admin / Firestore doc → marketplace Product. */

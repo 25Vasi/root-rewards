@@ -38,9 +38,11 @@ export type AmazonProductDetails = {
   sourceUrl: string;
 };
 
-const FETCH_TIMEOUT_MS = 12_000;
-const READER_TIMEOUT_MS = 18_000;
-const RETRY_DELAY_MS = 350;
+const FETCH_TIMEOUT_MS = 8_000;
+const READER_TIMEOUT_MS = 12_000;
+const RETRY_DELAY_MS = 250;
+/** Keep one admin fetch inside Vercel maxDuration (60s) even when Amazon blocks. */
+const FETCH_BUDGET_MS = 48_000;
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -89,6 +91,27 @@ function looksLikeBlockedHtml(html: string): boolean {
   );
 }
 
+function looksLikeProductHtml(html: string): boolean {
+  return (
+    /id=["']productTitle["']/i.test(html) ||
+    /id=["']title["']/i.test(html) ||
+    /property=["']og:title["']/i.test(html) ||
+    /"hiRes"\s*:/.test(html)
+  );
+}
+
+function clipTitle(title: string, max = 200): string {
+  const t = title.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return (sp >= 80 ? cut.slice(0, sp) : cut).trim();
+}
+
+function budgetLeft(startedAt: number): number {
+  return FETCH_BUDGET_MS - (Date.now() - startedAt);
+}
+
 function unescapeReaderMarkdown(text: string): string {
   return text
     .replace(/\\"/g, '"')
@@ -112,7 +135,8 @@ function isWeakAmazonTitle(title: string | null | undefined): boolean {
     /^amazon(\.co\.uk|\.com)?$/i.test(t) ||
     /^page not found$/i.test(t) ||
     /^503\b/i.test(t) ||
-    /^Amazon product [A-Z0-9]{8,10}$/i.test(t)
+    /^Amazon product [A-Z0-9]{8,10}$/i.test(t) ||
+    /^amazon uk product$/i.test(t)
   );
 }
 
@@ -192,13 +216,13 @@ function extractTitle(html: string): string | null {
   );
   if (productTitle?.[1]) {
     const t = collapseWs(decodeHtmlEntities(productTitle[1]));
-    if (t) return t.slice(0, 200);
+    if (t) return clipTitle(t);
   }
 
   const mobileTitle = html.match(/id=["']title["'][^>]*>\s*([^<]+)/i);
   if (mobileTitle?.[1]) {
     const t = collapseWs(decodeHtmlEntities(mobileTitle[1]));
-    if (t && !/^amazon\b/i.test(t)) return t.slice(0, 200);
+    if (t && !/^amazon\b/i.test(t)) return clipTitle(t);
   }
 
   const og = metaContent(html, "og:title");
@@ -206,7 +230,7 @@ function extractTitle(html: string): string | null {
     const cleaned = collapseWs(
       og.replace(/\s*[|:]\s*Amazon\.co\.uk.*$/i, "").replace(/\s*[|:]\s*Amazon\.com.*$/i, "")
     );
-    if (cleaned && !/^amazon\b/i.test(cleaned)) return cleaned.slice(0, 200);
+    if (cleaned && !/^amazon\b/i.test(cleaned)) return clipTitle(cleaned);
   }
 
   const titleTag = html.match(/<title[^>]*>\s*([^<]+)/i);
@@ -223,7 +247,7 @@ function extractTitle(html: string): string | null {
       !/^amazon\.co\.uk$/i.test(t) &&
       !/^amazon\.com$/i.test(t)
     ) {
-      return t.slice(0, 200);
+      return clipTitle(t);
     }
   }
 
@@ -493,16 +517,16 @@ export function parseAmazonReaderText(
     : null;
   if (isWeakAmazonTitle(title)) {
     const heading = raw.match(/^#\s+(.+)$/m)?.[1] ?? null;
-    title = heading ? collapseWs(decodeHtmlEntities(heading)).slice(0, 200) : null;
+    title = heading ? clipTitle(collapseWs(decodeHtmlEntities(heading))) : null;
   }
   if (isWeakAmazonTitle(title)) {
     const front = raw.match(
       /!\[[^\]]*\]\(https:\/\/m\.media-amazon\.com\/images\/I\/[^)]+\)\s+([^\n]{12,200})/
     )?.[1];
-    title = front ? collapseWs(decodeHtmlEntities(front)).slice(0, 200) : null;
+    title = front ? clipTitle(collapseWs(decodeHtmlEntities(front))) : null;
   }
   if (isWeakAmazonTitle(title)) title = null;
-  else if (title) title = title.slice(0, 200);
+  else if (title) title = clipTitle(title);
 
   const imageUrl = pickReaderImage(raw, asin);
   const { price, currency } = extractReaderPrice(raw);
@@ -721,13 +745,15 @@ function httpsGet(
 
 async function fetchAmazonHtml(
   url: string,
-  headers: Record<string, string> = AMAZON_HTML_HEADERS
+  headers: Record<string, string> = AMAZON_HTML_HEADERS,
+  timeoutMs = FETCH_TIMEOUT_MS
 ): Promise<string | null> {
   try {
-    const res = await httpsGet(url, { headers });
+    const res = await httpsGet(url, { headers, timeoutMs });
     if (res.status < 200 || res.status >= 300) return null;
     if (!res.body || res.body.length < 500) return null;
     if (looksLikeBlockedHtml(res.body)) return null;
+    if (!looksLikeProductHtml(res.body) && res.body.length < 20_000) return null;
     return res.body;
   } catch {
     return null;
@@ -745,11 +771,12 @@ function looksLikeUsefulReaderText(body: string): boolean {
 
 async function fetchReaderUrl(
   readerUrl: string,
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  timeoutMs = READER_TIMEOUT_MS
 ): Promise<string | null> {
   try {
     const res = await httpsGet(readerUrl, {
-      timeoutMs: READER_TIMEOUT_MS,
+      timeoutMs,
       headers,
     });
     if (res.status < 200 || res.status >= 300) return null;
@@ -760,7 +787,10 @@ async function fetchReaderUrl(
   }
 }
 
-async function fetchReaderText(amazonUrl: string): Promise<string | null> {
+async function fetchReaderText(
+  amazonUrl: string,
+  deadlineAt = Date.now() + FETCH_BUDGET_MS
+): Promise<string | null> {
   const encoded = encodeURIComponent(amazonUrl);
   const readers: { url: string; headers: Record<string, string> }[] = [
     {
@@ -789,7 +819,13 @@ async function fetchReaderText(amazonUrl: string): Promise<string | null> {
   ];
 
   for (const reader of readers) {
-    const body = await fetchReaderUrl(reader.url, reader.headers);
+    const left = deadlineAt - Date.now();
+    if (left < 2_500) break;
+    const body = await fetchReaderUrl(
+      reader.url,
+      reader.headers,
+      Math.min(READER_TIMEOUT_MS, left)
+    );
     if (body) return body;
   }
   return null;
@@ -879,9 +915,8 @@ async function withGbpPrice(
 
 function ukProductUrls(asin: string): string[] {
   return [
-    `https://www.amazon.co.uk/gp/aw/d/${asin}`,
     `https://www.amazon.co.uk/dp/${asin}`,
-    `https://www.amazon.co.uk/gp/product/${asin}`,
+    `https://www.amazon.co.uk/gp/aw/d/${asin}`,
   ];
 }
 
@@ -907,6 +942,7 @@ export async function fetchAmazonProductDetails(input: {
     asin = asin || extractAsinFromAmazonUrl(sourceUrl);
   }
 
+  const startedAt = Date.now();
   let best = emptyDetails(asin, sourceUrl);
   const slugTitle = !isBareAmazonAsin(raw)
     ? titleFromAmazonProductUrl(raw, asin)
@@ -919,15 +955,30 @@ export async function fetchAmazonProductDetails(input: {
       ]
     : [sourceUrl];
 
+  let htmlBlocks = 0;
   for (let i = 0; i < htmlUrls.length; i += 1) {
+    if (budgetLeft(startedAt) < 4_000) break;
     const url = htmlUrls[i]!;
     if (i > 0) await sleep(RETRY_DELAY_MS);
-    let html = await fetchAmazonHtml(url);
-    if (!html) {
+    let html = await fetchAmazonHtml(
+      url,
+      AMAZON_HTML_HEADERS,
+      Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt)))
+    );
+    if (!html && budgetLeft(startedAt) >= 4_000) {
       await sleep(RETRY_DELAY_MS);
-      html = await fetchAmazonHtml(url, AMAZON_MOBILE_HEADERS);
+      html = await fetchAmazonHtml(
+        url,
+        AMAZON_MOBILE_HEADERS,
+        Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt)))
+      );
     }
-    if (!html) continue;
+    if (!html) {
+      htmlBlocks += 1;
+      // Same datacenter IP is usually blocked for every product URL shape.
+      if (htmlBlocks >= 2) break;
+      continue;
+    }
     best = mergeDetails(
       best,
       parseAmazonProductHtml(html, { sourceUrl: url, asin })
@@ -935,14 +986,12 @@ export async function fetchAmazonProductDetails(input: {
     if (hasFullDetails(best)) break;
   }
 
-  if (asin && !hasFullDetails(best)) {
-    const readerTargets = [
-      `https://www.amazon.co.uk/dp/${asin}`,
-      `https://www.amazon.co.uk/gp/aw/d/${asin}`,
-    ];
+  if (asin && !hasFullDetails(best) && budgetLeft(startedAt) >= 6_000) {
+    const readerTargets = [`https://www.amazon.co.uk/dp/${asin}`];
     for (const url of readerTargets) {
+      if (budgetLeft(startedAt) < 6_000) break;
       await sleep(RETRY_DELAY_MS);
-      const reader = await fetchReaderText(url);
+      const reader = await fetchReaderText(url, startedAt + FETCH_BUDGET_MS);
       if (!reader) continue;
       best = mergeDetails(
         best,
@@ -954,14 +1003,19 @@ export async function fetchAmazonProductDetails(input: {
     }
   }
 
-  if (!best.title && asin && isIsbnAsin(asin)) {
+  if (!best.title && asin && isIsbnAsin(asin) && budgetLeft(startedAt) >= 3_000) {
     const bookTitle = await fetchOpenLibraryTitle(asin);
     if (bookTitle) {
       best = { ...best, title: bookTitle, detailsFetched: true };
     }
   }
 
-  if (!best.title && slugTitle && !/^Amazon product /i.test(slugTitle)) {
+  if (
+    !best.title &&
+    slugTitle &&
+    !/^Amazon product /i.test(slugTitle) &&
+    slugTitle !== "Amazon UK product"
+  ) {
     // Keep detailsFetched false so bulk UI still counts this as ASIN/slug fallback,
     // but surface the slug so callers can show a human title if they choose.
     best = { ...best, title: slugTitle };

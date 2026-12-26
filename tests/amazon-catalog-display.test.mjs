@@ -1,0 +1,101 @@
+/**
+ * Display-time polish for Amazon marketplace cards.
+ * Run: npx mocha tests/amazon-catalog-display.test.mjs --timeout 10000
+ */
+
+import assert from "node:assert/strict";
+import { register } from "node:module";
+
+describe("Amazon catalog display polish", () => {
+  let display;
+
+  before(async () => {
+    register(new URL("./helpers/ts-alias-hooks.mjs", import.meta.url));
+    display = await import("../src/lib/amazon-catalog-display.ts");
+  });
+
+  it("hides ASIN placeholder titles without requiring a re-import", () => {
+    assert.equal(
+      display.amazonDisplayTitle({
+        name: "Amazon product B08GMBM71Q",
+        asin: "B08GMBM71Q",
+        amazonAffiliateUrl:
+          "https://www.amazon.co.uk/dp/B08GMBM71Q?tag=forestbuddies-21",
+      }),
+      "Amazon UK product"
+    );
+  });
+
+  it("keeps a real Amazon title and strips leftover ASINs", () => {
+    const title = display.amazonDisplayTitle({
+      name: "Colgate Bamboo Charcoal Manual Toothbrush, Soft B07Y32TDQJ",
+      asin: "B07Y32TDQJ",
+    });
+    assert.match(title, /Colgate Bamboo/i);
+    assert.doesNotMatch(title, /B07Y32TDQJ/);
+  });
+
+  it("uses a URL slug when the saved name is only an ASIN placeholder", () => {
+    assert.match(
+      display.amazonDisplayTitle({
+        name: "Amazon product B0EXAMPLE01",
+        asin: "B0EXAMPLE01",
+        amazonAffiliateUrl:
+          "https://www.amazon.co.uk/Bamboo-Toothbrush-Set/dp/B0EXAMPLE01?tag=forestbuddies-21",
+      }),
+      /Bamboo Toothbrush Set/i
+    );
+  });
+
+  it("shows See price on Amazon instead of £0", () => {
+    assert.equal(
+      display.formatCatalogPrice({
+        price: 0,
+        commerceType: "affiliate",
+        amazonAffiliateUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q",
+      }),
+      "See price on Amazon"
+    );
+    assert.equal(
+      display.formatCatalogPrice({
+        price: 1.57,
+        commerceType: "affiliate",
+        amazonAffiliateUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q",
+      }),
+      "£1.57"
+    );
+  });
+
+  it("fills empty Amazon descriptions and upgrades placeholder images", () => {
+    const polished = display.polishAmazonCatalogProduct({
+      name: "Amazon product B08GMBM71Q",
+      description: "",
+      price: 0,
+      imageUrl: "/eco-cards.svg",
+      commerceType: "affiliate",
+      amazonAffiliateUrl:
+        "https://www.amazon.co.uk/dp/B08GMBM71Q?tag=forestbuddies-21",
+      amazonAsin: "B08GMBM71Q",
+    });
+    assert.equal(polished.name, "Amazon UK product");
+    assert.match(polished.description, /Sold on Amazon UK/);
+    assert.match(polished.imageUrl, /B08GMBM71Q/);
+    assert.doesNotMatch(polished.name, /B08GMBM71Q/);
+  });
+
+  it("strips Amazon delivery boilerplate from scraped descriptions", () => {
+    const cleaned = display.amazonDisplayDescription(
+      "Free delivery and returns on eligible orders of £20 or more. Buy The Clean Toothbrush | Bamboo Manual Toothbrush | Pack of 2 | Made from 100% Moso Bamboo at Amazon UK."
+    );
+    assert.equal(
+      cleaned,
+      "Sold on Amazon UK. Open the listing for the current price and delivery options."
+    );
+    assert.match(
+      display.amazonDisplayDescription(
+        "Expertly designed plant-based toothbrush with BPA-free nylon bristles."
+      ),
+      /plant-based toothbrush/i
+    );
+  });
+});
