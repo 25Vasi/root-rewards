@@ -152,4 +152,21 @@ describe("Amazon product fetch / parse", () => {
     assert.match(parsed.imageUrl, /31qVApXVe6L/);
     assert.match(parsed.imageUrl, /_AC_SL1500_/);
   });
+
+  it("skips unsized Amazon ad strips and keeps the product photo", () => {
+    const html = `
+      <span id="productTitle">Harbour Housewares Glass Containers</span>
+      <img alt="The Man with the Bag" src="https://m.media-amazon.com/images/I/11I3kw9F0KL.jpg" />
+      <img src="https://m.media-amazon.com/images/I/81mK-4MZ-XL._AC_UF894,1000_QL80_.jpg" />
+      <input type="hidden" name="items[0.base][customerVisiblePrice][displayString]" value="£20.99" />
+    `;
+    const parsed = fetchLib.parseAmazonProductHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B0DXQB6VPW",
+      asin: "B0DXQB6VPW",
+    });
+    assert.equal(parsed.detailsFetched, true);
+    assert.match(parsed.imageUrl, /81mK-4MZ-XL/);
+    assert.doesNotMatch(parsed.imageUrl, /11I3kw9F0KL/);
+    assert.equal(parsed.price, 20.99);
+  });
 });

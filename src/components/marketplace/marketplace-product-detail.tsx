@@ -150,6 +150,7 @@ export function MarketplaceProductDetail({
                 </p>
               ) : null}
               <div className="mt-2 flex flex-wrap gap-2">
+                <Badge variant="outline">{product.category}</Badge>
                 {showAsAffiliate ? (
                   <Badge className="bg-emerald-100 text-emerald-900">
                     Amazon affiliate
@@ -164,7 +165,6 @@ export function MarketplaceProductDetail({
                     {listingTypeLabel(product.listingType)}
                   </Badge>
                 )}
-                <Badge variant="outline">{product.category}</Badge>
                 {!isBookable && (
                   <Badge
                     className={

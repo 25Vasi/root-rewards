@@ -21,6 +21,7 @@ import {
   normalizeAmazonProductUrl,
   titleFromAmazonProductUrl,
 } from "@/lib/amazon-affiliate";
+import { isWeakAmazonProductImage } from "@/lib/amazon-catalog-display";
 
 export { amazonCdnImageUrl };
 
@@ -76,8 +77,9 @@ function isIsbnAsin(asin: string | null): boolean {
   return Boolean(asin && /^[0-9]{9}[0-9X]$/.test(asin));
 }
 
-function isCdnPlaceholderImage(url: string | null | undefined): boolean {
-  return Boolean(url && /\/images\/P\/[A-Z0-9]+\./i.test(url));
+function isUsableProductImage(url: string | null | undefined): boolean {
+  const current = String(url ?? "").trim();
+  return Boolean(current) && !isWeakAmazonProductImage(current);
 }
 
 function looksLikeBlockedHtml(html: string): boolean {
@@ -122,9 +124,16 @@ function unescapeReaderMarkdown(text: string): string {
 
 function upgradeAmazonImageUrl(url: string): string {
   return url.replace(
-    /\._(?:AC_)?(?:US|SS|SR|UL|SX|SY|SL)[^.]*_(?=\.(?:jpg|png))/i,
+    /\._(?:AC_)?(?:US|SS|SR|UL|SX|SY|SL|UF)[^.]*_(?=\.(?:jpg|png))/i,
     "._AC_SL1500_"
   );
+}
+
+function normalizeAmazonImageCandidate(raw: string): string | null {
+  const original = raw.replace(/\\u002F/g, "/").replace(/\\\//g, "/").trim();
+  if (!original || isWeakAmazonProductImage(original)) return null;
+  const upgraded = upgradeAmazonImageUrl(original);
+  return isWeakAmazonProductImage(upgraded) ? null : upgraded;
 }
 
 function isWeakAmazonTitle(title: string | null | undefined): boolean {
@@ -255,27 +264,43 @@ function extractTitle(html: string): string | null {
 }
 
 function extractImage(html: string, asin: string | null): string | null {
-  const hiRes = html.match(
-    /"hiRes"\s*:\s*"(https:\/\/m\.media-amazon\.com\/images\/[^"]+)"/i
-  );
-  if (hiRes?.[1]) {
-    return hiRes[1].replace(/\\u002F/g, "/").replace(/\\\//g, "/");
+  const candidates: string[] = [];
+  const push = (raw: string | null | undefined) => {
+    if (!raw) return;
+    const url = normalizeAmazonImageCandidate(raw);
+    if (!url || !/^https:\/\//i.test(url)) return;
+    if (!isUsableProductImage(url)) return;
+    if (!candidates.includes(url)) candidates.push(url);
+  };
+
+  for (const m of html.matchAll(
+    /"hiRes"\s*:\s*"(https:\/\/m\.media-amazon\.com\/images\/[^"]+)"/gi
+  )) {
+    push(m[1]);
   }
 
   const landing = html.match(
     /id=["']landingImage["'][^>]+(?:data-old-hires|src)=["'](https:\/\/[^"']+)["']/i
   );
-  if (landing?.[1]) return landing[1];
+  push(landing?.[1]);
 
-  const og = metaContent(html, "og:image");
-  if (og?.startsWith("https://")) return og;
+  const oldHires = html.match(/data-old-hires=["'](https:\/\/[^"']+)["']/i);
+  push(oldHires?.[1]);
 
-  const imgI = html.match(
-    /(https:\/\/(?:m\.media-amazon\.com|images-eu\.ssl-images-amazon\.com)\/images\/I\/[A-Za-z0-9+._%,-]+\.(?:jpg|png))/i
-  );
-  if (imgI?.[1] && !/_AC_US40_/i.test(imgI[1]) && !/_AC_UL165_/i.test(imgI[1])) {
-    return imgI[1];
+  push(metaContent(html, "og:image"));
+
+  for (const m of html.matchAll(
+    /https:\/\/(?:m\.media-amazon\.com|images-eu\.ssl-images-amazon\.com)\/images\/I\/[A-Za-z0-9+._%,-]+\.(?:jpg|png)/gi
+  )) {
+    push(m[0]);
   }
+
+  const ranked =
+    candidates.find((u) => /_AC_SL1[0-9]{3}_/i.test(u)) ||
+    candidates.find((u) => /_AC_UF(?:8|9|1000)/i.test(u)) ||
+    candidates.find((u) => /_AC_/i.test(u)) ||
+    candidates[0];
+  if (ranked) return ranked;
 
   if (asin) return amazonCdnImageUrl(asin);
   return null;
@@ -450,18 +475,14 @@ function pickReaderImage(text: string, asin: string | null): string | null {
       /https:\/\/(?:m\.media-amazon\.com|images-eu\.ssl-images-amazon\.com)\/images\/I\/[A-Za-z0-9+._%,-]+\.(?:jpg|png)/gi
     ),
   ].map((m) => m[0]);
-  const ranked = urls.filter(
-    (u) =>
-      !/_AC_US40_/i.test(u) &&
-      !/_AC_UL165_/i.test(u) &&
-      !/\/images\/G\//i.test(u)
-  );
+  const ranked = urls
+    .map((u) => normalizeAmazonImageCandidate(u))
+    .filter((u): u is string => Boolean(u) && isUsableProductImage(u) && !/\/images\/G\//i.test(u!));
   const hi =
     ranked.find((u) => /_AC_SL1[0-9]{3}_/i.test(u)) ||
     ranked.find((u) => /_AC_SX6[0-9]{2}_/i.test(u)) ||
-    ranked[0] ||
-    urls[0];
-  if (hi) return upgradeAmazonImageUrl(hi);
+    ranked[0];
+  if (hi) return hi;
   return asin ? amazonCdnImageUrl(asin) : null;
 }
 
@@ -594,8 +615,8 @@ function mergeDetails(
 ): AmazonProductDetails {
   const title = primary.title || extra.title;
   const imageUrl =
-    (!isCdnPlaceholderImage(primary.imageUrl) && primary.imageUrl) ||
-    (!isCdnPlaceholderImage(extra.imageUrl) && extra.imageUrl) ||
+    (isUsableProductImage(primary.imageUrl) && primary.imageUrl) ||
+    (isUsableProductImage(extra.imageUrl) && extra.imageUrl) ||
     primary.imageUrl ||
     extra.imageUrl;
   const price = primary.price ?? extra.price;
@@ -617,7 +638,7 @@ function hasFullDetails(details: AmazonProductDetails): boolean {
     details.title &&
       details.price != null &&
       details.imageUrl &&
-      !isCdnPlaceholderImage(details.imageUrl)
+      isUsableProductImage(details.imageUrl)
   );
 }
 

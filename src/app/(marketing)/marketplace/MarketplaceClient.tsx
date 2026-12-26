@@ -58,6 +58,7 @@ import {
   AMAZON_SEE_PRICE_LABEL,
   formatCatalogPrice,
 } from "@/lib/amazon-catalog-display";
+import { hydrateAmazonMarketplaceProducts } from "@/lib/amazon-catalog-hydrate";
 import { hasProductSpecs } from "@/lib/product-details";
 import { mergeLeaValleyHires, isLeaValleyHireListing } from "@/lib/lea-valley-guest";
 import { isStudioOrganicTee, STUDIO_TEE_ECO } from "@/lib/studio-listing";
@@ -318,7 +319,9 @@ function MarketplaceClientInner({
                 ? live
                 : sellerNow;
         setCatalog(base);
-        const next = await withLeaValleyHires(base);
+        const hydrated = await hydrateAmazonMarketplaceProducts(base);
+        if (!stale()) setCatalog(hydrated);
+        const next = await withLeaValleyHires(hydrated);
         if (!stale()) setCatalog(next);
       })
       .catch(async (err) => {
@@ -1547,7 +1550,8 @@ function ListingGrid({
                 )}
             </CardContent>
 
-            <CardFooter className="mt-auto flex flex-row flex-wrap items-center justify-between gap-2 border-t px-4 pt-4 sm:px-6">
+            <CardFooter className="mt-auto flex flex-col gap-3 border-t px-4 pt-4 sm:px-6">
+              <div className="flex flex-row flex-wrap items-center justify-between gap-2">
               {isService ? (
                 <span className="text-sm font-medium text-muted-foreground">
                   Details to book
@@ -1556,7 +1560,7 @@ function ListingGrid({
                 <span
                   className={
                     formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
-                      ? "text-sm font-semibold text-primary sm:text-base"
+                      ? "min-w-0 text-sm font-semibold text-primary sm:text-base"
                       : "text-lg font-semibold tabular-nums text-primary sm:text-xl"
                   }
                 >
@@ -1601,6 +1605,7 @@ function ListingGrid({
                       className="[&_button]:min-h-11 [&_button]:bg-emerald-800 [&_button]:px-2.5 [&_button]:text-xs [&_button]:text-white sm:[&_button]:text-sm"
                     />
                   )}
+              </div>
               </div>
               {isRental ? (
                 <p className="w-full text-xs text-muted-foreground">
