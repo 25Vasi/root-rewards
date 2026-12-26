@@ -37,6 +37,9 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /ASIN fallback/);
     assert.match(form, /fetched\.price/);
     assert.match(form, /amazonCdnImageUrl/);
+    assert.match(form, /amazonDisplayTitle/);
+    assert.match(form, /See price on Amazon|amazonHasListedPrice/);
+    assert.match(form, /fetchProductDetailsWithRetry/);
     assert.match(form, /Added \{successCount\}/);
     assert.match(form, /failed \(invalid or could not save\)/);
   });
@@ -55,7 +58,8 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.equal(result.asin, "B08N5WRWNW");
     assert.match(result.affiliateUrl, /\/dp\/B08N5WRWNW/);
     assert.match(result.affiliateUrl, /tag=forestbuddies-/);
-    assert.match(result.name, /B08N5WRWNW/);
+    assert.equal(result.name, "Amazon UK product");
+    assert.doesNotMatch(result.name, /B08N5WRWNW/);
   });
 
   it("parses product URLs, keeps slug title, and applies platform tag", () => {

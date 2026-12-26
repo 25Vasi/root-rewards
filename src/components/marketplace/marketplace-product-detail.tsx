@@ -26,6 +26,7 @@ import {
   isServiceListing,
   listingTypeLabel,
 } from "@/lib/listing-categories";
+import { formatCatalogPrice } from "@/lib/amazon-catalog-display";
 import type { Product } from "@/types";
 
 export function MarketplaceProductDetail({
@@ -88,7 +89,7 @@ export function MarketplaceProductDetail({
     : addLabel ??
       (isRental
         ? `Request to rent — ${formatListingPrice(product.price, product.priceNote)}`
-        : `Add to cart — ${formatListingPrice(product.price)}`);
+        : `Add to cart — ${formatCatalogPrice(product)}`);
 
   return (
     <div
@@ -136,7 +137,7 @@ export function MarketplaceProductDetail({
             <div className="min-w-0 flex-1">
               {!isService ? (
                 <p className="font-heading text-3xl font-semibold tabular-nums text-primary">
-                  {formatListingPrice(product.price, product.priceNote)}
+                  {formatCatalogPrice(product)}
                 </p>
               ) : null}
               <div className="mt-2 flex flex-wrap gap-2">

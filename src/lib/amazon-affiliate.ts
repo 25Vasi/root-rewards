@@ -220,8 +220,12 @@ export function amazonCdnImageUrl(asin: string): string {
   return `https://m.media-amazon.com/images/P/${clean}.01._SCLZZZZZZZ_SX500_.jpg`;
 }
 
+/** Human fallback when Amazon HTML/title cannot be read. Never includes the ASIN. */
+export const AMAZON_FALLBACK_DISPLAY_NAME = "Amazon UK product";
+
 /**
- * Best-effort title from an Amazon product URL slug, else “Amazon product {ASIN}”.
+ * Best-effort title from an Amazon product URL slug, else a clean fallback
+ * that does not expose the ASIN on marketplace cards.
  */
 export function titleFromAmazonProductUrl(
   rawUrl: string,
@@ -249,7 +253,9 @@ export function titleFromAmazonProductUrl(
   } catch {
     // fall through
   }
-  return asin ? `Amazon product ${asin}` : "Amazon product";
+  // ASIN stays on the affiliate URL / amazonAsin field, never in the card title.
+  void asin;
+  return AMAZON_FALLBACK_DISPLAY_NAME;
 }
 
 export type AmazonBulkParseOk = {
@@ -280,7 +286,7 @@ export function parseAmazonBulkLine(raw: string): AmazonBulkParseResult {
   if (isBareAmazonAsin(input)) {
     const asin = input.toUpperCase();
     const affiliateUrl = buildAmazonAffiliateUrl({
-      productName: `Amazon product ${asin}`,
+      productName: AMAZON_FALLBACK_DISPLAY_NAME,
       amazonAsin: asin,
     });
     return {
@@ -288,7 +294,7 @@ export function parseAmazonBulkLine(raw: string): AmazonBulkParseResult {
       input,
       affiliateUrl,
       asin,
-      name: `Amazon product ${asin}`,
+      name: AMAZON_FALLBACK_DISPLAY_NAME,
     };
   }
 
