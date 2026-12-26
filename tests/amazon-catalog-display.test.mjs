@@ -64,6 +64,52 @@ describe("Amazon catalog display polish", () => {
       }),
       "£1.57"
     );
+    assert.equal(
+      display.formatCatalogPrice({
+        price: "2.7",
+        commerceType: "affiliate",
+        amazonAffiliateUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q",
+      }),
+      "£2.70"
+    );
+  });
+
+  it("counts full details only when title, image, and price are present", () => {
+    assert.equal(
+      display.amazonImportQuality({
+        title: "THE HUMBLE CO. Adult Black Toothbrush",
+        imageUrl:
+          "https://m.media-amazon.com/images/I/61NQ7xLfPeL._AC_SL1500_.jpg",
+        price: 1.57,
+      }),
+      "full"
+    );
+    assert.equal(
+      display.amazonImportQuality({
+        title: "THE HUMBLE CO. Adult Black Toothbrush",
+        imageUrl:
+          "https://m.media-amazon.com/images/P/B08GMBM71Q.01._SCLZZZZZZZ_SX500_.jpg",
+        price: 0,
+      }),
+      "partial"
+    );
+    assert.equal(
+      display.amazonImportQuality({
+        title: "Amazon UK product",
+        imageUrl: "/eco-cards.svg",
+        price: 0,
+      }),
+      "fallback"
+    );
+    assert.match(
+      display.formatAmazonBulkSuccessMessage({
+        added: 3,
+        full: 2,
+        partial: 1,
+        fallback: 0,
+      }),
+      /2 with full details: title, image, and price; 1 partial; 0 ASIN fallback/
+    );
   });
 
   it("fills empty Amazon descriptions and upgrades placeholder images", () => {

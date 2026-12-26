@@ -26,7 +26,10 @@ import {
   isServiceListing,
   listingTypeLabel,
 } from "@/lib/listing-categories";
-import { formatCatalogPrice } from "@/lib/amazon-catalog-display";
+import {
+  AMAZON_SEE_PRICE_LABEL,
+  formatCatalogPrice,
+} from "@/lib/amazon-catalog-display";
 import type { Product } from "@/types";
 
 export function MarketplaceProductDetail({
@@ -136,7 +139,13 @@ export function MarketplaceProductDetail({
             />
             <div className="min-w-0 flex-1">
               {!isService ? (
-                <p className="font-heading text-3xl font-semibold tabular-nums text-primary">
+                <p
+                  className={
+                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
+                      ? "font-heading text-xl font-semibold text-primary sm:text-2xl"
+                      : "font-heading text-3xl font-semibold tabular-nums text-primary"
+                  }
+                >
                   {formatCatalogPrice(product)}
                 </p>
               ) : null}

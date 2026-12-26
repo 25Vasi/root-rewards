@@ -258,7 +258,9 @@ function extractImage(html: string, asin: string | null): string | null {
   const hiRes = html.match(
     /"hiRes"\s*:\s*"(https:\/\/m\.media-amazon\.com\/images\/[^"]+)"/i
   );
-  if (hiRes?.[1]) return hiRes[1].replace(/\\u002F/g, "/");
+  if (hiRes?.[1]) {
+    return hiRes[1].replace(/\\u002F/g, "/").replace(/\\\//g, "/");
+  }
 
   const landing = html.match(
     /id=["']landingImage["'][^>]+(?:data-old-hires|src)=["'](https:\/\/[^"']+)["']/i
@@ -271,7 +273,9 @@ function extractImage(html: string, asin: string | null): string | null {
   const imgI = html.match(
     /(https:\/\/(?:m\.media-amazon\.com|images-eu\.ssl-images-amazon\.com)\/images\/I\/[A-Za-z0-9+._%,-]+\.(?:jpg|png))/i
   );
-  if (imgI?.[1]) return imgI[1];
+  if (imgI?.[1] && !/_AC_US40_/i.test(imgI[1]) && !/_AC_UL165_/i.test(imgI[1])) {
+    return imgI[1];
+  }
 
   if (asin) return amazonCdnImageUrl(asin);
   return null;
@@ -316,7 +320,7 @@ export function extractPrice(html: string): {
   const push = (raw: string, rank: number) => {
     const parsed = parseMoneyToken(raw);
     if (!parsed) return;
-    if (parsed.price > 50_000) return;
+    if (parsed.price <= 0 || parsed.price > 50_000) return;
     candidates.push({ ...parsed, rank });
   };
 
@@ -328,12 +332,24 @@ export function extractPrice(html: string): {
   const visibleAmount = html.match(
     /customerVisiblePrice\]\[amount\]"\s+value="([0-9]+(?:\.[0-9]+)?)"/i
   );
+  const visibleCurrency = html.match(
+    /customerVisiblePrice\]\[currencyCode\]"\s+value="([A-Z]{3})"/i
+  );
   if (visibleAmount?.[1]) {
     const n = Number(visibleAmount[1]);
-    if (Number.isFinite(n) && n >= 0 && n <= 50_000) {
-      candidates.push({ price: n, currency: "GBP", rank: 0 });
+    if (Number.isFinite(n) && n > 0 && n <= 50_000) {
+      candidates.push({
+        price: n,
+        currency: visibleCurrency?.[1] || "GBP",
+        rank: 0,
+      });
     }
   }
+
+  const payLabel = html.match(
+    /apex-pricetopay-accessibility-label[^>]*>\s*([^<]+)/i
+  );
+  if (payLabel?.[1]) push(payLabel[1], 0);
 
   const payBlocks = [
     ...html.matchAll(
@@ -344,7 +360,7 @@ export function extractPrice(html: string): {
     for (const m of block.matchAll(
       /<span class=["']a-offscreen["']>\s*([^<]+)/gi
     )) {
-      if (m[1]) push(m[1], 0);
+      if (m[1]?.trim()) push(m[1], 0);
     }
   }
 
@@ -359,10 +375,10 @@ export function extractPrice(html: string): {
     for (const m of block.matchAll(
       /<span class=["']a-offscreen["']>\s*([^<]+)/gi
     )) {
-      if (m[1]) push(m[1], 1);
+      if (m[1]?.trim()) push(m[1], 1);
     }
     const wholeFrac = block.match(
-      /a-price-symbol["']>\s*£\s*<\/span>\s*<span class=["']a-price-whole["']>\s*([0-9,]+)(?:<span class=["']a-price-decimal["']>[^<]*<\/span>)?\s*<\/span>\s*<span class=["']a-price-fraction["']>\s*([0-9]{2})/i
+      /a-price-symbol["']>\s*£\s*<\/span>\s*<span class=["']a-price-whole["']>\s*([0-9,]+)(?:\s*<span class=["']a-price-decimal["']>[^<]*<\/span>)?\s*<\/span>\s*<span class=["']a-price-fraction["']>\s*([0-9]{2})/i
     );
     if (wholeFrac) {
       const n = Number(
@@ -750,6 +766,7 @@ async function fetchAmazonHtml(
 ): Promise<string | null> {
   try {
     const res = await httpsGet(url, { headers, timeoutMs });
+    if (res.status === 429 || res.status === 503) return null;
     if (res.status < 200 || res.status >= 300) return null;
     if (!res.body || res.body.length < 500) return null;
     if (looksLikeBlockedHtml(res.body)) return null;
@@ -973,6 +990,14 @@ export async function fetchAmazonProductDetails(input: {
         Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt)))
       );
     }
+    if (!html && budgetLeft(startedAt) >= 4_000) {
+      await sleep(RETRY_DELAY_MS * 4);
+      html = await fetchAmazonHtml(
+        url,
+        AMAZON_HTML_HEADERS,
+        Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt)))
+      );
+    }
     if (!html) {
       htmlBlocks += 1;
       // Same datacenter IP is usually blocked for every product URL shape.
@@ -997,7 +1022,7 @@ export async function fetchAmazonProductDetails(input: {
         best,
         parseAmazonReaderText(reader, { sourceUrl: url, asin })
       );
-      if (best.detailsFetched && best.price != null) {
+      if (hasFullDetails(best) || (best.detailsFetched && best.price != null)) {
         break;
       }
     }

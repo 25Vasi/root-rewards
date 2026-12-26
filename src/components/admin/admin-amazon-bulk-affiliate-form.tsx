@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink, Loader2, ListPlus } from "lucide-react";
+import { ExternalLink, Loader2, ListPlus, RefreshCw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -11,14 +11,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/auth-context";
 import {
+  listAdminCatalogProducts,
   saveAdminCatalogProduct,
   type AdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
 import {
   amazonCdnImageUrl,
+  extractAsinFromAmazonUrl,
   parseAmazonBulkLine,
   splitAmazonBulkLines,
 } from "@/lib/amazon-affiliate";
@@ -26,10 +27,14 @@ import {
   amazonDisplayDescription,
   amazonDisplayTitle,
   amazonHasListedPrice,
+  amazonImportQuality,
+  formatAmazonBulkSuccessMessage,
+  isAmazonPlaceholderTitle,
+  isRealAmazonProductImage,
 } from "@/lib/amazon-catalog-display";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
-  categoriesForListingType,
+  AMAZON_IMPORT_CATEGORIES,
   defaultCategoryFor,
 } from "@/lib/listing-categories";
 
@@ -48,6 +53,26 @@ type AmazonFetchPayload = {
   error?: string;
 };
 
+function usefulFetchedTitle(title: string | null | undefined): boolean {
+  const t = title?.trim() || "";
+  return Boolean(
+    t &&
+      !/^Amazon product [A-Z0-9]{8,10}$/i.test(t) &&
+      !/^amazon uk product$/i.test(t) &&
+      !isAmazonPlaceholderTitle(t)
+  );
+}
+
+function fetchLooksComplete(payload: AmazonFetchPayload): boolean {
+  return (
+    amazonImportQuality({
+      title: payload.title,
+      imageUrl: payload.imageUrl,
+      price: payload.price,
+    }) === "full"
+  );
+}
+
 /**
  * Admin-only bulk add: paste Amazon URLs or ASINs (one per line).
  * Fetches title / image / price when possible, then saveAdminCatalogProduct.
@@ -59,13 +84,12 @@ export function AdminAmazonBulkAffiliateForm({
   const [lines, setLines] = useState("");
   const [category, setCategory] = useState(defaultCategoryFor("product"));
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successCount, setSuccessCount] = useState<number | null>(null);
-  const [detailsCount, setDetailsCount] = useState(0);
-  const [fallbackCount, setFallbackCount] = useState(0);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [failures, setFailures] = useState<BulkFailure[]>([]);
 
-  const categories = categoriesForListingType("product");
+  const categories = AMAZON_IMPORT_CATEGORIES;
 
   async function fetchProductDetails(opts: {
     affiliateUrl: string;
@@ -100,21 +124,124 @@ export function AdminAmazonBulkAffiliateForm({
     input: string;
   }): Promise<AmazonFetchPayload> {
     const first = await fetchProductDetails(opts);
-    if (first.detailsFetched && first.title?.trim()) return first;
+    if (fetchLooksComplete(first)) return first;
     await new Promise((resolve) => setTimeout(resolve, 400));
     const second = await fetchProductDetails(opts);
-    if (second.detailsFetched || second.title?.trim() || second.price != null) {
-      return second;
+    if (fetchLooksComplete(second)) return second;
+    const firstScore =
+      Number(usefulFetchedTitle(first.title)) +
+      Number(amazonHasListedPrice(first.price)) +
+      Number(isRealAmazonProductImage(first.imageUrl));
+    const secondScore =
+      Number(usefulFetchedTitle(second.title)) +
+      Number(amazonHasListedPrice(second.price)) +
+      Number(isRealAmazonProductImage(second.imageUrl));
+    return secondScore >= firstScore ? second : first;
+  }
+
+  function catalogAsin(product: AdminCatalogProduct): string | null {
+    return (
+      product.amazonAsin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
+      extractAsinFromAmazonUrl(product.amazonAffiliateUrl) ||
+      null
+    );
+  }
+
+  async function persistFetchedProduct(opts: {
+    parsed: {
+      affiliateUrl: string;
+      asin: string | null;
+      name: string;
+      input: string;
+    };
+    fetched: AmazonFetchPayload;
+    categoryValue: string;
+    existing?: AdminCatalogProduct;
+  }): Promise<{
+    product: AdminCatalogProduct;
+    quality: ReturnType<typeof amazonImportQuality>;
+  }> {
+    const fetchedTitle = opts.fetched.title?.trim() || "";
+    const usefulTitle = usefulFetchedTitle(fetchedTitle);
+    const incomingName = amazonDisplayTitle({
+      name: usefulTitle
+        ? fetchedTitle
+        : opts.existing?.name || opts.parsed.name,
+      asin: opts.parsed.asin,
+      amazonAffiliateUrl: opts.parsed.affiliateUrl,
+    });
+    const keepExistingTitle =
+      opts.existing &&
+      !usefulTitle &&
+      !isAmazonPlaceholderTitle(opts.existing.name);
+    const name = keepExistingTitle ? opts.existing!.name : incomingName;
+
+    const fetchedPrice = amazonHasListedPrice(opts.fetched.price)
+      ? Number(opts.fetched.price)
+      : 0;
+    const price =
+      fetchedPrice > 0
+        ? fetchedPrice
+        : opts.existing && amazonHasListedPrice(opts.existing.price)
+          ? opts.existing.price
+          : 0;
+
+    const fetchedImage = opts.fetched.imageUrl?.trim() || "";
+    const imageUrl = isRealAmazonProductImage(fetchedImage)
+      ? fetchedImage
+      : isRealAmazonProductImage(opts.existing?.imageUrl)
+        ? opts.existing!.imageUrl
+        : fetchedImage && /^https?:\/\//i.test(fetchedImage)
+          ? fetchedImage
+          : (opts.parsed.asin ? amazonCdnImageUrl(opts.parsed.asin) : null) ||
+            "/eco-cards.svg";
+
+    const description = amazonDisplayDescription(
+      opts.fetched.description?.trim()
+        ? opts.fetched.description.trim().slice(0, 500)
+        : opts.existing?.description || ""
+    );
+
+    const result = await saveAdminCatalogProduct(
+      {
+        id: opts.existing?.id,
+        name,
+        category: opts.categoryValue,
+        price,
+        ecoScore: opts.existing?.sustainabilityScore ?? 90,
+        stock: null,
+        description,
+        listingType: "product",
+        commerceType: "affiliate",
+        amazonAffiliateUrl: opts.parsed.affiliateUrl,
+        imageUrl,
+      },
+      {
+        adminEmail: user?.email,
+        existingCreatedAt: opts.existing?.createdAt,
+      }
+    );
+
+    if (result.persist !== "firestore" && isFirebaseClientConfigured()) {
+      throw new Error(
+        "Save did not confirm Firestore write. Check the console and try again."
+      );
     }
-    return first.title?.trim() || first.price != null ? first : second;
+
+    return {
+      product: result.product,
+      quality: amazonImportQuality({
+        title: result.product.name,
+        imageUrl: result.product.imageUrl,
+        price: result.product.price,
+      }),
+    };
   }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    setSuccessCount(null);
-    setDetailsCount(0);
-    setFallbackCount(0);
+    setSuccessMessage(null);
     setFailures([]);
 
     const rawLines = splitAmazonBulkLines(lines);
@@ -126,11 +253,19 @@ export function AdminAmazonBulkAffiliateForm({
     const categoryValue = category.trim() || defaultCategoryFor("product");
     const nextFailures: BulkFailure[] = [];
     let added = 0;
-    let withDetails = 0;
-    let withFallback = 0;
+    let full = 0;
+    let partial = 0;
+    let fallback = 0;
 
     setSaving(true);
     try {
+      let catalog: AdminCatalogProduct[] = [];
+      try {
+        catalog = await listAdminCatalogProducts();
+      } catch {
+        catalog = [];
+      }
+
       for (const line of rawLines) {
         const parsed = parseAmazonBulkLine(line);
         if (!parsed.ok) {
@@ -145,63 +280,26 @@ export function AdminAmazonBulkAffiliateForm({
             input: parsed.input,
           });
 
-          const fetchedTitle = fetched.title?.trim() || "";
-          const usefulTitle = Boolean(
-            fetchedTitle &&
-              !/^Amazon product [A-Z0-9]{8,10}$/i.test(fetchedTitle) &&
-              !/^amazon uk product$/i.test(fetchedTitle)
-          );
-          const gotDetails = Boolean(fetched.detailsFetched && usefulTitle);
-          const name = amazonDisplayTitle({
-            name: usefulTitle ? fetchedTitle : parsed.name,
-            asin: parsed.asin,
-            amazonAffiliateUrl: parsed.affiliateUrl,
+          const existing = parsed.asin
+            ? catalog.find((row) => catalogAsin(row) === parsed.asin)
+            : undefined;
+
+          const saved = await persistFetchedProduct({
+            parsed,
+            fetched,
+            categoryValue,
+            existing,
           });
-          const price = amazonHasListedPrice(fetched.price)
-            ? fetched.price!
-            : 0;
-          const imageUrl =
-            (fetched.imageUrl?.trim() &&
-            /^https?:\/\//i.test(fetched.imageUrl.trim())
-              ? fetched.imageUrl.trim()
-              : null) ||
-            (parsed.asin ? amazonCdnImageUrl(parsed.asin) : null) ||
-            "/eco-cards.svg";
-          const description = amazonDisplayDescription(
-            fetched.description?.trim()
-              ? fetched.description.trim().slice(0, 500)
-              : ""
-          );
 
-          const result = await saveAdminCatalogProduct(
-            {
-              name,
-              category: categoryValue,
-              price,
-              ecoScore: 90,
-              stock: null,
-              description,
-              listingType: "product",
-              commerceType: "affiliate",
-              amazonAffiliateUrl: parsed.affiliateUrl,
-              imageUrl,
-            },
-            { adminEmail: user?.email }
-          );
-
-          if (result.persist !== "firestore" && isFirebaseClientConfigured()) {
-            nextFailures.push({
-              input: parsed.input,
-              reason:
-                "Save did not confirm Firestore write. Check the console and try again.",
-            });
-            continue;
-          }
-
-          await onSaved(result.product);
+          await onSaved(saved.product);
+          catalog = [
+            saved.product,
+            ...catalog.filter((row) => row.id !== saved.product.id),
+          ];
           added += 1;
-          if (gotDetails) withDetails += 1;
-          else withFallback += 1;
+          if (saved.quality === "full") full += 1;
+          else if (saved.quality === "partial") partial += 1;
+          else fallback += 1;
         } catch (err) {
           nextFailures.push({
             input: parsed.input,
@@ -212,10 +310,10 @@ export function AdminAmazonBulkAffiliateForm({
       }
 
       setFailures(nextFailures);
-      setSuccessCount(added);
-      setDetailsCount(withDetails);
-      setFallbackCount(withFallback);
       if (added > 0) {
+        setSuccessMessage(
+          formatAmazonBulkSuccessMessage({ added, full, partial, fallback })
+        );
         setLines("");
       }
       if (added === 0 && nextFailures.length === 0) {
@@ -226,6 +324,82 @@ export function AdminAmazonBulkAffiliateForm({
     }
   }
 
+  async function handleRefreshExisting() {
+    setError(null);
+    setSuccessMessage(null);
+    setFailures([]);
+    setRefreshing(true);
+    const nextFailures: BulkFailure[] = [];
+    let added = 0;
+    let full = 0;
+    let partial = 0;
+    let fallback = 0;
+
+    try {
+      const catalog = await listAdminCatalogProducts();
+      const amazonRows = catalog.filter(
+        (row) =>
+          row.commerceType === "affiliate" ||
+          Boolean(row.amazonAffiliateUrl?.trim())
+      );
+      if (amazonRows.length === 0) {
+        setError("No Amazon listings to refresh.");
+        return;
+      }
+
+      for (const row of amazonRows) {
+        const asin = catalogAsin(row);
+        const input = row.amazonAffiliateUrl || asin || row.name;
+        try {
+          const fetched = await fetchProductDetailsWithRetry({
+            affiliateUrl: row.amazonAffiliateUrl || "",
+            asin,
+            input,
+          });
+          const saved = await persistFetchedProduct({
+            parsed: {
+              affiliateUrl: row.amazonAffiliateUrl || "",
+              asin,
+              name: row.name,
+              input,
+            },
+            fetched,
+            categoryValue: row.category,
+            existing: row,
+          });
+          await onSaved(saved.product);
+          added += 1;
+          if (saved.quality === "full") full += 1;
+          else if (saved.quality === "partial") partial += 1;
+          else fallback += 1;
+        } catch (err) {
+          nextFailures.push({
+            input,
+            reason:
+              err instanceof Error ? err.message : "Could not refresh product.",
+          });
+        }
+      }
+
+      setFailures(nextFailures);
+      if (added > 0) {
+        setSuccessMessage(
+          `Refreshed ${added} Amazon listing${added === 1 ? "" : "s"} (${full} with full details: title, image, and price; ${partial} partial; ${fallback} ASIN fallback).`
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not load Amazon listings to refresh."
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  const busy = saving || refreshing;
+
   return (
     <Card className="border-primary/20" id="admin-amazon-bulk-affiliate-form">
       <CardHeader className="pb-3">
@@ -234,10 +408,10 @@ export function AdminAmazonBulkAffiliateForm({
           Bulk add Amazon products
         </CardTitle>
         <CardDescription>
-          Paste Amazon product URLs or ASINs, one per line. We fetch title,
-          image, and price when Amazon allows; otherwise the ASIN fallback is
-          saved so the affiliate link still works. Invalid lines are reported;
-          the rest still save.
+          Paste Amazon product URLs or ASINs, one per line. Choose one category
+          for the whole batch. We fetch the UK title, image, and GBP price when
+          Amazon allows; otherwise the ASIN fallback is saved so the affiliate
+          link still works. Re-importing an ASIN updates the existing listing.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -274,20 +448,19 @@ export function AdminAmazonBulkAffiliateForm({
             >
               Category for all
             </label>
-            <Input
+            <select
               id="amazon-bulk-category"
               required
-              list="admin-amazon-bulk-categories"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              placeholder="Category"
-              className="h-11"
-            />
-            <datalist id="admin-amazon-bulk-categories">
+              className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm"
+            >
               {categories.map((c) => (
-                <option key={c} value={c} />
+                <option key={c} value={c}>
+                  {c}
+                </option>
               ))}
-            </datalist>
+            </select>
           </div>
 
           {error ? (
@@ -296,17 +469,12 @@ export function AdminAmazonBulkAffiliateForm({
             </p>
           ) : null}
 
-          {successCount != null && successCount > 0 ? (
+          {successMessage ? (
             <p
               className="sm:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-950"
               role="status"
             >
-              Added {successCount} Amazon product
-              {successCount === 1 ? "" : "s"} to the catalog
-              {detailsCount > 0 || fallbackCount > 0
-                ? ` (${detailsCount} with full details, ${fallbackCount} ASIN fallback)`
-                : ""}
-              .{" "}
+              {successMessage}{" "}
               <a
                 href="/marketplace"
                 className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
@@ -337,10 +505,10 @@ export function AdminAmazonBulkAffiliateForm({
             </div>
           ) : null}
 
-          <div className="sm:col-span-2">
+          <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row">
             <Button
               type="submit"
-              disabled={saving}
+              disabled={busy}
               className="h-11 w-full gap-2 sm:w-auto"
             >
               {saving ? (
@@ -349,6 +517,24 @@ export function AdminAmazonBulkAffiliateForm({
                 <ListPlus className="size-4" />
               )}
               {saving ? "Fetching & adding…" : "Bulk add Amazon products"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              className="h-11 w-full gap-2 sm:w-auto"
+              onClick={() => {
+                void handleRefreshExisting();
+              }}
+            >
+              {refreshing ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <RefreshCw className="size-4" />
+              )}
+              {refreshing
+                ? "Refreshing Amazon listings…"
+                : "Refresh existing Amazon listings"}
             </Button>
           </div>
         </form>

@@ -35,12 +35,16 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /x-admin-email/);
     assert.match(form, /full details/);
     assert.match(form, /ASIN fallback/);
-    assert.match(form, /fetched\.price/);
+    assert.match(form, /fetched\.price|opts\.fetched\.price/);
     assert.match(form, /amazonCdnImageUrl/);
     assert.match(form, /amazonDisplayTitle/);
     assert.match(form, /See price on Amazon|amazonHasListedPrice/);
     assert.match(form, /fetchProductDetailsWithRetry/);
-    assert.match(form, /Added \{successCount\}/);
+    assert.match(form, /formatAmazonBulkSuccessMessage/);
+    assert.match(form, /<select/);
+    assert.match(form, /AMAZON_IMPORT_CATEGORIES/);
+    assert.match(form, /Refresh existing Amazon listings/);
+    assert.match(form, /listAdminCatalogProducts/);
     assert.match(form, /failed \(invalid or could not save\)/);
   });
 

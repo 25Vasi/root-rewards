@@ -22,6 +22,10 @@ export function isRenderableProductImageUrl(
   }
 }
 
+function isRemotePhoto(url: string | null): boolean {
+  return Boolean(url && /^https:\/\//i.test(url));
+}
+
 /**
  * Marketplace card / detail image: https (or local) imageUrl, leaf placeholder on miss/error.
  */
@@ -40,6 +44,7 @@ export function MarketplaceProductImage({
 }) {
   const src = isRenderableProductImageUrl(imageUrl) ? imageUrl!.trim() : null;
   const dataUrl = Boolean(src?.startsWith("data:"));
+  const photo = isRemotePhoto(src);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -55,7 +60,9 @@ export function MarketplaceProductImage({
 
   const box =
     size === "detail"
-      ? "size-16 sm:size-20 rounded-2xl"
+      ? photo
+        ? "h-24 w-24 sm:h-28 sm:w-28 rounded-2xl"
+        : "size-16 sm:size-20 rounded-2xl"
       : "mb-3 size-14 sm:mb-4 sm:size-16 rounded-2xl";
 
   const showImage = Boolean(src) && !failed;
@@ -75,7 +82,7 @@ export function MarketplaceProductImage({
           <img
             src={src!}
             alt={name}
-            className="size-full object-cover"
+            className={photo ? "size-full object-contain p-1" : "size-full object-cover"}
             onLoad={(e) => rejectTinyImage(e.currentTarget)}
             onError={() => setFailed(true)}
           />
@@ -84,8 +91,8 @@ export function MarketplaceProductImage({
             src={src!}
             alt={name}
             fill
-            className="object-cover"
-            sizes={size === "detail" ? "80px" : "64px"}
+            className={photo ? "object-contain p-1" : "object-cover"}
+            sizes={size === "detail" ? "112px" : "80px"}
             unoptimized={src!.startsWith("https://")}
             onLoadingComplete={(img) => rejectTinyImage(img)}
             onError={() => setFailed(true)}

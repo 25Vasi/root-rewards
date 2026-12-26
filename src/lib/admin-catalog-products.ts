@@ -247,6 +247,16 @@ const KNOWN_CATALOG_CATEGORIES: readonly string[] = [
     ...PRODUCT_CATEGORIES,
     ...SERVICE_CATEGORIES,
     ...RENTAL_CATEGORIES,
+    "Kitchen & dining",
+    "Candles",
+    "Gardening",
+    "DIY & Tools",
+    "Greeting Cards",
+    "Home Care & Cleaning",
+    "T-Shirts",
+    "Shoulder Bags",
+    "Manual Toothbrush",
+    "Cotton Balls, Pads & Buds",
   ]),
 ];
 
@@ -254,6 +264,7 @@ const KNOWN_CATALOG_CATEGORIES: readonly string[] = [
 export function normalizeProductCategory(raw: string | undefined | null): string {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed) return "Home";
+  if (trimmed.toLowerCase() === "kitchen & dining") return "Kitchen & Dining";
   const match = KNOWN_CATALOG_CATEGORIES.find(
     (c) => c.toLowerCase() === trimmed.toLowerCase()
   );
