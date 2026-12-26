@@ -52,8 +52,15 @@ export function MarketplaceProductImage({
   }, [src]);
 
   function rejectTinyImage(img: HTMLImageElement | null) {
+    if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
     // Amazon returns a 1×1 GIF when the ASIN has no product photo.
-    if (img && img.naturalWidth > 0 && img.naturalWidth < 16) {
+    if (img.naturalWidth < 16 || img.naturalHeight < 16) {
+      setFailed(true);
+      return;
+    }
+    // Sponsored 320×45 strips are not product photos.
+    const ratio = img.naturalWidth / img.naturalHeight;
+    if (ratio >= 2.8 || ratio <= 1 / 2.8) {
       setFailed(true);
     }
   }
@@ -63,7 +70,7 @@ export function MarketplaceProductImage({
       ? photo
         ? "h-24 w-24 sm:h-28 sm:w-28 rounded-2xl"
         : "size-16 sm:size-20 rounded-2xl"
-      : "mb-3 size-14 sm:mb-4 sm:size-16 rounded-2xl";
+      : "mb-3 size-20 sm:mb-4 sm:size-24 rounded-2xl";
 
   const showImage = Boolean(src) && !failed;
 
@@ -92,9 +99,9 @@ export function MarketplaceProductImage({
             alt={name}
             fill
             className={photo ? "object-contain p-1" : "object-cover"}
-            sizes={size === "detail" ? "112px" : "80px"}
+            sizes={size === "detail" ? "112px" : "96px"}
             unoptimized={src!.startsWith("https://")}
-            onLoadingComplete={(img) => rejectTinyImage(img)}
+            onLoad={(e) => rejectTinyImage(e.currentTarget)}
             onError={() => setFailed(true)}
           />
         )

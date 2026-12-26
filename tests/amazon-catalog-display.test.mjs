@@ -144,4 +144,58 @@ describe("Amazon catalog display polish", () => {
       /plant-based toothbrush/i
     );
   });
+
+  it("treats Amazon ad strips as missing photos and hides SEO descriptions", () => {
+    assert.equal(
+      display.isWeakAmazonProductImage(
+        "https://m.media-amazon.com/images/I/11I3kw9F0KL.jpg"
+      ),
+      true
+    );
+    assert.equal(
+      display.isRealAmazonProductImage(
+        "https://m.media-amazon.com/images/I/71iH2iNxTZL._AC_SL1500_.jpg"
+      ),
+      true
+    );
+    const polished = display.polishAmazonCatalogProduct({
+      name: "Lodge Pre-Seasoned Cast Iron Skillet",
+      description: "Shop at Amazon.co.uk for Lodge cast iron.",
+      price: 34.86,
+      imageUrl: "https://m.media-amazon.com/images/I/11I3kw9F0KL.jpg",
+      commerceType: "affiliate",
+      amazonAffiliateUrl:
+        "https://www.amazon.co.uk/dp/B00006JSUA?tag=forestbuddies-21",
+      amazonAsin: "B00006JSUA",
+    });
+    assert.match(polished.imageUrl, /11I3kw9F0KL/);
+    assert.equal(display.isRealAmazonProductImage(polished.imageUrl), false);
+    assert.equal(
+      display.amazonListingNeedsHydration({
+        name: polished.name,
+        price: polished.price,
+        imageUrl: polished.imageUrl,
+        commerceType: "affiliate",
+        amazonAsin: "B00006JSUA",
+      }),
+      true
+    );
+    const hydrated = display.mergeHydratedAmazonDetails(polished, {
+      title: "Lodge Pre-Seasoned Cast Iron Skillet",
+      imageUrl:
+        "https://m.media-amazon.com/images/I/71iH2iNxTZL._AC_SL1500_.jpg",
+      price: 34.86,
+    });
+    assert.match(hydrated.imageUrl, /71iH2iNxTZL/);
+    assert.equal(hydrated.price, 34.86);
+    assert.match(polished.description, /Sold on Amazon UK/);
+    assert.equal(
+      display.amazonImportQuality({
+        title: "Lodge Pre-Seasoned Cast Iron Skillet",
+        imageUrl: "https://m.media-amazon.com/images/I/11I3kw9F0KL.jpg",
+        price: 34.86,
+      }),
+      "partial"
+    );
+  });
 });

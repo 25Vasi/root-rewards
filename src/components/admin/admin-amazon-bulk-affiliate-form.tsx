@@ -199,7 +199,8 @@ export function AdminAmazonBulkAffiliateForm({
     const description = amazonDisplayDescription(
       opts.fetched.description?.trim()
         ? opts.fetched.description.trim().slice(0, 500)
-        : opts.existing?.description || ""
+        : opts.existing?.description || "",
+      name
     );
 
     const result = await saveAdminCatalogProduct(
@@ -409,9 +410,11 @@ export function AdminAmazonBulkAffiliateForm({
         </CardTitle>
         <CardDescription>
           Paste Amazon product URLs or ASINs, one per line. Choose one category
-          for the whole batch. We fetch the UK title, image, and GBP price when
-          Amazon allows; otherwise the ASIN fallback is saved so the affiliate
-          link still works. Re-importing an ASIN updates the existing listing.
+          for the whole batch. We fetch the UK title, product photo, and GBP
+          price when Amazon allows; otherwise the ASIN fallback is saved so the
+          affiliate link still works. Re-importing an ASIN updates the existing
+          listing. Use Refresh existing Amazon listings to fill missing titles,
+          photos, and prices on products already on the marketplace.
         </CardDescription>
       </CardHeader>
       <CardContent>

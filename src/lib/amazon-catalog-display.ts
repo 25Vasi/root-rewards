@@ -101,6 +101,28 @@ export function isAmazonCdnPlaceholderImage(
   return Boolean(url && /\/images\/P\/[A-Z0-9]+\./i.test(url));
 }
 
+/**
+ * Amazon pages often put a 320×45 sponsored strip (`images/I/….jpg` with no
+ * size token) ahead of the product photo. Those URLs are not catalog images.
+ */
+export function isWeakAmazonProductImage(
+  url: string | null | undefined
+): boolean {
+  const current = String(url ?? "").trim();
+  if (!current) return true;
+  if (isAmazonCdnPlaceholderImage(current)) return true;
+  if (/play-button-overlay/i.test(current)) return true;
+  if (/_AC_US40_|_AC_UL165_|_AC_SF\d+,\d+_/i.test(current)) return true;
+  // Unsized /images/I/{id}.jpg is almost always an ad or nav sprite.
+  if (
+    /\/images\/I\/[A-Za-z0-9+\-%]+\.(?:jpg|png)(?:\?|$)/i.test(current) &&
+    !/\._/.test(current)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function isRealAmazonProductImage(
   url: string | null | undefined
 ): boolean {
@@ -113,7 +135,7 @@ export function isRealAmazonProductImage(
   ) {
     return false;
   }
-  if (isAmazonCdnPlaceholderImage(current)) return false;
+  if (isWeakAmazonProductImage(current)) return false;
   return /^https:\/\//i.test(current);
 }
 
@@ -145,7 +167,8 @@ export function formatAmazonBulkSuccessMessage(opts: {
 }
 
 export function amazonDisplayDescription(
-  description: string | null | undefined
+  description: string | null | undefined,
+  title?: string | null
 ): string {
   let d = String(description ?? "")
     .replace(/\s+/g, " ")
@@ -167,6 +190,25 @@ export function amazonDisplayDescription(
   }
   if (/\bB0[A-Z0-9]{8}\b/i.test(d) && d.length < 48) {
     return AMAZON_FALLBACK_DESCRIPTION;
+  }
+  if (
+    /shop at amazon\.co\.uk/i.test(d) ||
+    /find the biggest selection of products/i.test(d) ||
+    /great prices on .{0,80}home brands/i.test(d) ||
+    /free next day delivery on prime/i.test(d) ||
+    /^amazon\.co\.uk[:\s]/i.test(d)
+  ) {
+    return AMAZON_FALLBACK_DESCRIPTION;
+  }
+  const cleanTitle = String(title ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (cleanTitle.length >= 16) {
+    const head = d.toLowerCase();
+    if (head === cleanTitle || head.startsWith(cleanTitle.slice(0, 48))) {
+      return AMAZON_FALLBACK_DESCRIPTION;
+    }
   }
   return d;
 }
@@ -216,13 +258,68 @@ export function polishAmazonCatalogProduct<T extends AmazonDisplayProduct>(
   return {
     ...product,
     name,
-    description: amazonDisplayDescription(product.description),
+    description: amazonDisplayDescription(product.description, name),
     imageUrl: amazonDisplayImageUrl({
       imageUrl: product.imageUrl,
       asin: product.amazonAsin,
       amazonAffiliateUrl: product.amazonAffiliateUrl,
     }),
   };
+}
+
+export function amazonListingNeedsHydration(product: {
+  name?: string | null;
+  price?: number | string | null;
+  imageUrl?: string | null;
+  commerceType?: CommerceType | string;
+  amazonAffiliateUrl?: string | null;
+  amazonAsin?: string | null;
+}): boolean {
+  if (
+    !isAffiliateProduct({
+      commerceType:
+        product.commerceType === "affiliate" ||
+        product.commerceType === "first_party"
+          ? product.commerceType
+          : undefined,
+      amazonAffiliateUrl: product.amazonAffiliateUrl ?? undefined,
+    })
+  ) {
+    return false;
+  }
+  if (isAmazonPlaceholderTitle(product.name)) return true;
+  if (!isRealAmazonProductImage(product.imageUrl)) return true;
+  if (!amazonHasListedPrice(product.price)) return true;
+  return false;
+}
+
+export function mergeHydratedAmazonDetails<T extends AmazonDisplayProduct>(
+  product: T,
+  fetched: {
+    title?: string | null;
+    imageUrl?: string | null;
+    price?: number | null;
+    description?: string | null;
+  }
+): T {
+  const name = amazonDisplayTitle({
+    name: fetched.title || product.name,
+    asin: product.amazonAsin,
+    amazonAffiliateUrl: product.amazonAffiliateUrl,
+  });
+  const imageUrl = isRealAmazonProductImage(fetched.imageUrl)
+    ? String(fetched.imageUrl)
+    : product.imageUrl;
+  const price = amazonHasListedPrice(fetched.price)
+    ? Number(fetched.price)
+    : product.price;
+  return polishAmazonCatalogProduct({
+    ...product,
+    name,
+    imageUrl,
+    price,
+    description: fetched.description || product.description,
+  });
 }
 
 /** Marketplace / detail price: real £ when known, otherwise Amazon CTA copy. */
