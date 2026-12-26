@@ -20,7 +20,7 @@ export const PRODUCT_CATEGORIES = [
   "Camping",
   "Parts",
   "Personal care / Bathroom",
-  "Kitchen & dining",
+  "Kitchen & Dining",
   "Home & living",
   "Clothing & accessories",
   "Baby & kids",
@@ -28,7 +28,49 @@ export const PRODUCT_CATEGORIES = [
   "Office & stationery",
   "Health & wellness",
   "Zero-waste essentials",
+  "Eco essentials",
 ] as const;
+
+/**
+ * Extra labels already used on live marketplace Amazon / seller cards.
+ * Seller listing dropdown stays on PRODUCT_CATEGORIES; bulk Amazon import
+ * offers the union so admins can match existing catalog tags.
+ */
+export const MARKETPLACE_EXTRA_CATEGORIES = [
+  "Candles",
+  "Gardening",
+  "DIY & Tools",
+  "Greeting Cards",
+  "Home Care & Cleaning",
+  "T-Shirts",
+  "Shoulder Bags",
+  "Manual Toothbrush",
+  "Cotton Balls, Pads & Buds",
+] as const;
+
+/** Shared category list for admin Amazon bulk / single add. */
+export const AMAZON_IMPORT_CATEGORIES: readonly string[] = [
+  "Kitchen",
+  "Kitchen & Dining",
+  "Personal care / Bathroom",
+  "Home",
+  "Accessories",
+  "Eco essentials",
+  "Apparel",
+  ...PRODUCT_CATEGORIES.filter(
+    (c) =>
+      ![
+        "Kitchen",
+        "Kitchen & Dining",
+        "Personal care / Bathroom",
+        "Home",
+        "Accessories",
+        "Eco essentials",
+        "Apparel",
+      ].includes(c)
+  ),
+  ...MARKETPLACE_EXTRA_CATEGORIES,
+];
 
 /**
  * Bookable / professional services — individuals and eco practices.

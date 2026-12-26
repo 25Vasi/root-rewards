@@ -34,7 +34,7 @@ const PRODUCT_CATEGORIES = [
   "Camping",
   "Parts",
   "Personal care / Bathroom",
-  "Kitchen & dining",
+  "Kitchen & Dining",
   "Home & living",
   "Clothing & accessories",
   "Baby & kids",
@@ -42,6 +42,7 @@ const PRODUCT_CATEGORIES = [
   "Office & stationery",
   "Health & wellness",
   "Zero-waste essentials",
+  "Eco essentials",
 ];
 
 const VEHICLE_PRODUCT_CATEGORIES = ["Parts"];
@@ -114,7 +115,7 @@ describe("isApparelCategory", () => {
   it("does not match Parts or Kitchen", () => {
     assert.equal(isApparelCategory("Parts"), false);
     assert.equal(isApparelCategory("Kitchen"), false);
-    assert.equal(isApparelCategory("Kitchen & dining"), false);
+    assert.equal(isApparelCategory("Kitchen & Dining"), false);
     assert.equal(isApparelCategory("Baby & kids"), false);
   });
 });
@@ -137,5 +138,13 @@ describe("seller product categories", () => {
     }
     assert.equal(mod.isVehicleCategory("Parts"), true);
     assert.equal(mod.isApparelCategory("Clothing & accessories"), true);
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Kitchen"));
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Kitchen & Dining"));
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Personal care / Bathroom"));
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Home"));
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Accessories"));
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Eco essentials"));
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Apparel"));
+    assert.ok(mod.AMAZON_IMPORT_CATEGORIES.includes("Candles"));
   });
 });

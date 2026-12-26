@@ -81,6 +81,20 @@ describe("Amazon product fetch / parse", () => {
     assert.equal(parsed.currency, "GBP");
   });
 
+  it("reads live UK buybox hidden fields and skips empty price-to-pay labels", () => {
+    const html = `
+      <input type="hidden" name="items[0.base][customerVisiblePrice][amount]" value="1.57" />
+      <input type="hidden" name="items[0.base][customerVisiblePrice][currencyCode]" value="GBP" />
+      <input type="hidden" name="items[0.base][customerVisiblePrice][displayString]" value="£1.57" />
+      <span class="a-price priceToPay apex-pricetopay-value"><span class="a-offscreen"> </span></span>
+      <span id="apex-pricetopay-accessibility-label"> £1.57 </span>
+      <span class="a-price"><span class="a-offscreen">£1.89</span></span>
+    `;
+    const parsed = fetchLib.extractPrice(html);
+    assert.equal(parsed.price, 1.57);
+    assert.equal(parsed.currency, "GBP");
+  });
+
   it("parses title, image, and GBP price from reader markdown", () => {
     const text = readFileSync(
       join(root, "tests/fixtures/amazon-product-jina-sample.md"),

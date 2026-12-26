@@ -19,7 +19,7 @@ import {
 } from "@/lib/admin-catalog-products";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
-  categoriesForListingType,
+  AMAZON_IMPORT_CATEGORIES,
   defaultCategoryFor,
 } from "@/lib/listing-categories";
 
@@ -60,7 +60,7 @@ export function AdminAmazonAffiliateForm({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const categories = categoriesForListingType("product");
+  const categories = AMAZON_IMPORT_CATEGORIES;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -206,22 +206,21 @@ export function AdminAmazonAffiliateForm({
             >
               Category
             </label>
-            <Input
+            <select
               id="amazon-product-category"
               required
-              list="admin-amazon-categories"
               value={form.category}
               onChange={(e) =>
                 setForm((f) => ({ ...f, category: e.target.value }))
               }
-              placeholder="Category"
-              className="h-11"
-            />
-            <datalist id="admin-amazon-categories">
+              className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm"
+            >
               {categories.map((c) => (
-                <option key={c} value={c} />
+                <option key={c} value={c}>
+                  {c}
+                </option>
               ))}
-            </datalist>
+            </select>
           </div>
 
           <div className="sm:col-span-2">

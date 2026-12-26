@@ -1515,9 +1515,9 @@ function ListingGrid({
               </div>
 
               {!isService && !isRental && isAffiliateProduct(product) && !studioTee && (
-                <div className="rounded-lg border border-border/60 bg-background/80 px-2.5 py-2">
-                  <ProductPartnerLinks product={product} />
-                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Amazon Associates · opens in a new tab
+                </p>
               )}
               {(isService || isRental) && (
                 <>
@@ -1547,7 +1547,7 @@ function ListingGrid({
                 )}
             </CardContent>
 
-            <CardFooter className="mt-auto flex flex-col gap-3 border-t px-4 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-6">
+            <CardFooter className="mt-auto flex flex-row flex-wrap items-center justify-between gap-2 border-t px-4 pt-4 sm:px-6">
               {isService ? (
                 <span className="text-sm font-medium text-muted-foreground">
                   Details to book
@@ -1563,11 +1563,16 @@ function ListingGrid({
                   {formatCatalogPrice(product)}
                 </span>
               )}
-              <div className="grid w-full grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  variant={showAddToCart ? "outline" : "default"}
-                  className="min-h-11 w-full sm:w-auto"
+                  variant={
+                    showAddToCart ||
+                    (isAffiliateProduct(product) && !studioTee)
+                      ? "outline"
+                      : "default"
+                  }
+                  className="min-h-11"
                   onClick={() => onDetail(product)}
                 >
                   Details
@@ -1577,7 +1582,7 @@ function ListingGrid({
                     size="sm"
                     onClick={() => onAdd(product)}
                     disabled={isAdded}
-                    className={`min-h-11 w-full px-4 text-base sm:w-auto ${isAdded ? "bg-emerald-600 hover:bg-emerald-600" : ""}`}
+                    className={`min-h-11 px-4 text-base ${isAdded ? "bg-emerald-600 hover:bg-emerald-600" : ""}`}
                   >
                     {isRental
                       ? "Request to rent"
@@ -1586,6 +1591,16 @@ function ListingGrid({
                         : t("marketplace.add")}
                   </Button>
                 )}
+                {!isService &&
+                  !isRental &&
+                  isAffiliateProduct(product) &&
+                  !studioTee && (
+                    <ProductPartnerLinks
+                      product={product}
+                      compact
+                      className="[&_button]:min-h-11 [&_button]:bg-emerald-800 [&_button]:px-2.5 [&_button]:text-xs [&_button]:text-white sm:[&_button]:text-sm"
+                    />
+                  )}
               </div>
               {isRental ? (
                 <p className="w-full text-xs text-muted-foreground">

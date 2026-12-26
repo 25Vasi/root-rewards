@@ -89,9 +89,59 @@ export function amazonDisplayTitle(opts: {
 }
 
 export function amazonHasListedPrice(
-  price: number | null | undefined
+  price: number | string | null | undefined
 ): boolean {
-  return typeof price === "number" && Number.isFinite(price) && price > 0;
+  const n = typeof price === "string" ? Number(price) : price;
+  return typeof n === "number" && Number.isFinite(n) && n > 0;
+}
+
+export function isAmazonCdnPlaceholderImage(
+  url: string | null | undefined
+): boolean {
+  return Boolean(url && /\/images\/P\/[A-Z0-9]+\./i.test(url));
+}
+
+export function isRealAmazonProductImage(
+  url: string | null | undefined
+): boolean {
+  const current = String(url ?? "").trim();
+  if (!current) return false;
+  if (
+    current === "/eco-cards.svg" ||
+    current === "/eco-tote.svg" ||
+    current === "/eco-tent.svg"
+  ) {
+    return false;
+  }
+  if (isAmazonCdnPlaceholderImage(current)) return false;
+  return /^https:\/\//i.test(current);
+}
+
+export type AmazonImportQuality = "full" | "partial" | "fallback";
+
+/** Full = real title + product photo + GBP price. */
+export function amazonImportQuality(opts: {
+  title?: string | null;
+  imageUrl?: string | null;
+  price?: number | string | null;
+}): AmazonImportQuality {
+  const title = String(opts.title ?? "").trim();
+  const hasTitle = Boolean(title) && !isAmazonPlaceholderTitle(title);
+  const hasImage = isRealAmazonProductImage(opts.imageUrl);
+  const hasPrice = amazonHasListedPrice(opts.price);
+  if (hasTitle && hasImage && hasPrice) return "full";
+  if (hasTitle || hasImage || hasPrice) return "partial";
+  return "fallback";
+}
+
+export function formatAmazonBulkSuccessMessage(opts: {
+  added: number;
+  full: number;
+  partial: number;
+  fallback: number;
+}): string {
+  const noun = opts.added === 1 ? "product" : "products";
+  return `Added ${opts.added} Amazon ${noun} (${opts.full} with full details: title, image, and price; ${opts.partial} partial; ${opts.fallback} ASIN fallback).`;
 }
 
 export function amazonDisplayDescription(
@@ -177,23 +227,31 @@ export function polishAmazonCatalogProduct<T extends AmazonDisplayProduct>(
 
 /** Marketplace / detail price: real £ when known, otherwise Amazon CTA copy. */
 export function formatCatalogPrice(product: {
-  price: number;
+  price: number | string;
   priceNote?: string | null;
   commerceType?: CommerceType | string;
   amazonAffiliateUrl?: string;
 }): string {
-  if (
-    isAffiliateProduct({
-      commerceType:
-        product.commerceType === "affiliate" ||
-        product.commerceType === "first_party"
-          ? product.commerceType
-          : undefined,
-      amazonAffiliateUrl: product.amazonAffiliateUrl,
-    }) &&
-    !amazonHasListedPrice(product.price)
-  ) {
+  const amount =
+    typeof product.price === "string" ? Number(product.price) : product.price;
+  const affiliate = isAffiliateProduct({
+    commerceType:
+      product.commerceType === "affiliate" ||
+      product.commerceType === "first_party"
+        ? product.commerceType
+        : undefined,
+    amazonAffiliateUrl: product.amazonAffiliateUrl,
+  });
+  if (affiliate && !amazonHasListedPrice(amount)) {
     return AMAZON_SEE_PRICE_LABEL;
   }
-  return formatListingPrice(product.price, product.priceNote);
+  if (affiliate && amazonHasListedPrice(amount)) {
+    const formatted = `£${amount.toFixed(2)}`;
+    const note = product.priceNote?.trim();
+    return note ? `${formatted} ${note}` : formatted;
+  }
+  return formatListingPrice(
+    Number.isFinite(amount) ? amount : 0,
+    product.priceNote
+  );
 }
