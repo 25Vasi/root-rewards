@@ -203,7 +203,7 @@ describe("visitor counts", () => {
     assert.equal(summary.storage, "file");
     assert.equal(
       summary.note,
-      "Basic counts only — full analytics later."
+      "Unique browsers per London day. Last 7 days includes today. Full analytics later."
     );
     assert.equal(JSON.stringify(summary).includes("@"), false);
 

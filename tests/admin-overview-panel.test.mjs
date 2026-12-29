@@ -220,7 +220,7 @@ describe("Admin overview panel", () => {
     assert.equal(tileValue(visitors(), "Today's visitors"), "0");
     assert.match(
       visitors().textContent,
-      /Basic counts only — full analytics later\./
+      /Unique browsers per London day/
     );
     // Visitors must not use a placeholder; Amazon earnings may say Coming soon.
     assert.doesNotMatch(visitors().textContent, /coming soon/i);
@@ -421,18 +421,24 @@ describe("Admin overview panel", () => {
 
   it("shows today's and last 7 days Amazon clicks, including zero", async () => {
     amazonPayload = { today: 4, last7Days: 11 };
-    await renderOverview({ amazonListedCount: 3 });
+    await renderOverview({
+      amazonListedCount: 3,
+      amazonFullCount: 2,
+      amazonPartialCount: 1,
+    });
     const amazon = () =>
       document.querySelector('[aria-labelledby="admin-overview-amazon"]');
     await waitFor(() => {
       assert.equal(tileValue(amazon(), "Today's Amazon clicks"), "4");
       assert.equal(tileValue(amazon(), "Last 7 days Amazon clicks"), "11");
       assert.equal(tileValue(amazon(), "Amazon products listed"), "3");
+      assert.equal(tileValue(amazon(), "Full details"), "2");
+      assert.equal(tileValue(amazon(), "Partial or fallback"), "1");
     });
     assert.match(amazon().textContent, /Amazon affiliate earnings/);
     assert.match(amazon().textContent, /£0\.00/);
     assert.match(amazon().textContent, /Coming soon/);
-    assert.match(amazon().textContent, /Click counts only\./);
+    assert.match(amazon().textContent, /Affiliate click-throughs only/);
     assert.doesNotMatch(amazon().textContent, /Could not load/);
     assert.ok(screen.getByRole("heading", { name: "Amazon" }));
     assert.ok(screen.getByRole("heading", { name: "Platform finances" }));

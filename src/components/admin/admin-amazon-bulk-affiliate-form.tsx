@@ -179,6 +179,7 @@ export function AdminAmazonBulkAffiliateForm({
     const fetchedPrice = amazonHasListedPrice(opts.fetched.price)
       ? Number(opts.fetched.price)
       : 0;
+    // Keep a saved GBP price when the latest fetch has no confirmed featured amount.
     const price =
       fetchedPrice > 0
         ? fetchedPrice

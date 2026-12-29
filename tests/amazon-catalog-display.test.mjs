@@ -74,6 +74,38 @@ describe("Amazon catalog display polish", () => {
     );
   });
 
+  it("counts listed Amazon rows by full, partial, and fallback quality", () => {
+    const counts = display.countAmazonImportQuality([
+      {
+        name: "THE HUMBLE CO. Adult Black Toothbrush",
+        imageUrl:
+          "https://m.media-amazon.com/images/I/61NQ7xLfPeL._AC_SL1500_.jpg",
+        price: 1.57,
+        commerceType: "affiliate",
+      },
+      {
+        name: "Harbour Housewares Glass Containers",
+        imageUrl:
+          "https://m.media-amazon.com/images/I/81mK-4MZ-XL._AC_SL1500_.jpg",
+        price: 0,
+        commerceType: "affiliate",
+      },
+      {
+        name: "Amazon UK product",
+        imageUrl: "/eco-cards.svg",
+        price: 0,
+        commerceType: "affiliate",
+      },
+      {
+        name: "Organic Cotton Tote Bag",
+        imageUrl: "/eco-tote.svg",
+        price: 12,
+        commerceType: "first_party",
+      },
+    ]);
+    assert.deepEqual(counts, { listed: 3, full: 1, partial: 1, fallback: 1 });
+  });
+
   it("counts full details only when title, image, and price are present", () => {
     assert.equal(
       display.amazonImportQuality({

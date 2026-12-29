@@ -31,7 +31,8 @@ import {
   type AdminProductStatus,
   type AdminProductStatusFilter,
 } from "@/lib/admin-queue-filters";
-import { commerceTypeLabel } from "@/lib/commerce-type";
+import { isAffiliateProduct } from "@/lib/commerce-type";
+import { formatCatalogPrice } from "@/lib/amazon-catalog-display";
 import { listingTypeLabel } from "@/lib/listing-categories";
 import { isStudioTeeName } from "@/lib/studio-listing";
 import type {
@@ -52,48 +53,122 @@ type ProductRow = {
   status: AdminProductStatus;
   typeLabel: string;
   typeClassName: string;
+  sourceLabel: string;
+  sourceClassName: string;
   providerLine?: string;
   metaLine: string;
+  detailLine: string;
+  amazonLine?: string;
   lowStock: boolean;
   shopName?: string;
   shopUid?: string;
   listingType: ListingType;
   searchFields: string[];
-  catalog?: AdminCatalogProduct;
+  catalog: AdminCatalogProduct;
   sellerProduct?: SellerProduct;
   sellerUid?: string;
 };
 
-function typeClassName(product: {
+function truncateLine(value: string, max = 140): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  return `${text.slice(0, max - 1).trimEnd()}…`;
+}
+
+function productSourceLabel(product: {
   listingType?: ListingType;
   commerceType?: string;
-}) {
-  if (product.listingType === "service") return "bg-sky-100 text-sky-900";
-  if (product.listingType === "rental") return "bg-emerald-100 text-emerald-900";
-  if (product.commerceType === "affiliate") return "bg-emerald-100 text-emerald-900";
-  return "bg-secondary text-secondary-foreground";
+  amazonAffiliateUrl?: string;
+}): { label: string; className: string } {
+  if (product.listingType === "service") {
+    return { label: "Service", className: "bg-sky-100 text-sky-900" };
+  }
+  if (product.listingType === "rental") {
+    return { label: "Hire", className: "bg-emerald-100 text-emerald-900" };
+  }
+  if (
+    isAffiliateProduct({
+      commerceType:
+        product.commerceType === "affiliate" ||
+        product.commerceType === "first_party"
+          ? product.commerceType
+          : undefined,
+      amazonAffiliateUrl: product.amazonAffiliateUrl,
+    })
+  ) {
+    return {
+      label: "Amazon affiliate",
+      className: "bg-amber-100 text-amber-950",
+    };
+  }
+  return { label: "First-party", className: "bg-secondary text-secondary-foreground" };
+}
+
+function catalogFromSellerProduct(
+  product: SellerProduct,
+  shop: SellerProfile
+): AdminCatalogProduct {
+  const listingType = product.listingType ?? "product";
+  return {
+    id: product.id,
+    name: product.name,
+    description: product.description || product.subtitle || "",
+    price: Number(product.price) || 0,
+    imageUrl:
+      product.imageUrl ||
+      (listingType === "rental"
+        ? "/eco-tent.svg"
+        : listingType === "service"
+          ? "/eco-cards.svg"
+          : "/eco-tote.svg"),
+    category: product.category,
+    sustainabilityScore: product.ecoScore ?? 90,
+    affiliateCommissionPercent: 10,
+    listingType,
+    commerceType: "first_party",
+    stock: listingType === "product" ? product.stock ?? 0 : null,
+    sellerId: shop.uid,
+    sellerUid: shop.uid,
+    vehicleMake: product.vehicleMake,
+    vehicleModel: product.vehicleModel,
+    vehicleYear: product.vehicleYear,
+    oemNote: product.oemNote,
+    duration: product.duration,
+    hirePeriod: product.hirePeriod,
+    priceNote: product.priceNote,
+    bookingNote: product.bookingNote,
+    availabilityNote: product.availabilityNote,
+  };
 }
 
 function catalogMeta(product: AdminCatalogProduct) {
   const listingType = product.listingType ?? "product";
-  const typeLabel =
-    listingType === "service" || listingType === "rental"
-      ? listingTypeLabel(product.listingType)
-      : commerceTypeLabel(product.commerceType);
+  const source = productSourceLabel(product);
   const stockLabel =
     listingType === "service"
       ? "Service"
       : listingType === "rental"
-        ? "Rental"
+        ? "Hire"
         : product.commerceType === "affiliate"
           ? "Stock N/A"
           : `${product.stock ?? 0} in stock`;
+  const amazonUrl = product.amazonAffiliateUrl?.trim();
   return {
     listingType,
-    typeLabel,
-    typeClassName: typeClassName(product),
+    typeLabel: listingTypeLabel(product.listingType),
+    typeClassName: source.className,
+    sourceLabel: source.label,
+    sourceClassName: source.className,
     priceSuffix: listingType === "rental" ? "/day" : "",
     metaLine: `${product.sustainabilityScore}% eco · ${stockLabel}`,
+    detailLine: product.description?.trim()
+      ? truncateLine(product.description)
+      : amazonUrl
+        ? truncateLine(amazonUrl, 90)
+        : "",
+    amazonLine: amazonUrl
+      ? `${product.amazonAsin ? `${product.amazonAsin} · ` : ""}${truncateLine(amazonUrl, 88)}`
+      : undefined,
     lowStock:
       listingType === "product" &&
       product.commerceType !== "affiliate" &&
@@ -109,6 +184,7 @@ function catalogMeta(product: AdminCatalogProduct) {
 
 function sellerMeta(product: SellerProduct) {
   const listingType = product.listingType ?? "product";
+  const source = productSourceLabel({ listingType, commerceType: "first_party" });
   const stockLabel =
     listingType === "service"
       ? `${product.stock ?? 0} slots`
@@ -118,9 +194,16 @@ function sellerMeta(product: SellerProduct) {
   return {
     listingType,
     typeLabel: listingTypeLabel(product.listingType),
-    typeClassName: typeClassName(product),
+    typeClassName: source.className,
+    sourceLabel: source.label,
+    sourceClassName: source.className,
     priceSuffix: listingType === "rental" ? "/day" : "",
     metaLine: `${product.ecoScore}% eco · ${stockLabel}`,
+    detailLine: product.description?.trim()
+      ? truncateLine(product.description)
+      : product.subtitle?.trim()
+        ? truncateLine(product.subtitle)
+        : "",
     lowStock:
       listingType === "product" &&
       product.stock != null &&
@@ -155,6 +238,9 @@ function buildProductRows(
     const meta = catalogMeta(product);
     const stored = hit?.product.status;
     const override = statusOverrides[product.id];
+    const amazonAffiliate =
+      product.commerceType === "affiliate" ||
+      Boolean(product.amazonAffiliateUrl?.trim());
     rows.push({
       key: product.id,
       id: product.id,
@@ -162,7 +248,9 @@ function buildProductRows(
       description: product.description,
       category: product.category,
       price: product.price,
-      status: sellerListingStatus(override ?? (hit ? stored : "approved")),
+      status: sellerListingStatus(
+        override ?? (hit && !amazonAffiliate ? stored : "approved")
+      ),
       shopName: hit?.shop.shopName,
       shopUid: hit?.shop.uid,
       searchFields: [
@@ -171,6 +259,9 @@ function buildProductRows(
         listingTypeLabel(product.listingType),
         product.providerName ?? "",
         hit?.shop.shopName ?? "",
+        product.description ?? "",
+        product.amazonAffiliateUrl ?? "",
+        product.amazonAsin ?? "",
       ],
       catalog: product,
       sellerProduct: hit?.product,
@@ -199,7 +290,10 @@ function buildProductRows(
         product.category,
         listingTypeLabel(product.listingType),
         hit.shop.shopName,
+        product.description ?? "",
+        product.subtitle ?? "",
       ],
+      catalog: catalogFromSellerProduct(product, hit.shop),
       sellerProduct: product,
       sellerUid: hit.shop.uid,
       ...meta,
@@ -389,14 +483,14 @@ export function AdminProductsPanel({
       <div className="space-y-3">
         <label className="block" htmlFor="admin-product-search">
           <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-primary/80">
-            Search by product name
+            Search products
           </span>
           <input
             id="admin-product-search"
             type="search"
             value={productQuery}
             onChange={(e) => setProductQuery(e.target.value)}
-            placeholder="Search by product name"
+            placeholder="Search name, description, or Amazon URL"
             autoComplete="off"
             className="h-11 w-full rounded-lg border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:max-w-md sm:text-sm"
           />
@@ -457,25 +551,30 @@ export function AdminProductsPanel({
             const badge = STATUS_BADGE[row.status];
             const isRejecting = rejectingKey === row.key;
             const busy = busyKey === row.key;
-            const canReview = Boolean(row.sellerUid && row.sellerProduct);
+            const canReview = Boolean(
+              row.sellerUid && row.sellerProduct && row.status === "pending"
+            );
+            const priceLabel = formatCatalogPrice({
+              price: row.price,
+              commerceType: row.catalog.commerceType,
+              amazonAffiliateUrl: row.catalog.amazonAffiliateUrl,
+              priceNote: row.catalog.priceNote,
+            });
             return (
               <div
                 key={row.key}
-                role={row.catalog ? "button" : undefined}
-                tabIndex={row.catalog ? 0 : undefined}
+                role="button"
+                tabIndex={0}
                 onClick={() => {
-                  if (row.catalog) onEdit(row.catalog);
+                  onEdit(row.catalog);
                 }}
                 onKeyDown={(e) => {
-                  if (!row.catalog) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     onEdit(row.catalog);
                   }
                 }}
-                className={`flex flex-col gap-4 border-l-4 px-4 py-4 transition-colors sm:px-5 ${
-                  row.catalog ? "cursor-pointer hover:bg-muted/40" : ""
-                } ${
+                className={`flex flex-col gap-4 border-l-4 px-4 py-4 transition-colors sm:px-5 cursor-pointer hover:bg-muted/40 ${
                   row.status === "pending"
                     ? "border-l-amber-400 bg-amber-50/50"
                     : row.status === "rejected"
@@ -491,7 +590,7 @@ export function AdminProductsPanel({
                       </span>
                       <AdminStatusBadge label={badge.label} tone={badge.tone} />
                       <Badge variant="outline">{row.category}</Badge>
-                      <Badge className={row.typeClassName}>{row.typeLabel}</Badge>
+                      <Badge className={row.sourceClassName}>{row.sourceLabel}</Badge>
                       {row.providerLine ? (
                         <Badge variant="outline" className="font-normal">
                           {row.providerLine}
@@ -503,9 +602,14 @@ export function AdminProductsPanel({
                         </Badge>
                       ) : null}
                     </div>
-                    {row.description ? (
+                    {row.detailLine ? (
                       <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                        {row.description}
+                        {row.detailLine}
+                      </p>
+                    ) : null}
+                    {row.amazonLine ? (
+                      <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                        {row.amazonLine}
                       </p>
                     ) : null}
                     {row.shopName && row.shopUid ? (
@@ -523,8 +627,8 @@ export function AdminProductsPanel({
                   </div>
                   <div className="text-sm sm:text-right">
                     <div className="font-semibold tabular-nums">
-                      £{row.price}
-                      {row.priceSuffix ? (
+                      {priceLabel}
+                      {row.priceSuffix && !priceLabel.includes("See price") ? (
                         <span className="text-xs font-normal text-muted-foreground">
                           {row.priceSuffix}
                         </span>
@@ -541,53 +645,45 @@ export function AdminProductsPanel({
                 >
                   {canReview && !isRejecting ? (
                     <>
-                      {row.status !== "live" ? (
-                        <Button
-                          className={adminApproveButtonClass}
-                          disabled={busy}
-                          onClick={() => {
-                            void reviewRow(row, "approved");
-                          }}
-                        >
-                          <Check className="size-4" />
-                          {busy ? "Saving…" : "Approve"}
-                        </Button>
-                      ) : null}
-                      {row.status !== "rejected" ? (
-                        <Button
-                          className={adminRejectButtonClass}
-                          disabled={busy}
-                          onClick={() => {
-                            setRejectingKey(row.key);
-                            setRejectNote(row.sellerProduct?.reviewNote ?? "");
-                          }}
-                        >
-                          <XCircle className="size-4" />
-                          Reject
-                        </Button>
-                      ) : null}
-                    </>
-                  ) : null}
-                  {row.catalog ? (
-                    <>
                       <Button
-                        variant="outline"
-                        className="h-11 min-h-11 w-full gap-1.5 sm:w-auto"
-                        onClick={() => onEdit(row.catalog!)}
+                        className={adminApproveButtonClass}
+                        disabled={busy}
+                        onClick={() => {
+                          void reviewRow(row, "approved");
+                        }}
                       >
-                        <Pencil className="size-4" />
-                        Edit
+                        <Check className="size-4" />
+                        {busy ? "Saving…" : "Approve"}
                       </Button>
                       <Button
-                        variant="outline"
-                        className="h-11 min-h-11 w-full gap-1.5 text-destructive sm:w-auto"
-                        onClick={() => onDelete(row.catalog!.id)}
+                        className={adminRejectButtonClass}
+                        disabled={busy}
+                        onClick={() => {
+                          setRejectingKey(row.key);
+                          setRejectNote(row.sellerProduct?.reviewNote ?? "");
+                        }}
                       >
-                        <Trash2 className="size-4" />
-                        Delete
+                        <XCircle className="size-4" />
+                        Reject
                       </Button>
                     </>
                   ) : null}
+                  <Button
+                    variant="outline"
+                    className="h-11 min-h-11 w-full gap-1.5 sm:w-auto"
+                    onClick={() => onEdit(row.catalog)}
+                  >
+                    <Pencil className="size-4" />
+                    Edit
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-11 min-h-11 w-full gap-1.5 text-destructive sm:w-auto"
+                    onClick={() => onDelete(row.catalog.id)}
+                  >
+                    <Trash2 className="size-4" />
+                    Delete
+                  </Button>
                 </div>
 
                 {isRejecting ? (

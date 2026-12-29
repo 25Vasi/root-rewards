@@ -153,6 +153,100 @@ describe("Amazon product fetch / parse", () => {
     assert.match(parsed.imageUrl, /_AC_SL1500_/);
   });
 
+  it("ignores a lower twister from-price and another variant", () => {
+    const html = `
+      <span id="productTitle">Harbour Housewares Glass Containers</span>
+      <div id="corePrice_desktop"><div class="a-section a-spacing-small"></div></div>
+      <script type="a-state">{"defaultAsin":"B0OTHERASIN","dimensionValueState":"AVAILABLE","slots":[{"displayData":{"olpMessage":"1 option from £25.99","priceWithoutCurrencySymbol":"25.99"}}]}</script>
+      <script type="a-state">{"defaultAsin":"B0DXQB6VPW","dimensionValueState":"SELECTED","slots":[{"displayData":{"olpMessage":"2 options from £11.89","priceWithoutCurrencySymbol":"11.893"}}]}</script>
+    `;
+    const parsed = fetchLib.parseAmazonProductHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B0DXQB6VPW",
+      asin: "B0DXQB6VPW",
+    });
+    assert.equal(parsed.detailsFetched, true);
+    assert.equal(parsed.price, null);
+    assert.equal(fetchLib.extractTwisterOfferPrice(html, "B0DXQB6VPW"), null);
+    assert.equal(fetchLib.extractTwisterOfferPrice(html, "B0OTHERASIN"), null);
+  });
+
+  it("prefers the featured buybox price over a twister from-price", () => {
+    const html = `
+      <span id="productTitle">Harbour Housewares Glass Containers</span>
+      <input type="hidden" name="items[0.base][customerVisiblePrice][displayString]" value="£16.99" />
+      <script type="a-state">{"defaultAsin":"B0DXQB6VPW","dimensionValueState":"SELECTED","slots":[{"displayData":{"olpMessage":"2 options from £11.89","priceWithoutCurrencySymbol":"11.893"}}]}</script>
+    `;
+    const parsed = fetchLib.parseAmazonProductHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B0DXQB6VPW",
+      asin: "B0DXQB6VPW",
+    });
+    assert.equal(parsed.price, 16.99);
+    assert.equal(parsed.currency, "GBP");
+  });
+
+  it("reads a selected ASIN current twister offer that is not a from-price", () => {
+    const html = `
+      <span id="productTitle">Harbour Housewares Glass Containers</span>
+      <div id="corePrice_desktop"><div class="a-section a-spacing-small"></div></div>
+      <script type="a-state">{"defaultAsin":"B0DXQB6VPW","dimensionValueState":"SELECTED","slots":[{"displayData":{"olpMessage":"£16.99","priceWithoutCurrencySymbol":"16.99"}}]}</script>
+    `;
+    assert.equal(fetchLib.extractTwisterOfferPrice(html, "B0DXQB6VPW")?.price, 16.99);
+  });
+
+  it("accepts a selected ASIN single-option from-price as the current offer", () => {
+    const html = `
+      <span id="productTitle">Bambaw Reusable Bamboo Straws</span>
+      <div id="corePrice_desktop"><div class="a-section a-spacing-small"></div></div>
+      <script type="a-state">{"defaultAsin":"B0DDLFNSS3","dimensionValueState":"SELECTED","slots":[{"displayData":{"olpMessage":"1 option from £6.15","priceWithoutCurrencySymbol":"6.15"}}]}</script>
+    `;
+    assert.equal(fetchLib.extractTwisterOfferPrice(html, "B0DDLFNSS3")?.price, 6.15);
+    const parsed = fetchLib.parseAmazonProductHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B0DDLFNSS3",
+      asin: "B0DDLFNSS3",
+    });
+    assert.equal(parsed.price, 6.15);
+    assert.equal(parsed.currency, "GBP");
+  });
+
+  it("detects a non-UK delivery location that hides the featured offer", () => {
+    assert.equal(
+      fetchLib.amazonHtmlNeedsUkDelivery(
+        `<span id="glow-ingress-line2">United States</span>
+         <script>{"countryCode":"US","zipCode":"20149"}</script>
+         This item cannot be dispatched to your selected delivery location.`
+      ),
+      true
+    );
+    assert.equal(
+      fetchLib.amazonHtmlNeedsUkDelivery(
+        `<span id="glow-ingress-line2">London SW1A 1</span>
+         <script>{"countryCode":"GB","zipCode":"SW1A 1"}</script>
+         <input name="items[0.base][customerVisiblePrice][displayString]" value="£16.99" />`
+      ),
+      false
+    );
+  });
+
+  it("rejects markdown.new interstitial titles and 404 pages", () => {
+    const interstitial = fetchLib.parseAmazonReaderText(
+      "Title: Converted Content\n\nMarkdown Content:\n\n#### Click the button below to continue shopping\n\nContinue shopping\n\nConditions of Use & Sale Privacy Notice",
+      { sourceUrl: "https://www.amazon.co.uk/dp/B08N5WRWNW", asin: "B08N5WRWNW" }
+    );
+    assert.equal(interstitial.detailsFetched, false);
+    assert.equal(interstitial.title, null);
+
+    const missing = fetchLib.parseAmazonProductHtml(
+      `<html><head><title>Page Not Found</title></head><body>
+        <!-- To discuss automated access to Amazon data please contact api-services-support@amazon.com. -->
+        Looking for something?
+      </body></html>`,
+      { sourceUrl: "https://www.amazon.co.uk/dp/B08N5WRWNW", asin: "B08N5WRWNW" }
+    );
+    assert.equal(missing.detailsFetched, false);
+    assert.equal(missing.title, null);
+    assert.equal(missing.imageUrl, null);
+  });
+
   it("skips unsized Amazon ad strips and keeps the product photo", () => {
     const html = `
       <span id="productTitle">Harbour Housewares Glass Containers</span>

@@ -16,5 +16,5 @@ export function isFirstPartyProduct(
 }
 
 export function commerceTypeLabel(type: CommerceType | undefined): string {
-  return type === "affiliate" ? "Affiliate (Amazon)" : "First-party";
+  return type === "affiliate" ? "Amazon affiliate" : "First-party";
 }

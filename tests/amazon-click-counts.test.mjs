@@ -119,7 +119,10 @@ describe("Amazon click counts", () => {
     assert.equal(summary.last7Days, 2);
     assert.equal(summary.timeZone, "Europe/London");
     assert.equal(summary.storage, "file");
-    assert.equal(summary.note, "Click counts only.");
+    assert.equal(
+      summary.note,
+      "Affiliate click-throughs only. Last 7 days includes today."
+    );
     assert.equal(JSON.stringify(summary).includes("@"), false);
 
     const method = await clicksRoute.GET();

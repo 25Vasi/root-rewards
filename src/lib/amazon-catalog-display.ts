@@ -142,6 +142,37 @@ export function isRealAmazonProductImage(
 export type AmazonImportQuality = "full" | "partial" | "fallback";
 
 /** Full = real title + product photo + GBP price. */
+export function countAmazonImportQuality(
+  products: ReadonlyArray<{
+    name?: string | null;
+    imageUrl?: string | null;
+    price?: number | string | null;
+    commerceType?: string | null;
+    amazonAffiliateUrl?: string | null;
+  }>
+): { listed: number; full: number; partial: number; fallback: number } {
+  let listed = 0;
+  let full = 0;
+  let partial = 0;
+  let fallback = 0;
+  for (const product of products) {
+    const affiliate =
+      product.commerceType === "affiliate" ||
+      Boolean(product.amazonAffiliateUrl?.trim());
+    if (!affiliate) continue;
+    listed += 1;
+    const quality = amazonImportQuality({
+      title: product.name,
+      imageUrl: product.imageUrl,
+      price: product.price,
+    });
+    if (quality === "full") full += 1;
+    else if (quality === "partial") partial += 1;
+    else fallback += 1;
+  }
+  return { listed, full, partial, fallback };
+}
+
 export function amazonImportQuality(opts: {
   title?: string | null;
   imageUrl?: string | null;
