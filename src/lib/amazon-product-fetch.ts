@@ -9,6 +9,7 @@
  * A UK 404 is not treated as a robot block, and reader interstitial titles
  * such as “Converted Content” are discarded. Last resort: CDN image by ASIN
  * plus a clean slug/ISBN title that does not expose the raw ASIN.
+ * Featured buybox GBP wins. Twister “from” amounts are ignored.
  */
 
 import https from "node:https";
@@ -365,8 +366,8 @@ function roundGbp(amount: number): number {
 }
 
 /**
- * When Amazon hides the featured buybox from this request, the twister JSON
- * still lists the selected ASIN offer as “from £x.xx”.
+ * Twister JSON can list a selected-ASIN offer. A “from £x” / multi-offer
+ * amount is not the featured buybox price and must not be saved as one.
  */
 export function extractTwisterOfferPrice(
   html: string,
@@ -380,6 +381,10 @@ export function extractTwisterOfferPrice(
   );
   const block = html.match(marker)?.[0];
   if (!block) return null;
+  if (!/"dimensionValueState"\s*:\s*"SELECTED"/i.test(block)) return null;
+
+  const olp = block.match(/"olpMessage"\s*:\s*"([^"]*)"/i)?.[1] ?? "";
+  if (/\bfrom\b/i.test(olp) || /\boptions?\b/i.test(olp)) return null;
 
   const raw = block.match(
     /"priceWithoutCurrencySymbol"\s*:\s*"([0-9]+(?:\.[0-9]+)?)"/
@@ -391,9 +396,9 @@ export function extractTwisterOfferPrice(
     }
   }
 
-  const fromMsg = block.match(/from\s*£\s*([0-9]{1,5}(?:\.[0-9]{2})?)/i);
-  if (fromMsg?.[1]) {
-    const n = roundGbp(Number(fromMsg[1]));
+  const current = olp.match(/£\s*([0-9]{1,5}(?:\.[0-9]{2})?)/);
+  if (current?.[1]) {
+    const n = roundGbp(Number(current[1]));
     if (Number.isFinite(n) && n > 0 && n <= 50_000) {
       return { price: n, currency: "GBP" };
     }
@@ -503,6 +508,7 @@ export function extractPrice(
   }
 
   if (candidates.length === 0) {
+    // Only a confirmed selected-ASIN current offer, never a lower “from” price.
     const twister = extractTwisterOfferPrice(html, asin);
     if (twister) return twister;
     return { price: null, currency: null };
@@ -962,10 +968,15 @@ async function fetchReaderDetails(
       Math.min(READER_TIMEOUT_MS, left)
     );
     if (!body) continue;
-    best = mergeDetails(
-      best,
-      parseAmazonReaderText(body, { sourceUrl: amazonUrl, asin })
-    );
+    const parsed = parseAmazonReaderText(body, { sourceUrl: amazonUrl, asin });
+    // UK catalog cards need a featured GBP amount. Reader EUR/USD is not that offer.
+    const ukReader =
+      /amazon\.co\.uk/i.test(amazonUrl) &&
+      parsed.price != null &&
+      (parsed.currency || "GBP") !== "GBP"
+        ? { ...parsed, price: null, currency: null }
+        : parsed;
+    best = mergeDetails(best, ukReader);
     if (hasFullDetails(best)) break;
   }
   return best;
