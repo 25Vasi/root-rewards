@@ -32,7 +32,10 @@ import {
   type AdminProductStatusFilter,
 } from "@/lib/admin-queue-filters";
 import { isAffiliateProduct } from "@/lib/commerce-type";
-import { formatCatalogPrice } from "@/lib/amazon-catalog-display";
+import {
+  AMAZON_SEE_PRICE_LABEL,
+  formatCatalogPrice,
+} from "@/lib/amazon-catalog-display";
 import { listingTypeLabel } from "@/lib/listing-categories";
 import { isStudioTeeName } from "@/lib/studio-listing";
 import type {
@@ -626,7 +629,13 @@ export function AdminProductsPanel({
                     ) : null}
                   </div>
                   <div className="text-sm sm:text-right">
-                    <div className="font-semibold tabular-nums">
+                    <div
+                      className={`font-semibold tabular-nums ${
+                        priceLabel === AMAZON_SEE_PRICE_LABEL
+                          ? "text-amber-800"
+                          : ""
+                      }`}
+                    >
                       {priceLabel}
                       {row.priceSuffix && !priceLabel.includes("See price") ? (
                         <span className="text-xs font-normal text-muted-foreground">

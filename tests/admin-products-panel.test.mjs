@@ -29,6 +29,16 @@ describe("Admin Products panel consistency", () => {
     assert.doesNotMatch(panel, /row\.status !== "rejected"/);
   });
 
+  it("shows the catalog price or See price on Amazon", () => {
+    const panel = readFileSync(
+      join(root, "src/components/admin/admin-products-panel.tsx"),
+      "utf8"
+    );
+    assert.match(panel, /formatCatalogPrice/);
+    assert.match(panel, /AMAZON_SEE_PRICE_LABEL/);
+    assert.match(panel, /text-amber-800/);
+  });
+
   it("keeps bulk Amazon rows live by default", () => {
     const panel = readFileSync(
       join(root, "src/components/admin/admin-products-panel.tsx"),

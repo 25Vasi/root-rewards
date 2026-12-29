@@ -35,6 +35,8 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /x-admin-email/);
     assert.match(form, /full details/);
     assert.match(form, /ASIN fallback/);
+    assert.match(form, /real GBP price/);
+    assert.match(form, /fell back to See price on Amazon|priceFallback/);
     assert.match(form, /fetched\.price|opts\.fetched\.price/);
     assert.match(form, /amazonCdnImageUrl/);
     assert.match(form, /amazonDisplayTitle/);

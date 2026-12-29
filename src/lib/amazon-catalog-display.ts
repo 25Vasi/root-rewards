@@ -192,9 +192,17 @@ export function formatAmazonBulkSuccessMessage(opts: {
   full: number;
   partial: number;
   fallback: number;
+  priced?: number;
+  priceFallback?: number;
 }): string {
   const noun = opts.added === 1 ? "product" : "products";
-  return `Added ${opts.added} Amazon ${noun} (${opts.full} with full details: title, image, and price; ${opts.partial} partial; ${opts.fallback} ASIN fallback).`;
+  const priced =
+    typeof opts.priced === "number" ? opts.priced : opts.full;
+  const priceFallback =
+    typeof opts.priceFallback === "number"
+      ? opts.priceFallback
+      : Math.max(0, opts.added - priced);
+  return `Added ${opts.added} Amazon ${noun} (${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon; ${opts.full} with full details: title, image, and price; ${opts.partial} partial; ${opts.fallback} ASIN fallback).`;
 }
 
 export function amazonDisplayDescription(

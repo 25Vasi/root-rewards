@@ -4,15 +4,18 @@
  *
  * Uses node:https (not undici fetch) — Amazon often 503s TLS-fingerprinted
  * fetch() from datacenter IPs while https.request still returns product HTML.
- * When Amazon blocks product HTML, fall back to unpaid markdown readers
- * (urltomarkdown, then markdown.new, then jina). UK pages keep GBP only.
+ * Desktop /dp pages 503 first; the mobile /gp/aw/d page often still returns
+ * title, photo, and buybox. When Amazon blocks product HTML, fall back to
+ * unpaid markdown readers (urltomarkdown, then markdown.new, then jina) and
+ * the UK search card for the same ASIN. UK pages keep GBP only.
  * Datacenter IPs are often treated as a non-UK delivery location, which
- * empties the featured buybox. When that happens, set a UK postcode and
- * refetch the selected product page (and the mobile / reader variants).
+ * empties the featured buybox. Set a UK postcode before trusting a price,
+ * then refetch the selected product page.
  * A UK 404 is not treated as a robot block, and reader interstitial titles
  * such as “Converted Content” are discarded. Last resort: CDN image by ASIN
  * plus a clean slug/ISBN title that does not expose the raw ASIN.
- * Featured buybox GBP wins. Multi-option twister “from” amounts are ignored.
+ * Featured buybox / one-time GBP wins. Subscribe & Save, other-seller,
+ * related-product, and multi-option twister “from” amounts are ignored.
  * A selected ASIN with exactly one option may use that current from-price.
  */
 
@@ -48,9 +51,11 @@ export type AmazonProductDetails = {
 
 const FETCH_TIMEOUT_MS = 8_000;
 const READER_TIMEOUT_MS = 12_000;
-const RETRY_DELAY_MS = 250;
+const RETRY_DELAY_MS = 700;
+const BLOCK_RETRY_DELAY_MS = 1_400;
 /** Keep one admin fetch inside Vercel maxDuration (60s) even when Amazon blocks. */
 const FETCH_BUDGET_MS = 48_000;
+const UK_SESSION_TTL_MS = 20 * 60 * 1000;
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -68,12 +73,22 @@ const AMAZON_HTML_HEADERS: Record<string, string> = {
   Cookie: "i18n-prefs=GBP; lc-acbuk=en_GB",
   Referer: "https://www.amazon.co.uk/",
   "Upgrade-Insecure-Requests": "1",
+  "Sec-CH-UA":
+    '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+  "Sec-CH-UA-Mobile": "?0",
+  "Sec-CH-UA-Platform": '"Windows"',
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-User": "?1",
   Connection: "close",
 };
 
 const AMAZON_MOBILE_HEADERS: Record<string, string> = {
   ...AMAZON_HTML_HEADERS,
   "User-Agent": MOBILE_UA,
+  "Sec-CH-UA-Mobile": "?1",
+  "Sec-CH-UA-Platform": '"iOS"',
 };
 
 /** Glow location AJAX rejects the heavier document-navigation headers. */
@@ -345,9 +360,16 @@ function extractImage(html: string, asin: string | null): string | null {
   return null;
 }
 
+function isUntrustedPriceLabel(raw: string): boolean {
+  return /with\s+\d+\s+percent\s+savings|subscribe(?:\s*&\s*save)?|per count|\/\s*count|\bfrom\b|was:|rrp/i.test(
+    raw
+  );
+}
+
 function parseMoneyToken(raw: string): { price: number; currency: string } | null {
   const s = collapseWs(decodeHtmlEntities(raw.replace(/&pound;/gi, "£")));
   if (!s) return null;
+  if (isUntrustedPriceLabel(s) && !/one[-\s]?time price/i.test(s)) return null;
 
   // £12.99 / GBP 12.99 / 12.99 GBP
   const gbp = s.match(/(?:£|GBP\s*)([0-9]{1,5}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/i);
@@ -427,6 +449,77 @@ export function extractTwisterOfferPrice(
   return null;
 }
 
+function extractVisiblePriceForAsin(
+  html: string,
+  asin?: string | null
+): { price: number; currency: string } | null {
+  const clean = asin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const blocks = [
+    ...html.matchAll(
+      /customerVisiblePrice\]\[amount\]"\s+value="([0-9]+(?:\.[0-9]+)?)"[\s\S]{0,500}?customerVisiblePrice\]\[currencyCode\]"\s+value="([A-Z]{3})"[\s\S]{0,500}?customerVisiblePrice\]\[displayString\]"\s+value="([^"]+)"[\s\S]{0,240}?name="items\[0\.base\]\[asin\]"\s+value="([A-Z0-9]{8,})"/gi
+    ),
+  ];
+  for (const block of blocks) {
+    const blockAsin = block[4]?.toUpperCase();
+    if (clean && blockAsin && blockAsin !== clean) continue;
+    const display = parseMoneyToken(block[3] || "");
+    if (display && display.price > 0) return display;
+    const n = Number(block[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 50_000) {
+      return { price: n, currency: block[2] || "GBP" };
+    }
+  }
+  return null;
+}
+
+function extractJsonLdPrice(
+  html: string
+): { price: number; currency: string } | null {
+  for (const m of html.matchAll(
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  )) {
+    const raw = m[1]?.trim();
+    if (!raw) continue;
+    try {
+      const data = JSON.parse(raw) as unknown;
+      const nodes = Array.isArray(data) ? data : [data];
+      for (const node of nodes) {
+        if (!node || typeof node !== "object") continue;
+        const offers = (node as { offers?: unknown }).offers;
+        const offerList = Array.isArray(offers) ? offers : offers ? [offers] : [];
+        for (const offer of offerList) {
+          if (!offer || typeof offer !== "object") continue;
+          const rec = offer as {
+            price?: string | number;
+            priceCurrency?: string;
+            availability?: string;
+          };
+          if (/OutOfStock|Discontinued|SoldOut/i.test(String(rec.availability || ""))) {
+            continue;
+          }
+          const n = Number(rec.price);
+          if (Number.isFinite(n) && n > 0 && n <= 50_000) {
+            return {
+              price: n,
+              currency: rec.priceCurrency || "GBP",
+            };
+          }
+        }
+      }
+    } catch {
+      const price = raw.match(/"price"\s*:\s*"?([0-9]+(?:\.[0-9]+)?)"?/);
+      const currency = raw.match(/"priceCurrency"\s*:\s*"([A-Z]{3})"/);
+      if (price?.[1]) {
+        const n = Number(price[1]);
+        if (Number.isFinite(n) && n > 0 && n <= 50_000) {
+          return { price: n, currency: currency?.[1] || "GBP" };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function extractPrice(
   html: string,
   asin?: string | null
@@ -442,6 +535,11 @@ export function extractPrice(
     if (parsed.price <= 0 || parsed.price > 50_000) return;
     candidates.push({ ...parsed, rank });
   };
+
+  const asinVisible = extractVisiblePriceForAsin(html, asin);
+  if (asinVisible) {
+    candidates.push({ ...asinVisible, rank: 0 });
+  }
 
   const visible = html.match(
     /customerVisiblePrice\]\[displayString\]"\s+value="([^"]+)"/i
@@ -465,10 +563,18 @@ export function extractPrice(
     }
   }
 
-  const payLabel = html.match(
-    /apex-pricetopay-accessibility-label[^>]*>\s*([^<]+)/i
+  const oneTime = html.match(
+    /One[-\s]?Time Price:\s*((?:£|&pound;|GBP)\s*[0-9]{1,5}(?:\.[0-9]{2})?)/i
   );
-  if (payLabel?.[1]) push(payLabel[1], 0);
+  if (oneTime?.[1]) push(oneTime[1], 0);
+
+  const jsonLd = extractJsonLdPrice(html);
+  if (jsonLd) candidates.push({ ...jsonLd, rank: 1 });
+
+  const payLabel = html.match(
+    /id=["']apex-pricetopay-accessibility-label["'][^>]*>\s*([^<]+)/i
+  );
+  if (payLabel?.[1] && !isUntrustedPriceLabel(payLabel[1])) push(payLabel[1], 0);
 
   const payBlocks = [
     ...html.matchAll(
@@ -799,6 +905,75 @@ export function parseAmazonProductHtml(
   };
 }
 
+/** Parse a UK search page, keeping only the card for the requested ASIN. */
+export function parseAmazonSearchHtml(
+  html: string,
+  opts: { sourceUrl: string; asin: string }
+): AmazonProductDetails {
+  const asin = opts.asin.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (
+    !asin ||
+    looksLikeNotFoundHtml(html) ||
+    looksLikeBlockedHtml(html) ||
+    html.length < 80
+  ) {
+    return emptyDetails(asin || null, opts.sourceUrl);
+  }
+
+  const marker = new RegExp(
+    `(?:data-asin=["']${asin}["']|/dp/${asin}(?:[/?"]|$))`,
+    "i"
+  );
+  const hit = marker.exec(html);
+  if (!hit || hit.index == null) {
+    return emptyDetails(asin, opts.sourceUrl);
+  }
+
+  const window = html.slice(hit.index, hit.index + 5_000);
+  const titleMatch =
+    window.match(/<h2[^>]*>[\s\S]{0,400}?<span[^>]*>\s*([^<]{8,200})/i) ||
+    window.match(/aria-label=["']([^"']{8,200})["']/i);
+  const title = titleMatch?.[1]
+    ? clipTitle(collapseWs(decodeHtmlEntities(titleMatch[1])))
+    : null;
+  const realTitle = title && !isWeakAmazonTitle(title) ? title : null;
+
+  let imageUrl: string | null = null;
+  for (const m of window.matchAll(
+    /https:\/\/(?:m\.media-amazon\.com|images-eu\.ssl-images-amazon\.com)\/images\/I\/[A-Za-z0-9+._%,-]+\.(?:jpg|png)/gi
+  )) {
+    const candidate = normalizeAmazonImageCandidate(m[0]);
+    if (candidate && isUsableProductImage(candidate)) {
+      imageUrl = candidate;
+      break;
+    }
+  }
+
+  let price: number | null = null;
+  let currency: string | null = null;
+  for (const m of window.matchAll(
+    /<span class=["']a-offscreen["']>\s*([^<]+)/gi
+  )) {
+    const parsed = parseMoneyToken(m[1] || "");
+    if (parsed && parsed.currency === "GBP" && parsed.price > 0) {
+      price = parsed.price;
+      currency = "GBP";
+      break;
+    }
+  }
+
+  return {
+    asin,
+    title: realTitle,
+    imageUrl: imageUrl || (asin ? amazonCdnImageUrl(asin) : null),
+    price,
+    currency,
+    description: null,
+    detailsFetched: Boolean(realTitle),
+    sourceUrl: opts.sourceUrl,
+  };
+}
+
 function decodeBody(buf: Buffer, encoding: string | undefined): Buffer {
   const enc = (encoding || "").toLowerCase();
   try {
@@ -1017,12 +1192,13 @@ async function setUkDeliveryLocation(
           },
         }
       );
-      return (
+      const updated =
         res.status >= 200 &&
         res.status < 300 &&
         /"countryCode"\s*:\s*"GB"/i.test(res.body) &&
-        /"isAddressUpdated"\s*:\s*1/.test(res.body)
-      );
+        /"isAddressUpdated"\s*:\s*1/.test(res.body);
+      if (updated) rememberUkSession(session);
+      return updated;
     } catch {
       return false;
     }
@@ -1049,7 +1225,47 @@ async function setUkDeliveryLocation(
     // Fall through to a direct glow-token POST.
   }
 
-  return postChange(glowToken);
+  if (await postChange(glowToken)) return true;
+
+  // Some glow responses accept the compact postcode with no space.
+  const glowTokenRetry = extractGlowToken(html);
+  if (!glowTokenRetry) return false;
+  try {
+    const res = await httpsGet(
+      "https://www.amazon.co.uk/portal-migration/hz/glow/address-change?actionSource=glow",
+      {
+        method: "POST",
+        timeoutMs,
+        session,
+        body: JSON.stringify({
+          locationType: "LOCATION_INPUT",
+          zipCode: "SW1A1AA",
+          deviceType: "web",
+          storeContext: "generic",
+          pageType: "Detail",
+          actionSource: "glow",
+        }),
+        headers: {
+          ...AMAZON_AJAX_HEADERS,
+          Accept: "application/json, text/javascript, */*; q=0.01",
+          "Content-Type": "application/json",
+          "anti-csrftoken-a2z": glowTokenRetry,
+          Origin: "https://www.amazon.co.uk",
+          Referer: referer,
+          "X-Requested-With": "XMLHttpRequest",
+        },
+      }
+    );
+    const updated =
+      res.status >= 200 &&
+      res.status < 300 &&
+      /"countryCode"\s*:\s*"GB"/i.test(res.body) &&
+      /"isAddressUpdated"\s*:\s*1/.test(res.body);
+    if (updated) rememberUkSession(session);
+    return updated;
+  } catch {
+    return false;
+  }
 }
 
 type AmazonHtmlResult = {
@@ -1260,10 +1476,29 @@ async function withGbpPrice(
 
 function ukProductUrls(asin: string): string[] {
   return [
+    // Mobile pages stay reachable after desktop /dp starts returning 503.
+    `https://www.amazon.co.uk/gp/aw/d/${asin}`,
     `https://www.amazon.co.uk/dp/${asin}`,
     `https://www.amazon.co.uk/gp/product/${asin}`,
-    `https://www.amazon.co.uk/gp/aw/d/${asin}`,
   ];
+}
+
+let cachedUkSession: { cookies: string; at: number } | null = null;
+
+function rememberUkSession(session: AmazonSession): void {
+  if (!session.cookies) return;
+  cachedUkSession = { cookies: session.cookies, at: Date.now() };
+}
+
+function restoreUkSession(session: AmazonSession): boolean {
+  if (
+    !cachedUkSession ||
+    Date.now() - cachedUkSession.at > UK_SESSION_TTL_MS
+  ) {
+    return false;
+  }
+  session.cookies = cachedUkSession.cookies;
+  return /session-id=/i.test(session.cookies);
 }
 
 /**
@@ -1296,7 +1531,8 @@ export async function fetchAmazonProductDetails(input: {
   const session: AmazonSession = {
     cookies: AMAZON_HTML_HEADERS.Cookie || "i18n-prefs=GBP; lc-acbuk=en_GB",
   };
-  let ukLocationReady = false;
+  restoreUkSession(session);
+  let ukLocationReady = /session-id=/i.test(session.cookies);
 
   const htmlUrls = asin
     ? [
@@ -1317,32 +1553,55 @@ export async function fetchAmazonProductDetails(input: {
       : mergeDetails(best, parsed);
   };
 
+  const headersForUrl = (url: string) =>
+    /\/gp\/aw\/d\//i.test(url) ? AMAZON_MOBILE_HEADERS : AMAZON_HTML_HEADERS;
+
+  if (budgetLeft(startedAt) >= 8_000) {
+    const home = await fetchAmazonHtml(
+      "https://www.amazon.co.uk/",
+      AMAZON_HTML_HEADERS,
+      Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+      session
+    );
+    if (home.html && budgetLeft(startedAt) >= 6_000) {
+      ukLocationReady = await setUkDeliveryLocation(
+        home.html,
+        session,
+        Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+        "https://www.amazon.co.uk/"
+      );
+    }
+  }
+
   let htmlBlocks = 0;
   let notFoundHits = 0;
   for (let i = 0; i < htmlUrls.length; i += 1) {
     if (budgetLeft(startedAt) < 4_000) break;
     const url = htmlUrls[i]!;
     if (i > 0) await sleep(RETRY_DELAY_MS);
+    const primaryHeaders = headersForUrl(url);
     let fetched = await fetchAmazonHtml(
       url,
-      AMAZON_HTML_HEADERS,
+      primaryHeaders,
       Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
       session
     );
     if (!fetched.html && !fetched.notFound && budgetLeft(startedAt) >= 4_000) {
-      await sleep(RETRY_DELAY_MS);
+      await sleep(BLOCK_RETRY_DELAY_MS);
       fetched = await fetchAmazonHtml(
         url,
-        AMAZON_MOBILE_HEADERS,
+        primaryHeaders === AMAZON_MOBILE_HEADERS
+          ? AMAZON_HTML_HEADERS
+          : AMAZON_MOBILE_HEADERS,
         Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
         session
       );
     }
     if (!fetched.html && !fetched.notFound && budgetLeft(startedAt) >= 4_000) {
-      await sleep(RETRY_DELAY_MS * 4);
+      await sleep(BLOCK_RETRY_DELAY_MS);
       fetched = await fetchAmazonHtml(
         url,
-        AMAZON_HTML_HEADERS,
+        primaryHeaders,
         Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
         session
       );
@@ -1354,8 +1613,7 @@ export async function fetchAmazonProductDetails(input: {
     }
     if (!fetched.html) {
       htmlBlocks += 1;
-      // Same datacenter IP is usually blocked for every product URL shape.
-      if (htmlBlocks >= 2) break;
+      // Keep trying remaining URL shapes — /gp/aw/d often works after /dp 503s.
       continue;
     }
 
@@ -1380,7 +1638,7 @@ export async function fetchAmazonProductDetails(input: {
         await sleep(RETRY_DELAY_MS);
         const relocated = await fetchAmazonHtml(
           url,
-          AMAZON_HTML_HEADERS,
+          primaryHeaders,
           Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
           session
         );
@@ -1421,6 +1679,32 @@ export async function fetchAmazonProductDetails(input: {
       if (hasFullDetails(best) || (best.detailsFetched && best.price != null)) {
         break;
       }
+    }
+  }
+
+  if (
+    asin &&
+    !ukNotFound &&
+    best.price == null &&
+    budgetLeft(startedAt) >= 5_000
+  ) {
+    await sleep(RETRY_DELAY_MS);
+    const searchUrl = `https://www.amazon.co.uk/s?k=${encodeURIComponent(asin)}`;
+    const searched = await fetchAmazonHtml(
+      searchUrl,
+      AMAZON_HTML_HEADERS,
+      Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+      session
+    );
+    if (searched.html) {
+      const searchParsed = parseAmazonSearchHtml(searched.html, {
+        sourceUrl: searchUrl,
+        asin,
+      });
+      mergeParsed(
+        searchParsed,
+        searchParsed.price != null && !amazonHtmlNeedsUkDelivery(searched.html)
+      );
     }
   }
 
