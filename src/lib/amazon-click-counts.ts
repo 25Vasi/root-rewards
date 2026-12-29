@@ -3,7 +3,8 @@
  * The server stores a daily total only — no product, email, URL, or IP.
  */
 
-export const AMAZON_CLICK_COUNTS_NOTE = "Click counts only.";
+export const AMAZON_CLICK_COUNTS_NOTE =
+  "Affiliate click-throughs only. Last 7 days includes today.";
 
 /** Best-effort ping. The local outbound ledger still records the click if this fails. */
 export function reportAmazonAffiliateClick(

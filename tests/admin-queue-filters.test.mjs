@@ -63,7 +63,7 @@ describe("admin queue filters", function () {
       join(root, "src/components/admin/admin-products-panel.tsx"),
       "utf8"
     );
-    assert.match(products, /Search by product name/);
+    assert.match(products, /Search name, description, or Amazon URL/);
     assert.match(products, /label: "All"/);
     assert.match(products, /label: "Pending"/);
     assert.match(products, /label: "Live"/);

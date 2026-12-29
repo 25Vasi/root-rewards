@@ -153,6 +153,43 @@ describe("Amazon product fetch / parse", () => {
     assert.match(parsed.imageUrl, /_AC_SL1500_/);
   });
 
+  it("reads the selected ASIN offer price when the buybox is empty", () => {
+    const html = `
+      <span id="productTitle">Harbour Housewares Glass Containers</span>
+      <div id="corePrice_desktop"><div class="a-section a-spacing-small"></div></div>
+      <script type="a-state">{"defaultAsin":"B0OTHERASIN","dimensionValueState":"AVAILABLE","slots":[{"displayData":{"olpMessage":"1 option from £25.99","priceWithoutCurrencySymbol":"25.99"}}]}</script>
+      <script type="a-state">{"defaultAsin":"B0DXQB6VPW","dimensionValueState":"SELECTED","slots":[{"displayData":{"olpMessage":"2 options from £11.89","priceWithoutCurrencySymbol":"11.893"}}]}</script>
+    `;
+    const parsed = fetchLib.parseAmazonProductHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B0DXQB6VPW",
+      asin: "B0DXQB6VPW",
+    });
+    assert.equal(parsed.detailsFetched, true);
+    assert.equal(parsed.price, 11.89);
+    assert.equal(parsed.currency, "GBP");
+    assert.equal(fetchLib.extractTwisterOfferPrice(html, "B0OTHERASIN")?.price, 25.99);
+  });
+
+  it("rejects markdown.new interstitial titles and 404 pages", () => {
+    const interstitial = fetchLib.parseAmazonReaderText(
+      "Title: Converted Content\n\nMarkdown Content:\n\n#### Click the button below to continue shopping\n\nContinue shopping\n\nConditions of Use & Sale Privacy Notice",
+      { sourceUrl: "https://www.amazon.co.uk/dp/B08N5WRWNW", asin: "B08N5WRWNW" }
+    );
+    assert.equal(interstitial.detailsFetched, false);
+    assert.equal(interstitial.title, null);
+
+    const missing = fetchLib.parseAmazonProductHtml(
+      `<html><head><title>Page Not Found</title></head><body>
+        <!-- To discuss automated access to Amazon data please contact api-services-support@amazon.com. -->
+        Looking for something?
+      </body></html>`,
+      { sourceUrl: "https://www.amazon.co.uk/dp/B08N5WRWNW", asin: "B08N5WRWNW" }
+    );
+    assert.equal(missing.detailsFetched, false);
+    assert.equal(missing.title, null);
+    assert.equal(missing.imageUrl, null);
+  });
+
   it("skips unsized Amazon ad strips and keeps the product photo", () => {
     const html = `
       <span id="productTitle">Harbour Housewares Glass Containers</span>

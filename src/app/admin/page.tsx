@@ -64,6 +64,7 @@ import {
   saveAdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
 import { countAmazonAffiliateListings } from "@/lib/admin-platform-finances";
+import { countAmazonImportQuality } from "@/lib/amazon-catalog-display";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
   adminListingKindFromProduct,
@@ -169,7 +170,7 @@ const emptyProductForm = {
 
 export default function AdminDashboard() {
   const { user, loading } = useAuth();
-  const { refreshSellers } = useSeller();
+  const { refreshSellers, allSellers, setProductApproval } = useSeller();
   const { openReports, refresh: refreshModeration } = useModeration();
   const router = useRouter();
 
@@ -505,9 +506,28 @@ export default function AdminDashboard() {
     if (!confirm("Delete this product? It will leave the live marketplace.")) {
       return;
     }
+    const sellerHit = allSellers
+      .flatMap((shop) =>
+        (shop.products ?? []).map((product) => ({ shop, product }))
+      )
+      .find((row) => row.product.id === id);
     try {
-      await deleteAdminCatalogProduct(id, { adminEmail: user?.email });
+      try {
+        await deleteAdminCatalogProduct(id, { adminEmail: user?.email });
+      } catch (catalogErr) {
+        // Seller-only rows are not always in the catalog collection.
+        if (!sellerHit) throw catalogErr;
+      }
+      if (sellerHit) {
+        await setProductApproval(
+          sellerHit.shop.uid,
+          sellerHit.product.id,
+          "rejected",
+          "Removed from Admin → Products"
+        );
+      }
       await refreshCatalogProducts();
+      refreshSellers();
     } catch (err) {
       alert(err instanceof Error ? err.message : "Could not delete product.");
     }
@@ -677,6 +697,11 @@ export default function AdminDashboard() {
             pending={pending}
             directoryUsers={[]}
             amazonListedCount={countAmazonAffiliateListings(products)}
+            amazonFullCount={countAmazonImportQuality(products).full}
+            amazonPartialCount={
+              countAmazonImportQuality(products).partial +
+              countAmazonImportQuality(products).fallback
+            }
             amazonListedLoading={productsLoading}
             onNavigate={(t, shopUid, view) => {
               if (t === "sellers") {

@@ -46,6 +46,8 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /Refresh existing Amazon listings/);
     assert.match(form, /fill missing titles/);
     assert.match(form, /listAdminCatalogProducts/);
+    assert.match(form, /catalogAsin\(row\) === parsed\.asin/);
+    assert.match(form, /existing/);
     assert.match(form, /failed \(invalid or could not save\)/);
   });
 

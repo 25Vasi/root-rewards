@@ -151,6 +151,10 @@ type AdminOverviewPanelProps = {
   directoryUsers?: DirectoryUser[];
   /** Amazon affiliate products currently in the admin catalog. */
   amazonListedCount?: number;
+  /** Amazon rows with title, photo, and GBP price. */
+  amazonFullCount?: number;
+  /** Amazon rows missing title, photo, or price. */
+  amazonPartialCount?: number;
   /** True while the catalog is still loading. */
   amazonListedLoading?: boolean;
 };
@@ -316,6 +320,8 @@ export function AdminOverviewPanel({
   pending,
   directoryUsers = [],
   amazonListedCount = 0,
+  amazonFullCount = 0,
+  amazonPartialCount = 0,
   amazonListedLoading = false,
 }: AdminOverviewPanelProps) {
   const { user } = useAuth();
@@ -597,6 +603,12 @@ export function AdminOverviewPanel({
   const amazonListedValue = amazonListedLoading
     ? "…"
     : formatVisitorCount(amazonListedCount);
+  const amazonFullValue = amazonListedLoading
+    ? "…"
+    : formatVisitorCount(amazonFullCount);
+  const amazonPartialValue = amazonListedLoading
+    ? "…"
+    : formatVisitorCount(amazonPartialCount);
   const affiliateEarnings = AMAZON_AFFILIATE_EARNINGS_PLACEHOLDER;
   const knownFixedCosts = sumKnownPlatformCostsGbp();
   const fixedCostsValue =
@@ -1046,12 +1058,17 @@ export function AdminOverviewPanel({
         aria-describedby="admin-overview-visitor-note"
         className="space-y-3"
       >
-        <h3
-          id="admin-overview-analytics"
-          className="font-heading text-lg font-semibold text-primary"
-        >
-          Visitors
-        </h3>
+        <div>
+          <h3
+            id="admin-overview-analytics"
+            className="font-heading text-lg font-semibold text-primary"
+          >
+            Visitors
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Unique browsers on public pages. Today is the current London day.
+          </p>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <StatTile
             icon={BarChart3}
@@ -1060,7 +1077,7 @@ export function AdminOverviewPanel({
             hint={
               visitorState === "error"
                 ? "Could not load"
-                : "Unique browsers · London day"
+                : "Unique browsers today · Europe/London"
             }
           />
           <StatTile
@@ -1068,7 +1085,9 @@ export function AdminOverviewPanel({
             label="Last 7 days visitors"
             value={visitorTileValue(visitorState, visitorStats.last7Days)}
             hint={
-              visitorState === "error" ? "Could not load" : "Includes today"
+              visitorState === "error"
+                ? "Could not load"
+                : "Rolling 7 London days, including today"
             }
           />
         </div>
@@ -1085,18 +1104,35 @@ export function AdminOverviewPanel({
         aria-describedby="admin-overview-amazon-note"
         className="space-y-3"
       >
-        <h3
-          id="admin-overview-amazon"
-          className="font-heading text-lg font-semibold text-primary"
-        >
-          Amazon
-        </h3>
+        <div>
+          <h3
+            id="admin-overview-amazon"
+            className="font-heading text-lg font-semibold text-primary"
+          >
+            Amazon
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Catalog size, listing completeness, and Shop Amazon UK click-throughs.
+          </p>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <StatTile
             icon={Package}
             label="Amazon products listed"
             value={amazonListedValue}
-            hint="Affiliate catalog · Admin → Products"
+            hint="Affiliate rows on Admin → Products"
+          />
+          <StatTile
+            icon={Package}
+            label="Full details"
+            value={amazonFullValue}
+            hint="Title, photo, and GBP price"
+          />
+          <StatTile
+            icon={Package}
+            label="Partial or fallback"
+            value={amazonPartialValue}
+            hint="Missing title, photo, or price"
           />
           <StatTile
             icon={MousePointerClick}
@@ -1105,7 +1141,7 @@ export function AdminOverviewPanel({
             hint={
               amazonState === "error"
                 ? "Could not load"
-                : "Affiliate click-throughs · London day"
+                : "Shop Amazon UK clicks today"
             }
           />
           <StatTile
@@ -1113,7 +1149,9 @@ export function AdminOverviewPanel({
             label="Last 7 days Amazon clicks"
             value={visitorTileValue(amazonState, amazonClicks.last7Days)}
             hint={
-              amazonState === "error" ? "Could not load" : "Includes today"
+              amazonState === "error"
+                ? "Could not load"
+                : "Includes today"
             }
           />
         </div>
