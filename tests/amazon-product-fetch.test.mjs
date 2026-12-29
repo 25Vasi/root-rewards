@@ -193,6 +193,40 @@ describe("Amazon product fetch / parse", () => {
     assert.equal(fetchLib.extractTwisterOfferPrice(html, "B0DXQB6VPW")?.price, 16.99);
   });
 
+  it("accepts a selected ASIN single-option from-price as the current offer", () => {
+    const html = `
+      <span id="productTitle">Bambaw Reusable Bamboo Straws</span>
+      <div id="corePrice_desktop"><div class="a-section a-spacing-small"></div></div>
+      <script type="a-state">{"defaultAsin":"B0DDLFNSS3","dimensionValueState":"SELECTED","slots":[{"displayData":{"olpMessage":"1 option from £6.15","priceWithoutCurrencySymbol":"6.15"}}]}</script>
+    `;
+    assert.equal(fetchLib.extractTwisterOfferPrice(html, "B0DDLFNSS3")?.price, 6.15);
+    const parsed = fetchLib.parseAmazonProductHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B0DDLFNSS3",
+      asin: "B0DDLFNSS3",
+    });
+    assert.equal(parsed.price, 6.15);
+    assert.equal(parsed.currency, "GBP");
+  });
+
+  it("detects a non-UK delivery location that hides the featured offer", () => {
+    assert.equal(
+      fetchLib.amazonHtmlNeedsUkDelivery(
+        `<span id="glow-ingress-line2">United States</span>
+         <script>{"countryCode":"US","zipCode":"20149"}</script>
+         This item cannot be dispatched to your selected delivery location.`
+      ),
+      true
+    );
+    assert.equal(
+      fetchLib.amazonHtmlNeedsUkDelivery(
+        `<span id="glow-ingress-line2">London SW1A 1</span>
+         <script>{"countryCode":"GB","zipCode":"SW1A 1"}</script>
+         <input name="items[0.base][customerVisiblePrice][displayString]" value="£16.99" />`
+      ),
+      false
+    );
+  });
+
   it("rejects markdown.new interstitial titles and 404 pages", () => {
     const interstitial = fetchLib.parseAmazonReaderText(
       "Title: Converted Content\n\nMarkdown Content:\n\n#### Click the button below to continue shopping\n\nContinue shopping\n\nConditions of Use & Sale Privacy Notice",

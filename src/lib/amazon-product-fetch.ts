@@ -5,11 +5,15 @@
  * Uses node:https (not undici fetch) — Amazon often 503s TLS-fingerprinted
  * fetch() from datacenter IPs while https.request still returns product HTML.
  * When Amazon blocks product HTML, fall back to unpaid markdown readers
- * (urltomarkdown, then markdown.new, then jina) and convert non-GBP prices.
+ * (urltomarkdown, then markdown.new, then jina). UK pages keep GBP only.
+ * Datacenter IPs are often treated as a non-UK delivery location, which
+ * empties the featured buybox. When that happens, set a UK postcode and
+ * refetch the selected product page (and the mobile / reader variants).
  * A UK 404 is not treated as a robot block, and reader interstitial titles
  * such as “Converted Content” are discarded. Last resort: CDN image by ASIN
  * plus a clean slug/ISBN title that does not expose the raw ASIN.
- * Featured buybox GBP wins. Twister “from” amounts are ignored.
+ * Featured buybox GBP wins. Multi-option twister “from” amounts are ignored.
+ * A selected ASIN with exactly one option may use that current from-price.
  */
 
 import https from "node:https";
@@ -70,6 +74,16 @@ const AMAZON_HTML_HEADERS: Record<string, string> = {
 const AMAZON_MOBILE_HEADERS: Record<string, string> = {
   ...AMAZON_HTML_HEADERS,
   "User-Agent": MOBILE_UA,
+};
+
+/** Glow location AJAX rejects the heavier document-navigation headers. */
+const AMAZON_AJAX_HEADERS: Record<string, string> = {
+  "User-Agent": BROWSER_UA,
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-GB,en;q=0.9",
+  "Accept-Encoding": "gzip, deflate, br",
+  Cookie: "i18n-prefs=GBP; lc-acbuk=en_GB",
+  Referer: "https://www.amazon.co.uk/",
 };
 
 function sleep(ms: number): Promise<void> {
@@ -366,8 +380,9 @@ function roundGbp(amount: number): number {
 }
 
 /**
- * Twister JSON can list a selected-ASIN offer. A “from £x” / multi-offer
+ * Twister JSON can list a selected-ASIN offer. A multi-option “from £x”
  * amount is not the featured buybox price and must not be saved as one.
+ * A selected ASIN with exactly “1 option from £x” is that product’s current offer.
  */
 export function extractTwisterOfferPrice(
   html: string,
@@ -384,7 +399,13 @@ export function extractTwisterOfferPrice(
   if (!/"dimensionValueState"\s*:\s*"SELECTED"/i.test(block)) return null;
 
   const olp = block.match(/"olpMessage"\s*:\s*"([^"]*)"/i)?.[1] ?? "";
-  if (/\bfrom\b/i.test(olp) || /\boptions?\b/i.test(olp)) return null;
+  const singleOptionFrom = /^\s*1 option from\s*£/i.test(olp);
+  if (
+    !singleOptionFrom &&
+    (/\bfrom\b/i.test(olp) || /\boptions?\b/i.test(olp))
+  ) {
+    return null;
+  }
 
   const raw = block.match(
     /"priceWithoutCurrencySymbol"\s*:\s*"([0-9]+(?:\.[0-9]+)?)"/
@@ -790,17 +811,112 @@ function decodeBody(buf: Buffer, encoding: string | undefined): Buffer {
   return buf;
 }
 
+type AmazonSession = {
+  cookies: string;
+};
+
+function mergeCookieHeader(
+  existing: string,
+  setCookie: string[] | string | undefined
+): string {
+  const map = new Map<string, string>();
+  for (const part of existing.split(";").map((s) => s.trim()).filter(Boolean)) {
+    const i = part.indexOf("=");
+    if (i > 0) map.set(part.slice(0, i), part.slice(i + 1));
+  }
+  const incoming = Array.isArray(setCookie)
+    ? setCookie
+    : setCookie
+      ? [setCookie]
+      : [];
+  for (const cookie of incoming) {
+    const first = cookie.split(";")[0] ?? "";
+    const i = first.indexOf("=");
+    if (i > 0) map.set(first.slice(0, i).trim(), first.slice(i + 1));
+  }
+  return [...map.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+}
+
+function headersWithSession(
+  headers: Record<string, string>,
+  session?: AmazonSession
+): Record<string, string> {
+  if (!session?.cookies) return headers;
+  return { ...headers, Cookie: session.cookies };
+}
+
+function rememberSessionCookies(
+  session: AmazonSession | undefined,
+  setCookie: string[] | string | undefined
+): void {
+  if (!session) return;
+  session.cookies = mergeCookieHeader(session.cookies, setCookie);
+}
+
+/** True when amazon.co.uk HTML is priced for a non-UK delivery location. */
+export function amazonHtmlNeedsUkDelivery(html: string): boolean {
+  if (!html) return false;
+  if (/cannot be dispatched to your selected delivery location/i.test(html)) {
+    return true;
+  }
+  const country = html.match(/"countryCode"\s*:\s*"([A-Z]{2})"/)?.[1];
+  if (country && country !== "GB") return true;
+  const deliverTo = html
+    .match(/id=["']glow-ingress-line2["'][^>]*>\s*([^<]+)/i)?.[1]
+    ?.replace(/\s+/g, " ")
+    .trim();
+  if (
+    deliverTo &&
+    !/united kingdom|england|scotland|wales|northern ireland|\buk\b|london/i.test(
+      deliverTo
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function extractGlowToken(html: string): string | null {
+  return (
+    html.match(/id=["']glowValidationToken["'][^>]*value=["']([^"']+)["']/i)?.[1] ||
+    html.match(
+      /name=["']glow-validation-token["'][^>]*value=["']([^"']+)["']/i
+    )?.[1] ||
+    html.match(/CSRF_TOKEN\s*:\s*"([^"]+)"/)?.[1] ||
+    html.match(
+      /<meta[^>]+name=["']anti-csrftoken-a2z["'][^>]+content=["']([^"']+)["']/i
+    )?.[1] ||
+    null
+  );
+}
+
+function extractModalCsrfToken(html: string): string | null {
+  return (
+    html.match(/CSRF_TOKEN\s*:\s*"([^"]+)"/)?.[1] ||
+    html.match(/anti-csrftoken-a2z['"]\s*[:=]\s*['"]([^'"]+)/)?.[1] ||
+    extractGlowToken(html)
+  );
+}
+
 function httpsGet(
   url: string,
   opts?: {
     headers?: Record<string, string>;
     timeoutMs?: number;
     redirectLeft?: number;
+    session?: AmazonSession;
+    method?: "GET" | "POST";
+    body?: string;
   }
 ): Promise<{ status: number; body: string; finalUrl: string }> {
-  const headers = opts?.headers ?? AMAZON_HTML_HEADERS;
+  const headers = headersWithSession(
+    opts?.headers ?? AMAZON_HTML_HEADERS,
+    opts?.session
+  );
   const timeoutMs = opts?.timeoutMs ?? FETCH_TIMEOUT_MS;
   const redirectLeft = opts?.redirectLeft ?? 4;
+  const method = opts?.method ?? "GET";
+  const body = opts?.body;
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -811,19 +927,25 @@ function httpsGet(
         hostname: u.hostname,
         port: u.port || 443,
         path: `${u.pathname}${u.search}`,
-        method: "GET",
-        headers,
+        method,
+        headers:
+          body != null
+            ? { ...headers, "Content-Length": String(Buffer.byteLength(body)) }
+            : headers,
       },
       (res) => {
+        rememberSessionCookies(opts?.session, res.headers["set-cookie"]);
         const status = res.statusCode ?? 0;
         const loc = res.headers.location;
         if (status >= 300 && status < 400 && loc && redirectLeft > 0) {
           res.resume();
           const next = new URL(loc, url).toString();
-          httpsGet(next, { headers, timeoutMs, redirectLeft: redirectLeft - 1 }).then(
-            resolve,
-            reject
-          );
+          httpsGet(next, {
+            headers,
+            timeoutMs,
+            redirectLeft: redirectLeft - 1,
+            session: opts?.session,
+          }).then(resolve, reject);
           return;
         }
 
@@ -855,8 +977,79 @@ function httpsGet(
       settled = true;
       reject(err);
     });
+    if (body != null) req.write(body);
     req.end();
   });
+}
+
+async function setUkDeliveryLocation(
+  html: string,
+  session: AmazonSession,
+  timeoutMs: number,
+  referer = "https://www.amazon.co.uk/"
+): Promise<boolean> {
+  const glowToken = extractGlowToken(html);
+  const postChange = async (token: string | null): Promise<boolean> => {
+    if (!token) return false;
+    try {
+      const res = await httpsGet(
+        "https://www.amazon.co.uk/portal-migration/hz/glow/address-change?actionSource=glow",
+        {
+          method: "POST",
+          timeoutMs,
+          session,
+          body: JSON.stringify({
+            locationType: "LOCATION_INPUT",
+            zipCode: "SW1A 1AA",
+            deviceType: "web",
+            storeContext: "generic",
+            pageType: "Detail",
+            actionSource: "glow",
+          }),
+          headers: {
+            ...AMAZON_AJAX_HEADERS,
+            Accept: "application/json, text/javascript, */*; q=0.01",
+            "Content-Type": "application/json",
+            "anti-csrftoken-a2z": token,
+            Origin: "https://www.amazon.co.uk",
+            Referer: referer,
+            "X-Requested-With": "XMLHttpRequest",
+          },
+        }
+      );
+      return (
+        res.status >= 200 &&
+        res.status < 300 &&
+        /"countryCode"\s*:\s*"GB"/i.test(res.body) &&
+        /"isAddressUpdated"\s*:\s*1/.test(res.body)
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  try {
+    const modal = await httpsGet(
+      "https://www.amazon.co.uk/portal-migration/hz/glow/get-rendered-address-selections?deviceType=desktop&pageType=Detail&storeContext=generic&actionSource=desktop-modal",
+      {
+        timeoutMs,
+        session,
+        headers: {
+          ...AMAZON_AJAX_HEADERS,
+          Accept: "text/html,*/*",
+          Referer: referer,
+          ...(glowToken ? { "anti-csrftoken-a2z": glowToken } : {}),
+        },
+      }
+    );
+    if (await postChange(extractModalCsrfToken(modal.body) || glowToken)) {
+      return true;
+    }
+  } catch {
+    // Fall through to a direct glow-token POST.
+  }
+
+  return postChange(glowToken);
 }
 
 type AmazonHtmlResult = {
@@ -867,10 +1060,11 @@ type AmazonHtmlResult = {
 async function fetchAmazonHtml(
   url: string,
   headers: Record<string, string> = AMAZON_HTML_HEADERS,
-  timeoutMs = FETCH_TIMEOUT_MS
+  timeoutMs = FETCH_TIMEOUT_MS,
+  session?: AmazonSession
 ): Promise<AmazonHtmlResult> {
   try {
-    const res = await httpsGet(url, { headers, timeoutMs });
+    const res = await httpsGet(url, { headers, timeoutMs, session });
     if (res.status === 404 || looksLikeNotFoundHtml(res.body || "")) {
       return { html: null, notFound: true };
     }
@@ -1099,6 +1293,10 @@ export async function fetchAmazonProductDetails(input: {
   const slugTitle = !isBareAmazonAsin(raw)
     ? titleFromAmazonProductUrl(raw, asin)
     : null;
+  const session: AmazonSession = {
+    cookies: AMAZON_HTML_HEADERS.Cookie || "i18n-prefs=GBP; lc-acbuk=en_GB",
+  };
+  let ukLocationReady = false;
 
   const htmlUrls = asin
     ? [
@@ -1106,6 +1304,18 @@ export async function fetchAmazonProductDetails(input: {
         ...(sourceUrl.includes("amazon.co.uk") ? [] : [sourceUrl]),
       ]
     : [sourceUrl];
+
+  const parseHtml = (html: string, url: string) =>
+    parseAmazonProductHtml(html, { sourceUrl: url, asin });
+
+  const mergeParsed = (
+    parsed: AmazonProductDetails,
+    preferIncomingPrice: boolean
+  ) => {
+    best = preferIncomingPrice
+      ? mergeDetails(parsed, best)
+      : mergeDetails(best, parsed);
+  };
 
   let htmlBlocks = 0;
   let notFoundHits = 0;
@@ -1116,14 +1326,16 @@ export async function fetchAmazonProductDetails(input: {
     let fetched = await fetchAmazonHtml(
       url,
       AMAZON_HTML_HEADERS,
-      Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt)))
+      Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+      session
     );
     if (!fetched.html && !fetched.notFound && budgetLeft(startedAt) >= 4_000) {
       await sleep(RETRY_DELAY_MS);
       fetched = await fetchAmazonHtml(
         url,
         AMAZON_MOBILE_HEADERS,
-        Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt)))
+        Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+        session
       );
     }
     if (!fetched.html && !fetched.notFound && budgetLeft(startedAt) >= 4_000) {
@@ -1131,7 +1343,8 @@ export async function fetchAmazonProductDetails(input: {
       fetched = await fetchAmazonHtml(
         url,
         AMAZON_HTML_HEADERS,
-        Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt)))
+        Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+        session
       );
     }
     if (fetched.notFound) {
@@ -1145,11 +1358,45 @@ export async function fetchAmazonProductDetails(input: {
       if (htmlBlocks >= 2) break;
       continue;
     }
-    best = mergeDetails(
-      best,
-      parseAmazonProductHtml(fetched.html, { sourceUrl: url, asin })
-    );
-    if (hasFullDetails(best)) break;
+
+    let html = fetched.html;
+    const parsed = parseHtml(html, url);
+    mergeParsed(parsed, false);
+    const ukUrl = /amazon\.co\.uk/i.test(url);
+    const needsUkOffer =
+      ukUrl &&
+      (amazonHtmlNeedsUkDelivery(html) || parsed.price == null);
+
+    if (needsUkOffer && budgetLeft(startedAt) >= 6_000) {
+      if (!ukLocationReady) {
+        ukLocationReady = await setUkDeliveryLocation(
+          html,
+          session,
+          Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+          url
+        );
+      }
+      if (ukLocationReady && budgetLeft(startedAt) >= 4_000) {
+        await sleep(RETRY_DELAY_MS);
+        const relocated = await fetchAmazonHtml(
+          url,
+          AMAZON_HTML_HEADERS,
+          Math.min(FETCH_TIMEOUT_MS, Math.max(2_500, budgetLeft(startedAt))),
+          session
+        );
+        if (relocated.html) {
+          html = relocated.html;
+          const relocatedParsed = parseHtml(html, url);
+          mergeParsed(
+            relocatedParsed,
+            relocatedParsed.price != null &&
+              !amazonHtmlNeedsUkDelivery(html)
+          );
+        }
+      }
+    }
+
+    if (hasFullDetails(best) && !amazonHtmlNeedsUkDelivery(html)) break;
   }
 
   const ukNotFound = notFoundHits > 0 && !best.detailsFetched && !best.title;
@@ -1160,7 +1407,10 @@ export async function fetchAmazonProductDetails(input: {
     !hasFullDetails(best) &&
     budgetLeft(startedAt) >= 6_000
   ) {
-    const readerTargets = [`https://www.amazon.co.uk/dp/${asin}`];
+    const readerTargets = [
+      `https://www.amazon.co.uk/dp/${asin}`,
+      `https://www.amazon.co.uk/gp/aw/d/${asin}`,
+    ];
     for (const url of readerTargets) {
       if (budgetLeft(startedAt) < 6_000) break;
       await sleep(RETRY_DELAY_MS);
