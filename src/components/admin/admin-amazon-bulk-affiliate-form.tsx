@@ -258,6 +258,8 @@ export function AdminAmazonBulkAffiliateForm({
     let full = 0;
     let partial = 0;
     let fallback = 0;
+    let priced = 0;
+    let priceFallback = 0;
 
     setSaving(true);
     try {
@@ -299,6 +301,8 @@ export function AdminAmazonBulkAffiliateForm({
             ...catalog.filter((row) => row.id !== saved.product.id),
           ];
           added += 1;
+          if (amazonHasListedPrice(saved.product.price)) priced += 1;
+          else priceFallback += 1;
           if (saved.quality === "full") full += 1;
           else if (saved.quality === "partial") partial += 1;
           else fallback += 1;
@@ -314,7 +318,14 @@ export function AdminAmazonBulkAffiliateForm({
       setFailures(nextFailures);
       if (added > 0) {
         setSuccessMessage(
-          formatAmazonBulkSuccessMessage({ added, full, partial, fallback })
+          formatAmazonBulkSuccessMessage({
+            added,
+            full,
+            partial,
+            fallback,
+            priced,
+            priceFallback,
+          })
         );
         setLines("");
       }
@@ -336,6 +347,8 @@ export function AdminAmazonBulkAffiliateForm({
     let full = 0;
     let partial = 0;
     let fallback = 0;
+    let priced = 0;
+    let priceFallback = 0;
 
     try {
       const catalog = await listAdminCatalogProducts();
@@ -371,6 +384,8 @@ export function AdminAmazonBulkAffiliateForm({
           });
           await onSaved(saved.product);
           added += 1;
+          if (amazonHasListedPrice(saved.product.price)) priced += 1;
+          else priceFallback += 1;
           if (saved.quality === "full") full += 1;
           else if (saved.quality === "partial") partial += 1;
           else fallback += 1;
@@ -386,7 +401,7 @@ export function AdminAmazonBulkAffiliateForm({
       setFailures(nextFailures);
       if (added > 0) {
         setSuccessMessage(
-          `Refreshed ${added} Amazon listing${added === 1 ? "" : "s"} (${full} with full details: title, image, and price; ${partial} partial; ${fallback} ASIN fallback).`
+          `Refreshed ${added} Amazon listing${added === 1 ? "" : "s"} (${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon; ${full} with full details: title, image, and price; ${partial} partial; ${fallback} ASIN fallback).`
         );
       }
     } catch (err) {

@@ -140,7 +140,7 @@ describe("Amazon catalog display polish", () => {
         partial: 1,
         fallback: 0,
       }),
-      /2 with full details: title, image, and price; 1 partial; 0 ASIN fallback/
+      /2 with a real GBP price; 1 fell back to See price on Amazon; 2 with full details: title, image, and price; 1 partial; 0 ASIN fallback/
     );
   });
 

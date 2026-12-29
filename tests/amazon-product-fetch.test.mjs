@@ -247,6 +247,54 @@ describe("Amazon product fetch / parse", () => {
     assert.equal(missing.imageUrl, null);
   });
 
+  it("prefers the one-time buybox over Subscribe and Save or another seller", () => {
+    const html = `
+      <span id="productTitle">EcoGlow makeup gift set</span>
+      <span class="apex-pricetopay-accessibility-label"> £8.49 with 15 percent savings </span>
+      <span class="a-price apex-pricetopay-value"><span class="a-offscreen">£8.99</span></span>
+      <span class="apex-basisprice-offscreen-label">One-Time Price: £9.99</span>
+      <input type="hidden" name="items[0.base][customerVisiblePrice][amount]" value="9.99" />
+      <input type="hidden" name="items[0.base][customerVisiblePrice][currencyCode]" value="GBP" />
+      <input type="hidden" name="items[0.base][customerVisiblePrice][displayString]" value="£9.99" />
+      <input type="hidden" name="items[0.base][asin]" value="B094WWSFXG">
+    `;
+    const parsed = fetchLib.parseAmazonProductHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/dp/B094WWSFXG",
+      asin: "B094WWSFXG",
+    });
+    assert.equal(parsed.price, 9.99);
+    assert.equal(parsed.currency, "GBP");
+  });
+
+  it("reads a GBP offer from JSON-LD when the buybox widgets are empty", () => {
+    const html = `
+      <span id="productTitle">Humble toothbrush</span>
+      <script type="application/ld+json">{"@type":"Product","name":"Humble","offers":{"@type":"Offer","price":"1.89","priceCurrency":"GBP","availability":"https://schema.org/InStock"}}</script>
+    `;
+    const parsed = fetchLib.extractPrice(html, "B08GMBM71Q");
+    assert.equal(parsed.price, 1.89);
+    assert.equal(parsed.currency, "GBP");
+  });
+
+  it("reads the matching ASIN card from a UK search page", () => {
+    const html = `
+      <div data-asin="B0OTHERASIN"><h2><span>Other product</span></h2><span class="a-offscreen">£4.00</span></div>
+      <div data-asin="B094WWSFXG">
+        <h2><a><span>EcoGlow makeup gift set</span></a></h2>
+        <img src="https://m.media-amazon.com/images/I/61Z7qqayfTL._AC_UL320_.jpg" />
+        <span class="a-offscreen">£9.99</span>
+      </div>
+    `;
+    const parsed = fetchLib.parseAmazonSearchHtml(html, {
+      sourceUrl: "https://www.amazon.co.uk/s?k=B094WWSFXG",
+      asin: "B094WWSFXG",
+    });
+    assert.equal(parsed.detailsFetched, true);
+    assert.match(parsed.title, /EcoGlow/i);
+    assert.equal(parsed.price, 9.99);
+    assert.match(parsed.imageUrl, /61Z7qqayfTL/);
+  });
+
   it("skips unsized Amazon ad strips and keeps the product photo", () => {
     const html = `
       <span id="productTitle">Harbour Housewares Glass Containers</span>
