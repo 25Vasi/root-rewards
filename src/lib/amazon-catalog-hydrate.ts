@@ -5,6 +5,7 @@ import {
   amazonListingNeedsHydration,
   isRealAmazonProductImage,
   mergeHydratedAmazonDetails,
+  polishAmazonCatalogProduct,
 } from "@/lib/amazon-catalog-display";
 import type { Product } from "@/types";
 
@@ -32,7 +33,9 @@ async function fetchHydration(asin: string): Promise<HydratePayload | null> {
 export async function hydrateAmazonMarketplaceProducts(
   products: Product[]
 ): Promise<Product[]> {
-  const next = products.map((product) => ({ ...product }));
+  const next = products.map((product) =>
+    polishAmazonCatalogProduct({ ...product })
+  );
   const jobs = next
     .map((product, index) => ({ product, index }))
     .filter(({ product }) => amazonListingNeedsHydration(product));
@@ -66,5 +69,5 @@ export async function hydrateAmazonMarketplaceProducts(
   await Promise.all(
     Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker())
   );
-  return next;
+  return next.map((product) => polishAmazonCatalogProduct(product));
 }

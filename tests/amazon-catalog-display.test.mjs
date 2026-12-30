@@ -22,7 +22,7 @@ describe("Amazon catalog display polish", () => {
         amazonAffiliateUrl:
           "https://www.amazon.co.uk/dp/B08GMBM71Q?tag=forestbuddies-21",
       }),
-      "Amazon UK product"
+      "Amazon UK listing"
     );
   });
 
@@ -91,7 +91,7 @@ describe("Amazon catalog display polish", () => {
         commerceType: "affiliate",
       },
       {
-        name: "Amazon UK product",
+        name: "Amazon UK listing",
         imageUrl: "/eco-cards.svg",
         price: 0,
         commerceType: "affiliate",
@@ -127,7 +127,7 @@ describe("Amazon catalog display polish", () => {
     );
     assert.equal(
       display.amazonImportQuality({
-        title: "Amazon UK product",
+        title: "Amazon UK listing",
         imageUrl: "/eco-cards.svg",
         price: 0,
       }),
@@ -140,7 +140,18 @@ describe("Amazon catalog display polish", () => {
         partial: 1,
         fallback: 0,
       }),
-      /2 with a real GBP price; 1 fell back to See price on Amazon; 2 with full details: title, image, and price; 1 partial; 0 ASIN fallback/
+      /2 with full details \(title, image, and price\); 1 partial; 0 fallback\. 2 with a real GBP price; 1 fell back to See price on Amazon/
+    );
+    assert.match(
+      display.formatAmazonRefreshSuccessMessage({
+        refreshed: 2,
+        full: 1,
+        partial: 1,
+        fallback: 0,
+        priced: 1,
+        priceFallback: 1,
+      }),
+      /Refreshed 2 Amazon listings\. 1 with full details \(title, image, and price\); 1 partial; 0 fallback/
     );
   });
 
@@ -155,10 +166,22 @@ describe("Amazon catalog display polish", () => {
         "https://www.amazon.co.uk/dp/B08GMBM71Q?tag=forestbuddies-21",
       amazonAsin: "B08GMBM71Q",
     });
-    assert.equal(polished.name, "Amazon UK product");
+    assert.equal(polished.name, "Amazon UK listing");
     assert.match(polished.description, /Sold on Amazon UK/);
-    assert.match(polished.imageUrl, /B08GMBM71Q/);
+    assert.equal(polished.imageUrl, "/eco-cards.svg");
     assert.doesNotMatch(polished.name, /B08GMBM71Q/);
+  });
+
+  it("uses a URL slug instead of a generic Amazon title", () => {
+    assert.match(
+      display.amazonDisplayTitle({
+        name: "Amazon UK product",
+        asin: "B07XPF4Q2Q",
+        amazonAffiliateUrl:
+          "https://www.amazon.co.uk/Bamboo-Cutlery-Reusable-Cleaner-Product/dp/B07XPF4Q2Q?tag=forestbuddies-21",
+      }),
+      /Bamboo Cutlery Reusable Cleaner Product/i
+    );
   });
 
   it("strips Amazon delivery boilerplate from scraped descriptions", () => {
@@ -174,6 +197,13 @@ describe("Amazon catalog display polish", () => {
         "Expertly designed plant-based toothbrush with BPA-free nylon bristles."
       ),
       /plant-based toothbrush/i
+    );
+    assert.equal(
+      display.amazonDisplayDescription(
+        "QiEco Eco-Friendly Reusable Travel Metal Stainless Steel Drinking Straw Set: Sustainable Set Includes 2 Straws : Amazon.co.uk: Home & Kitchen",
+        "Eco-Friendly Reusable Travel Metal Stainless Steel Drinking Straw Set: Sustainable Set Includes 2 Straws + Cleaning Brush + Bamboo Travel Case/UK Company/Trees Planted"
+      ),
+      "Sold on Amazon UK. Open the listing for the current price and delivery options."
     );
   });
 
@@ -200,7 +230,7 @@ describe("Amazon catalog display polish", () => {
         "https://www.amazon.co.uk/dp/B00006JSUA?tag=forestbuddies-21",
       amazonAsin: "B00006JSUA",
     });
-    assert.match(polished.imageUrl, /11I3kw9F0KL/);
+    assert.equal(polished.imageUrl, "/eco-cards.svg");
     assert.equal(display.isRealAmazonProductImage(polished.imageUrl), false);
     assert.equal(
       display.amazonListingNeedsHydration({

@@ -18,7 +18,6 @@ import {
   type AdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
 import {
-  amazonCdnImageUrl,
   extractAsinFromAmazonUrl,
   parseAmazonBulkLine,
   splitAmazonBulkLines,
@@ -29,6 +28,7 @@ import {
   amazonHasListedPrice,
   amazonImportQuality,
   formatAmazonBulkSuccessMessage,
+  formatAmazonRefreshSuccessMessage,
   isAmazonPlaceholderTitle,
   isRealAmazonProductImage,
 } from "@/lib/amazon-catalog-display";
@@ -58,7 +58,7 @@ function usefulFetchedTitle(title: string | null | undefined): boolean {
   return Boolean(
     t &&
       !/^Amazon product [A-Z0-9]{8,10}$/i.test(t) &&
-      !/^amazon uk product$/i.test(t) &&
+      !/^amazon uk (?:product|listing)$/i.test(t) &&
       !isAmazonPlaceholderTitle(t)
   );
 }
@@ -192,10 +192,7 @@ export function AdminAmazonBulkAffiliateForm({
       ? fetchedImage
       : isRealAmazonProductImage(opts.existing?.imageUrl)
         ? opts.existing!.imageUrl
-        : fetchedImage && /^https?:\/\//i.test(fetchedImage)
-          ? fetchedImage
-          : (opts.parsed.asin ? amazonCdnImageUrl(opts.parsed.asin) : null) ||
-            "/eco-cards.svg";
+        : "/eco-cards.svg";
 
     const description = amazonDisplayDescription(
       opts.fetched.description?.trim()
@@ -401,7 +398,14 @@ export function AdminAmazonBulkAffiliateForm({
       setFailures(nextFailures);
       if (added > 0) {
         setSuccessMessage(
-          `Refreshed ${added} Amazon listing${added === 1 ? "" : "s"} (${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon; ${full} with full details: title, image, and price; ${partial} partial; ${fallback} ASIN fallback).`
+          formatAmazonRefreshSuccessMessage({
+            refreshed: added,
+            full,
+            partial,
+            fallback,
+            priced,
+            priceFallback,
+          })
         );
       }
     } catch (err) {
@@ -427,8 +431,8 @@ export function AdminAmazonBulkAffiliateForm({
         <CardDescription>
           Paste Amazon product URLs or ASINs, one per line. Choose one category
           for the whole batch. We fetch the UK title, product photo, and GBP
-          price when Amazon allows; otherwise the ASIN fallback is saved so the
-          affiliate link still works. Re-importing an ASIN updates the existing
+          price when Amazon allows; otherwise a finished fallback listing is
+          saved so the affiliate link still works. Re-importing an ASIN updates the existing
           listing. Use Refresh existing Amazon listings to fill missing titles,
           photos, and prices on products already on the marketplace.
         </CardDescription>

@@ -33,13 +33,22 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /parseAmazonBulkLine/);
     assert.match(form, /\/api\/admin\/amazon-product/);
     assert.match(form, /x-admin-email/);
-    assert.match(form, /full details/);
-    assert.match(form, /ASIN fallback/);
-    assert.match(form, /real GBP price/);
-    assert.match(form, /fell back to See price on Amazon|priceFallback/);
+    assert.match(form, /formatAmazonBulkSuccessMessage/);
+    assert.match(form, /fallback/);
+    const display = readFileSync(
+      join(root, "src/lib/amazon-catalog-display.ts"),
+      "utf8"
+    );
+    assert.match(display, /full details/);
+    assert.match(display, /partial/);
+    assert.match(display, /fallback/);
+    assert.match(display, /real GBP price/);
+    assert.match(display, /fell back to See price on Amazon/);
+    assert.match(form, /priceFallback/);
     assert.match(form, /fetched\.price|opts\.fetched\.price/);
-    assert.match(form, /amazonCdnImageUrl/);
+    assert.match(form, /\/eco-cards\.svg/);
     assert.match(form, /amazonDisplayTitle/);
+    assert.match(form, /formatAmazonRefreshSuccessMessage/);
     assert.match(form, /See price on Amazon|amazonHasListedPrice/);
     assert.match(form, /fetchProductDetailsWithRetry/);
     assert.match(form, /formatAmazonBulkSuccessMessage/);
@@ -69,7 +78,7 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.equal(result.asin, "B08N5WRWNW");
     assert.match(result.affiliateUrl, /\/dp\/B08N5WRWNW/);
     assert.match(result.affiliateUrl, /tag=forestbuddies-/);
-    assert.equal(result.name, "Amazon UK product");
+    assert.equal(result.name, "Amazon UK listing");
     assert.doesNotMatch(result.name, /B08N5WRWNW/);
   });
 

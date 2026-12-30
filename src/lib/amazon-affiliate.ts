@@ -220,8 +220,11 @@ export function amazonCdnImageUrl(asin: string): string {
   return `https://m.media-amazon.com/images/P/${clean}.01._SCLZZZZZZZ_SX500_.jpg`;
 }
 
-/** Human fallback when Amazon HTML/title cannot be read. Never includes the ASIN. */
-export const AMAZON_FALLBACK_DISPLAY_NAME = "Amazon UK product";
+/**
+ * Human fallback when Amazon HTML/title cannot be read and the URL has no
+ * readable product slug. Never includes the ASIN.
+ */
+export const AMAZON_FALLBACK_DISPLAY_NAME = "Amazon UK listing";
 
 /**
  * Best-effort title from an Amazon product URL slug, else a clean fallback
