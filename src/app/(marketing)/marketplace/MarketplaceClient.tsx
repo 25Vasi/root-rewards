@@ -69,6 +69,13 @@ import {
   passesMarketplaceEcoFilter,
 } from "@/lib/marketplace-search";
 import { findCatalogProductById } from "@/lib/marketplace-catalog";
+import {
+  MARKETPLACE_BATCH_SIZE,
+  clampMarketplaceVisibleCount,
+  marketplaceListingQueryKey,
+  marketplaceListingsRemaining,
+  nextMarketplaceVisibleCount,
+} from "@/lib/marketplace-pagination";
 import { buildProductLiveListingUrl } from "@/lib/product-live-url";
 import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
 import {
@@ -534,6 +541,49 @@ function MarketplaceClientInner({
     providerFilter,
   ]);
 
+  const listingQueryKey = marketplaceListingQueryKey({
+    section,
+    search: debouncedSearchTerm,
+    category: selectedCategory,
+    minPrice,
+    maxPrice,
+    minEcoScore,
+    bestDealsOnly,
+    providerFilter,
+  });
+  const [listingBatch, setListingBatch] = useState({
+    queryKey: listingQueryKey,
+    visible: MARKETPLACE_BATCH_SIZE,
+  });
+  // Filter, search, section, and sort changes start a new first batch.
+  if (listingBatch.queryKey !== listingQueryKey) {
+    setListingBatch({
+      queryKey: listingQueryKey,
+      visible: MARKETPLACE_BATCH_SIZE,
+    });
+  }
+  const visibleListingCount = clampMarketplaceVisibleCount(
+    listingBatch.queryKey === listingQueryKey
+      ? listingBatch.visible
+      : MARKETPLACE_BATCH_SIZE,
+    filteredListings.length
+  );
+  const visibleListings = filteredListings.slice(0, visibleListingCount);
+  const remainingListings = marketplaceListingsRemaining(
+    visibleListingCount,
+    filteredListings.length
+  );
+
+  const loadMoreListings = () => {
+    setListingBatch({
+      queryKey: listingQueryKey,
+      visible: nextMarketplaceVisibleCount(
+        visibleListingCount,
+        filteredListings.length
+      ),
+    });
+  };
+
   const shownProductCount = filteredListings.filter(
     (p) => !isServiceListing(p) && !isRentalListing(p)
   ).length;
@@ -838,40 +888,36 @@ function MarketplaceClientInner({
             maxPriceLabel={t("marketplace.filter.maxprice")}
           />
 
-          <div className="mb-4 flex items-center justify-between text-sm text-muted-foreground">
-            <div key={`results-${section}`}>{resultsLabel}</div>
-            <div className="hidden md:block">{t("marketplace.sort")}</div>
-          </div>
+          <ListingResultsBar
+            resultsLabel={resultsLabel}
+            sortLabel={t("marketplace.sort")}
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
+          />
 
-          {filteredListings.length === 0 ? (
-            <ListingGrid
-              items={[]}
-              emptyLabel={
-                catalogLoading
-                  ? "Loading listings…"
-                  : t("marketplace.empty")
-              }
-              clearLabel={t("marketplace.clear")}
-              onClear={clearFilters}
-              justAddedId={justAddedId}
-              cart={cart}
-              t={t}
-              onDetail={openListingDetail}
-              onAdd={handleAddToCart}
-            />
-          ) : (
-            <ListingGrid
-              items={filteredListings}
-              emptyLabel={t("marketplace.empty")}
-              clearLabel={t("marketplace.clear")}
-              onClear={clearFilters}
-              justAddedId={justAddedId}
-              cart={cart}
-              t={t}
-              onDetail={openListingDetail}
-              onAdd={handleAddToCart}
-            />
-          )}
+          <ListingGrid
+            items={visibleListings}
+            emptyLabel={
+              catalogLoading ? "Loading listings…" : t("marketplace.empty")
+            }
+            clearLabel={t("marketplace.clear")}
+            onClear={clearFilters}
+            justAddedId={justAddedId}
+            cart={cart}
+            t={t}
+            onDetail={openListingDetail}
+            onAdd={handleAddToCart}
+          />
+          <ListingPager
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
+          />
         </>
       )}
 
@@ -914,19 +960,20 @@ function MarketplaceClientInner({
             maxPriceLabel={t("marketplace.filter.maxprice")}
           />
 
-          <div className="mb-4 flex items-center justify-between text-sm text-muted-foreground">
-            <div key={`results-${section}-${shownProductCount}`}>
-              {resultsLabel}
-            </div>
-            <div className="hidden md:block">{t("marketplace.sort")}</div>
-          </div>
+          <ListingResultsBar
+            resultsLabel={resultsLabel}
+            sortLabel={t("marketplace.sort")}
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
+          />
 
           <ListingGrid
-            items={filteredListings}
+            items={visibleListings}
             emptyLabel={
-              catalogLoading
-                ? "Loading products…"
-                : t("marketplace.empty")
+              catalogLoading ? "Loading products…" : t("marketplace.empty")
             }
             clearLabel={t("marketplace.clear")}
             onClear={clearFilters}
@@ -935,6 +982,13 @@ function MarketplaceClientInner({
             t={t}
             onDetail={openListingDetail}
             onAdd={handleAddToCart}
+          />
+          <ListingPager
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
           />
         </>
       )}
@@ -980,15 +1034,18 @@ function MarketplaceClientInner({
             maxPriceLabel={t("marketplace.filter.maxprice")}
           />
 
-          <div className="mb-4 flex items-center justify-between text-sm text-muted-foreground">
-            <div key={`results-${section}-${shownServiceCount}`}>
-              {resultsLabel}
-            </div>
-            <div className="hidden md:block">Sorted by eco score</div>
-          </div>
+          <ListingResultsBar
+            resultsLabel={resultsLabel}
+            sortLabel="Sorted by eco score"
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
+          />
 
           <ListingGrid
-            items={filteredListings}
+            items={visibleListings}
             emptyLabel={
               catalogLoading
                 ? "Loading services…"
@@ -1001,6 +1058,13 @@ function MarketplaceClientInner({
             t={t}
             onDetail={openListingDetail}
             onAdd={handleAddToCart}
+          />
+          <ListingPager
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
           />
         </>
       )}
@@ -1042,9 +1106,16 @@ function MarketplaceClientInner({
             minPriceLabel={t("marketplace.filter.minprice")}
             maxPriceLabel={t("marketplace.filter.maxprice")}
           />
-          <div className="mb-4 text-sm text-muted-foreground">{resultsLabel}</div>
+          <ListingResultsBar
+            resultsLabel={resultsLabel}
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
+          />
           <ListingGrid
-            items={filteredListings}
+            items={visibleListings}
             emptyLabel={
               catalogLoading
                 ? "Loading rentals…"
@@ -1057,6 +1128,13 @@ function MarketplaceClientInner({
             t={t}
             onDetail={openListingDetail}
             onAdd={handleAddToCart}
+          />
+          <ListingPager
+            shown={visibleListingCount}
+            total={filteredListings.length}
+            remaining={remainingListings}
+            onLoadMore={loadMoreListings}
+            t={t}
           />
         </>
       )}
@@ -1369,6 +1447,99 @@ function ListingFilters({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function batchLabel(
+  t: (key: string) => string,
+  shown: number,
+  total: number
+): string {
+  if (total <= 0) return "";
+  if (shown >= total) {
+    return t("marketplace.allshown").replace("{total}", String(total));
+  }
+  return t("marketplace.showingbatch")
+    .replace("{shown}", String(shown))
+    .replace("{total}", String(total));
+}
+
+function ListingResultsBar({
+  resultsLabel,
+  sortLabel,
+  shown,
+  total,
+  remaining,
+  onLoadMore,
+  t,
+}: {
+  resultsLabel: string;
+  sortLabel?: string;
+  shown: number;
+  total: number;
+  remaining: number;
+  onLoadMore: () => void;
+  t: (key: string) => string;
+}) {
+  return (
+    <div className="mb-4 flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <div>{resultsLabel}</div>
+        {total > MARKETPLACE_BATCH_SIZE && (
+          <p className="mt-0.5 tabular-nums">{batchLabel(t, shown, total)}</p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+        {sortLabel ? (
+          <div className="hidden md:block">{sortLabel}</div>
+        ) : null}
+        {remaining > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onLoadMore}
+            className="min-h-12 w-full px-4 text-sm sm:hidden"
+          >
+            {t("marketplace.loadmore")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ListingPager({
+  shown,
+  total,
+  remaining,
+  onLoadMore,
+  t,
+}: {
+  shown: number;
+  total: number;
+  remaining: number;
+  onLoadMore: () => void;
+  t: (key: string) => string;
+}) {
+  if (total <= MARKETPLACE_BATCH_SIZE) return null;
+  return (
+    <div className="mt-6 flex flex-col items-center gap-3 rounded-2xl border border-border bg-card px-4 py-4 text-center sm:mt-8 sm:px-6">
+      <p className="text-sm text-muted-foreground tabular-nums" aria-live="polite">
+        {batchLabel(t, shown, total)}
+      </p>
+      {remaining > 0 ? (
+        <Button
+          type="button"
+          onClick={onLoadMore}
+          className="min-h-12 w-full max-w-sm px-6 text-base sm:w-auto"
+        >
+          {t("marketplace.loadmore")}
+          <span className="ml-1 tabular-nums opacity-80">
+            ({remaining})
+          </span>
+        </Button>
+      ) : null}
     </div>
   );
 }

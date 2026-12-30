@@ -1,0 +1,122 @@
+/**
+ * Marketplace shopper lists show 12 listings, then Load more.
+ * Run: npx mocha tests/marketplace-pagination.test.mjs --timeout 10000
+ */
+
+import assert from "node:assert/strict";
+import esbuild from "esbuild";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+function read(rel) {
+  return readFileSync(join(root, rel), "utf8");
+}
+
+describe("marketplace batch helpers", () => {
+  let page;
+
+  before(async () => {
+    const outfile = join(
+      mkdtempSync(join(tmpdir(), "marketplace-page-")),
+      "pagination.mjs"
+    );
+    await esbuild.build({
+      entryPoints: [join(root, "src/lib/marketplace-pagination.ts")],
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      outfile,
+    });
+    page = await import(pathToFileURL(outfile).href);
+  });
+
+  it("loads 12 listings per batch", () => {
+    assert.equal(page.MARKETPLACE_BATCH_SIZE, 12);
+    assert.equal(page.clampMarketplaceVisibleCount(12, 75), 12);
+    assert.equal(page.nextMarketplaceVisibleCount(12, 75), 24);
+    assert.equal(page.nextMarketplaceVisibleCount(72, 75), 75);
+    assert.equal(page.marketplaceListingsRemaining(12, 75), 63);
+  });
+
+  it("does not ask for more than the matching list", () => {
+    assert.equal(page.clampMarketplaceVisibleCount(12, 5), 5);
+    assert.equal(page.clampMarketplaceVisibleCount(99, 5), 5);
+    assert.equal(page.nextMarketplaceVisibleCount(5, 5), 5);
+    assert.equal(page.marketplaceListingsRemaining(5, 5), 0);
+    assert.equal(page.clampMarketplaceVisibleCount(12, 0), 0);
+  });
+
+  it("treats a new filter, search, or sort key as a fresh first batch", () => {
+    const all = page.marketplaceListingQueryKey({
+      section: "all",
+      search: "",
+      category: "All",
+      minPrice: "",
+      maxPrice: "",
+      minEcoScore: 70,
+      bestDealsOnly: false,
+      providerFilter: "all",
+    });
+    const kitchen = page.marketplaceListingQueryKey({
+      section: "all",
+      search: "",
+      category: "Kitchen",
+      minPrice: "",
+      maxPrice: "",
+      minEcoScore: 70,
+      bestDealsOnly: false,
+      providerFilter: "all",
+    });
+    const searched = page.marketplaceListingQueryKey({
+      section: "all",
+      search: "toothbrush",
+      category: "All",
+      minPrice: "",
+      maxPrice: "",
+      minEcoScore: 70,
+      bestDealsOnly: false,
+      providerFilter: "all",
+    });
+    const products = page.marketplaceListingQueryKey({
+      section: "products",
+      search: "",
+      category: "All",
+      minPrice: "",
+      maxPrice: "",
+      minEcoScore: 70,
+      bestDealsOnly: false,
+      providerFilter: "all",
+    });
+    assert.notEqual(all, kitchen);
+    assert.notEqual(all, searched);
+    assert.notEqual(all, products);
+  });
+});
+
+describe("marketplace listing UI uses batches", () => {
+  it("slices the filtered list and resets the batch from the listing query key", () => {
+    const client = read("src/app/(marketing)/marketplace/MarketplaceClient.tsx");
+    assert.match(client, /MARKETPLACE_BATCH_SIZE/);
+    assert.match(client, /marketplaceListingQueryKey/);
+    assert.match(client, /filteredListings\.slice\(0, visibleListingCount\)/);
+    assert.match(client, /listingBatch\.queryKey === listingQueryKey/);
+    assert.match(client, /listingBatch\.queryKey !== listingQueryKey/);
+    assert.match(client, /visible: MARKETPLACE_BATCH_SIZE/);
+    assert.match(client, /Load more|marketplace\.loadmore/);
+    assert.match(client, /min-h-12/);
+    assert.match(client, /visibleListings/);
+    assert.doesNotMatch(client, /items=\{filteredListings\}/);
+  });
+
+  it("leaves the admin product list unpaged", () => {
+    const admin = read("src/components/admin/admin-products-panel.tsx");
+    assert.doesNotMatch(admin, /MARKETPLACE_BATCH_SIZE/);
+    assert.doesNotMatch(admin, /Load more/);
+    assert.match(admin, /visible\.map/);
+  });
+});
