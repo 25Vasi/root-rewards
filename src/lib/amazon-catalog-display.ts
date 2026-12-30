@@ -15,6 +15,9 @@ import type { CommerceType, Product } from "@/types";
 
 export const AMAZON_SEE_PRICE_LABEL = "See price on Amazon";
 
+/** Neutral catalog placeholder when a listing has no usable product photo. */
+export const PRODUCT_PLACEHOLDER_IMAGE = "/product-placeholder.svg";
+
 export const AMAZON_FALLBACK_DESCRIPTION =
   "Sold on Amazon UK. Open the listing for the current price and delivery options.";
 
@@ -128,6 +131,7 @@ export function isRealAmazonProductImage(
   const current = String(url ?? "").trim();
   if (!current) return false;
   if (
+    current === PRODUCT_PLACEHOLDER_IMAGE ||
     current === "/eco-cards.svg" ||
     current === "/eco-tote.svg" ||
     current === "/eco-tent.svg"
@@ -340,7 +344,7 @@ export function amazonDisplayImageUrl(opts: {
   if (isRealAmazonProductImage(current)) return current;
   // Neutral catalog placeholder when no real product photo is available.
   // Amazon CDN /images/P/ crops are not treated as finished card photos.
-  return "/eco-cards.svg";
+  return PRODUCT_PLACEHOLDER_IMAGE;
 }
 
 export type AmazonDisplayProduct = Pick<

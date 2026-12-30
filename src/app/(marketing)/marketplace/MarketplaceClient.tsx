@@ -1445,13 +1445,13 @@ function ListingGrid({
                 compact
               />
             </div>
-            <CardHeader className="px-4 pt-5 sm:px-6">
+            <CardHeader className="px-5 pt-5 sm:px-6">
               <MarketplaceProductImage
                 imageUrl={product.imageUrl}
                 name={product.name}
                 service={isService || isRental}
               />
-              <CardTitle className="font-heading line-clamp-3 text-lg leading-tight sm:text-xl">
+              <CardTitle className="font-heading line-clamp-4 text-lg leading-snug sm:text-xl">
                 {product.name}
               </CardTitle>
               <ProductRatingBadge
@@ -1480,7 +1480,7 @@ function ListingGrid({
               )}
             </CardHeader>
 
-            <CardContent className="flex flex-1 flex-col gap-2 px-4 sm:px-6">
+            <CardContent className="flex flex-1 flex-col gap-2 px-5 sm:px-6">
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <Badge variant="outline">{product.category}</Badge>
                 {isAffiliateProduct(product) && !isService && !isRental && !studioTee ? (
@@ -1559,24 +1559,22 @@ function ListingGrid({
                 )}
             </CardContent>
 
-            <CardFooter className="mt-auto flex flex-col gap-3 border-t px-4 pt-4 sm:px-6">
-              <div className="flex flex-row flex-wrap items-center justify-between gap-2">
+            <CardFooter className="mt-auto flex flex-col gap-3 border-t px-5 pt-4 pb-5 sm:px-6 sm:pb-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
               {isService ? (
                 <span className="text-sm font-medium text-muted-foreground">
                   Details to book
                 </span>
+              ) : formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL ? (
+                <span className="inline-flex min-h-9 max-w-full items-center rounded-lg border border-primary/20 bg-primary/5 px-2.5 py-1.5 text-sm font-medium leading-snug text-primary">
+                  {AMAZON_SEE_PRICE_LABEL}
+                </span>
               ) : (
-                <span
-                  className={
-                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
-                      ? "min-w-0 text-base font-semibold leading-snug text-primary sm:text-lg"
-                      : "text-lg font-semibold tabular-nums text-primary sm:text-xl"
-                  }
-                >
+                <span className="text-lg font-semibold tabular-nums text-primary sm:text-xl">
                   {formatCatalogPrice(product)}
                 </span>
               )}
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
                 <Button
                   size="sm"
                   variant={
@@ -1585,7 +1583,7 @@ function ListingGrid({
                       ? "outline"
                       : "default"
                   }
-                  className="min-h-11"
+                  className="min-h-12 px-4 text-sm sm:min-h-11"
                   onClick={() => onDetail(product)}
                 >
                   Details
@@ -1595,7 +1593,7 @@ function ListingGrid({
                     size="sm"
                     onClick={() => onAdd(product)}
                     disabled={isAdded}
-                    className={`min-h-11 px-4 text-base ${isAdded ? "bg-emerald-600 hover:bg-emerald-600" : ""}`}
+                    className={`min-h-12 px-4 text-base sm:min-h-11 ${isAdded ? "bg-emerald-600 hover:bg-emerald-600" : ""}`}
                   >
                     {isRental
                       ? "Request to rent"
@@ -1611,7 +1609,7 @@ function ListingGrid({
                     <ProductPartnerLinks
                       product={product}
                       compact
-                      className="[&_button]:min-h-11 [&_button]:bg-emerald-800 [&_button]:px-2.5 [&_button]:text-xs [&_button]:text-white sm:[&_button]:text-sm"
+                      className="[&_button]:min-h-12 [&_button]:bg-emerald-800 [&_button]:px-3.5 [&_button]:text-sm [&_button]:text-white sm:[&_button]:min-h-11"
                     />
                   )}
               </div>

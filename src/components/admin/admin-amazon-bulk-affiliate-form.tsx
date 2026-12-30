@@ -214,7 +214,7 @@ export function AdminAmazonBulkAffiliateForm({
       ? fetchedImage
       : isRealAmazonProductImage(opts.existing?.imageUrl)
         ? opts.existing!.imageUrl
-        : "/eco-cards.svg";
+        : "/product-placeholder.svg";
 
     const description = amazonDisplayDescription(
       opts.fetched.description?.trim()

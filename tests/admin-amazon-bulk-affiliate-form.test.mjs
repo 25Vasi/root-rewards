@@ -54,7 +54,7 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(display, /unavailable/);
     assert.match(form, /priceFallback/);
     assert.match(form, /fetched\.price|opts\.fetched\.price/);
-    assert.match(form, /\/eco-cards\.svg/);
+    assert.match(form, /\/product-placeholder\.svg/);
     assert.match(form, /amazonDisplayTitle/);
     assert.match(form, /formatAmazonRefreshSuccessMessage/);
     assert.match(form, /See price on Amazon|amazonHasListedPrice/);
