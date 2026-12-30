@@ -33,7 +33,10 @@ import {
   isRealAmazonProductImage,
 } from "@/lib/amazon-catalog-display";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
-import { AMAZON_CATEGORY_FALLBACK } from "@/lib/amazon-category";
+import {
+  AMAZON_CATEGORY_FALLBACK,
+  canonicalizeAmazonSaveCategory,
+} from "@/lib/amazon-category";
 import { AMAZON_IMPORT_CATEGORIES } from "@/lib/listing-categories";
 
 export type AdminAmazonBulkAffiliateFormProps = {
@@ -246,20 +249,27 @@ export function AdminAmazonBulkAffiliateForm({
   }): { category: string; detected: boolean } {
     const override = opts.override.trim();
     if (override) return { category: override, detected: false };
-    const detected = opts.fetched.category?.trim() || "";
+    const detected =
+      canonicalizeAmazonSaveCategory(opts.fetched.category) ||
+      opts.fetched.category?.trim() ||
+      "";
+    const existingRaw = opts.existing?.category?.trim() || "";
+    const existingMapped = canonicalizeAmazonSaveCategory(existingRaw);
+    const existingIsNarrowLeaf = Boolean(
+      existingRaw && existingMapped && existingMapped !== existingRaw
+    );
     if (opts.fetched.categoryDetected && detected) {
-      const missingExisting = !opts.existing?.category?.trim();
-      if (!opts.existing || missingExisting) {
-        return { category: detected, detected: true };
-      }
-      // Re-import fills a missing category; keep a saved category unless it is empty.
+      return { category: detected, detected: true };
+    }
+    if (existingIsNarrowLeaf && existingMapped) {
+      return { category: existingMapped, detected: true };
+    }
+    if (existingRaw) {
       return {
-        category: opts.existing.category,
-        detected: true,
+        category: existingMapped || existingRaw,
+        detected: false,
       };
     }
-    const existing = opts.existing?.category?.trim();
-    if (existing) return { category: existing, detected: false };
     return { category: AMAZON_CATEGORY_FALLBACK, detected: false };
   }
 
@@ -481,13 +491,15 @@ export function AdminAmazonBulkAffiliateForm({
         </CardTitle>
         <CardDescription>
           Paste Amazon product URLs or ASINs, one per line. Category is detected
-          from the Amazon page when possible, otherwise Home. Category for all
-          is an optional override. We fetch the UK title, product photo, and GBP
-          price when Amazon allows; otherwise a finished fallback listing is
-          saved so the affiliate link still works. Re-importing an ASIN updates
-          the existing listing and fills missing title, photo, price, and
-          category. Use Refresh existing Amazon listings to fill missing titles,
-          photos, prices, and categories on products already on the marketplace.
+          from the Amazon page and mapped onto a marketplace category such as
+          Kitchen, Home, or Personal care / Bathroom. If detection fails, Home
+          is saved. Category for all is an optional override. We fetch the UK
+          title, product photo, and GBP price when Amazon allows; otherwise a
+          finished fallback listing is saved so the affiliate link still works.
+          Re-importing an ASIN updates the existing listing and fills missing
+          title, photo, price, and category. Use Refresh existing Amazon
+          listings to fill missing titles, photos, prices, and mapped
+          categories on products already on the marketplace.
         </CardDescription>
       </CardHeader>
       <CardContent>

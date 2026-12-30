@@ -72,6 +72,43 @@ describe("Amazon catalog category detection", () => {
     assert.equal(straws.detected, true);
   });
 
+  it("maps makeup and cotton-pad leaves to Personal care / Bathroom", () => {
+    const makeup = detect.detectAmazonCatalogCategory({
+      html: `
+        <title>EcoGlow makeup gift set : Amazon.co.uk: Beauty</title>
+        <div id="wayfinding-breadcrumbs_feature_div">
+          <a>Beauty</a>
+          <a>Cotton Balls, Pads &amp; Buds</a>
+        </div>
+      `,
+      title:
+        "Eco-Friendly Reusable Bamboo Make Up Remover and Care Gift Set",
+    });
+    assert.equal(makeup.category, "Personal care / Bathroom");
+    assert.equal(makeup.detected, true);
+    assert.notEqual(makeup.category, "Cotton Balls, Pads & Buds");
+
+    const pads = detect.detectAmazonCatalogCategory({
+      html: `<title>Bamboo makeup remover pads : Amazon.co.uk: Beauty</title>`,
+      title: "Bamboo Fiber Makeup Remover Pads",
+    });
+    assert.equal(pads.category, "Personal care / Bathroom");
+    assert.equal(
+      detect.canonicalizeAmazonSaveCategory("Cotton Balls, Pads & Buds"),
+      "Personal care / Bathroom"
+    );
+    assert.equal(
+      detect.canonicalizeAmazonSaveCategory("Beauty"),
+      "Personal care / Bathroom"
+    );
+    assert.equal(detect.canonicalizeAmazonSaveCategory("T-Shirts"), "Apparel");
+    assert.ok(
+      detect.AMAZON_SAVE_CATEGORIES.every(
+        (label) => label !== "Cotton Balls, Pads & Buds"
+      )
+    );
+  });
+
   it("falls back to Home when detection fails", () => {
     const result = detect.detectAmazonCatalogCategory({
       title: "Unknown widget 3000",

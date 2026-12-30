@@ -362,5 +362,18 @@ describe("Amazon product fetch / parse", () => {
     );
     assert.equal(notebook.category, "Stationery");
     assert.equal(notebook.categoryDetected, true);
+
+    const makeup = fetchLib.parseAmazonProductHtml(
+      `
+        <title>EcoGlow makeup gift set : Amazon.co.uk: Beauty</title>
+        <span id="productTitle">Eco-Friendly Reusable Bamboo Make Up Remover and Care Gift Set</span>
+      `,
+      {
+        sourceUrl: "https://www.amazon.co.uk/dp/B094WWSFXG",
+        asin: "B094WWSFXG",
+      }
+    );
+    assert.equal(makeup.category, "Personal care / Bathroom");
+    assert.equal(makeup.categoryDetected, true);
   });
 });

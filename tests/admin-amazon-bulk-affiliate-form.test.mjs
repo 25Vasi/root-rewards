@@ -32,6 +32,7 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /AMAZON_CATEGORY_FALLBACK/);
     assert.match(form, /categoryDetected/);
     assert.match(form, /resolveImportCategory/);
+    assert.match(form, /canonicalizeAmazonSaveCategory/);
     assert.match(form, /commerceType: "affiliate"/);
     assert.match(form, /listingType: "product"/);
     assert.match(form, /saveAdminCatalogProduct/);

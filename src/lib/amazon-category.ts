@@ -4,17 +4,44 @@
  * can fall back to Home.
  */
 
-import { AMAZON_IMPORT_CATEGORIES } from "@/lib/listing-categories";
+import { PRODUCT_CATEGORIES } from "@/lib/listing-categories";
 
 export const AMAZON_CATEGORY_FALLBACK = "Home";
 
+/**
+ * Categories the admin product form already offers. Amazon browse leaves are
+ * mapped onto this list; narrow leaves such as “Cotton Balls, Pads & Buds”
+ * are not saved as catalog categories.
+ */
+export const AMAZON_SAVE_CATEGORIES: readonly string[] = PRODUCT_CATEGORIES;
+
 const ALLOWED = new Set(
-  AMAZON_IMPORT_CATEGORIES.map((c) => c.toLowerCase())
+  AMAZON_SAVE_CATEGORIES.map((c) => c.toLowerCase())
 );
 
 const ALLOWED_BY_LOWER = new Map(
-  AMAZON_IMPORT_CATEGORIES.map((c) => [c.toLowerCase(), c] as const)
+  AMAZON_SAVE_CATEGORIES.map((c) => [c.toLowerCase(), c] as const)
 );
+
+const NARROW_LEAF_MAP: Record<string, string> = {
+  "cotton balls, pads & buds": "Personal care / Bathroom",
+  "manual toothbrush": "Personal care / Bathroom",
+  "manual toothbrushes": "Personal care / Bathroom",
+  beauty: "Personal care / Bathroom",
+  "t-shirts": "Apparel",
+  "shoulder bags": "Accessories",
+  candles: "Home",
+  gardening: "Outdoor & garden",
+  "diy & tools": "Home",
+  "greeting cards": "Stationery",
+  "home care & cleaning": "Home",
+  "kitchen & dining": "Kitchen",
+  "home & living": "Home",
+  "clothing & accessories": "Apparel",
+  "office & stationery": "Stationery",
+  "zero-waste essentials": "Eco essentials",
+  "health & wellness": "Personal care / Bathroom",
+};
 
 function decode(raw: string): string {
   return raw
@@ -111,51 +138,36 @@ const LEAF_AND_TITLE_RULES: Rule[] = [
   {
     category: "Personal care / Bathroom",
     pattern:
-      /toothbrush|toothpaste|dental|mouthwash|bathroom|soap|shampoo|conditioner|deodorant|razor/i,
+      /toothbrush|toothpaste|dental|mouthwash|bathroom|soap|shampoo|conditioner|deodorant|razor|cotton balls|makeup|make up|cotton pads|cosmetic|\bbeauty\b|lip balm|skincare|personal care/i,
   },
-  { category: "Manual Toothbrush", pattern: /manual toothbrush/i },
-  {
-    category: "Cotton Balls, Pads & Buds",
-    pattern: /cotton balls|makeup remover|make up remover|cotton pads/i,
-  },
-  { category: "Beauty", pattern: /\bbeauty\b|cosmetic|lip balm|skincare/i },
   {
     category: "Stationery",
-    pattern: /stationery|notebook|notepad|journal|memo pad|office supplies/i,
+    pattern: /stationery|notebook|notepad|journal|memo pad|office supplies|greeting cards?|thank you cards?/i,
   },
-  { category: "T-Shirts", pattern: /t-?shirts?/i },
   {
     category: "Apparel",
-    pattern: /\bapparel\b|\bfashion\b|jacket|hoodie|clothing|coat\b/i,
-  },
-  { category: "Candles", pattern: /\bcandles?\b/i },
-  {
-    category: "Greeting Cards",
-    pattern: /greeting cards?|thank you cards?/i,
-  },
-  {
-    category: "Home Care & Cleaning",
-    pattern:
-      /cleaning cloth|microfibre|dryer balls?|laundry|detergent|home care/i,
+    pattern: /\bapparel\b|\bfashion\b|jacket|hoodie|clothing|coat\b|t-?shirts?/i,
   },
   {
     category: "Kitchen",
     pattern:
       /kitchen|cookware|skillet|chopping|cutlery|food wraps?|beeswax|container|straws?|bottle brush|spaghetti|caddy|meal prep|kitchen tools/i,
   },
-  { category: "DIY & Tools", pattern: /\bdiy\b|head torch|\bdiy & tools\b/i },
   {
-    category: "Gardening",
+    category: "Outdoor & garden",
     pattern: /\bgardening\b|\bgarden\b/i,
   },
-  { category: "Shoulder Bags", pattern: /shoulder bags?|backpack/i },
   {
     category: "Accessories",
-    pattern: /water bottles?|tote|shopping bags?|accessories/i,
+    pattern: /water bottles?|tote|shopping bags?|accessories|shoulder bags?|backpack/i,
   },
   { category: "Baby & kids", pattern: /\bbaby\b|\bkids\b/i },
   { category: "Camping", pattern: /\bcamping\b/i },
-  { category: "Health & wellness", pattern: /health & wellness|wellness/i },
+  {
+    category: "Home",
+    pattern:
+      /\bcandles?\b|cleaning cloth|microfibre|dryer balls?|laundry|detergent|home care|\bdiy\b|head torch|home improvement/i,
+  },
   {
     category: "Eco essentials",
     pattern: /zero[- ]waste|eco essentials|plastic[- ]free company/i,
@@ -164,16 +176,25 @@ const LEAF_AND_TITLE_RULES: Rule[] = [
 
 const DEPARTMENT_MAP: Rule[] = [
   { category: "Kitchen", pattern: /^home & kitchen$/i },
-  { category: "Personal care / Bathroom", pattern: /health & personal care/i },
-  { category: "Beauty", pattern: /^beauty$/i },
+  { category: "Personal care / Bathroom", pattern: /health & personal care|^beauty$/i },
   { category: "Apparel", pattern: /^fashion$/i },
   { category: "Stationery", pattern: /stationery/i },
-  { category: "Gardening", pattern: /garden/i },
-  { category: "DIY & Tools", pattern: /diy|tools|home improvement/i },
+  { category: "Outdoor & garden", pattern: /garden/i },
+  { category: "Home", pattern: /diy|tools|home improvement|^home$|home & living/i },
   { category: "Baby & kids", pattern: /baby/i },
-  { category: "Home", pattern: /^home$|home & living/i },
   { category: "Kitchen", pattern: /^grocery$/i },
 ];
+
+/** Collapse Amazon leaves and marketplace extras onto admin product categories. */
+export function canonicalizeAmazonSaveCategory(
+  raw: string | null | undefined
+): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  const mapped = NARROW_LEAF_MAP[trimmed.toLowerCase()];
+  if (mapped && ALLOWED.has(mapped.toLowerCase())) return mapped;
+  return allowedCategory(trimmed);
+}
 
 function firstRuleMatch(text: string, rules: Rule[]): string | null {
   for (const rule of rules) {
@@ -210,16 +231,18 @@ export function detectAmazonCatalogCategory(opts: {
   const haystack = [...signals, title].filter(Boolean).join(" | ");
 
   for (let i = signals.length - 1; i >= 0; i -= 1) {
-    const exact = allowedCategory(signals[i]);
+    const exact = canonicalizeAmazonSaveCategory(signals[i]);
     if (exact) return { category: exact, detected: true };
   }
 
   const fromLeaf = firstRuleMatch(haystack, LEAF_AND_TITLE_RULES);
-  if (fromLeaf) return { category: fromLeaf, detected: true };
+  const leafSave = canonicalizeAmazonSaveCategory(fromLeaf);
+  if (leafSave) return { category: leafSave, detected: true };
 
   for (const signal of signals) {
     const mapped = firstRuleMatch(signal, DEPARTMENT_MAP);
-    if (mapped) return { category: mapped, detected: true };
+    const deptSave = canonicalizeAmazonSaveCategory(mapped);
+    if (deptSave) return { category: deptSave, detected: true };
   }
 
   return { category: AMAZON_CATEGORY_FALLBACK, detected: false };
