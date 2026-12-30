@@ -333,6 +333,7 @@ export default function AdminDashboard() {
       commerceType,
       amazonAffiliateUrl: product.amazonAffiliateUrl ?? "",
       imageUrl:
+        product.imageUrl === "/product-placeholder.svg" ||
         product.imageUrl === "/eco-cards.svg" ||
         product.imageUrl === "/eco-tote.svg" ||
         product.imageUrl === "/eco-tent.svg"

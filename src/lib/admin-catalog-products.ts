@@ -16,7 +16,10 @@ import {
   isValidAmazonAffiliateUrl,
   normalizeAmazonProductUrl,
 } from "@/lib/amazon-affiliate";
-import { polishAmazonCatalogProduct } from "@/lib/amazon-catalog-display";
+import {
+  PRODUCT_PLACEHOLDER_IMAGE,
+  polishAmazonCatalogProduct,
+} from "@/lib/amazon-catalog-display";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import { getFirebaseFirestore } from "@/lib/firebase/firestore";
 import {
@@ -389,11 +392,11 @@ function normalizeAdminProduct(
     imageUrl:
       imageTrimmed ||
       (commerceType === "affiliate"
-        ? "/eco-cards.svg"
+        ? PRODUCT_PLACEHOLDER_IMAGE
         : listingType === "rental"
           ? "/eco-tent.svg"
           : listingType === "service"
-            ? "/eco-cards.svg"
+            ? PRODUCT_PLACEHOLDER_IMAGE
             : "/eco-tote.svg"),
     category: normalizeProductCategory(
       typeof raw.category === "string" ? raw.category : undefined

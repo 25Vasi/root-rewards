@@ -202,7 +202,7 @@ describe("Amazon catalog display polish", () => {
     });
     assert.equal(polished.name, "Amazon UK listing");
     assert.match(polished.description, /Sold on Amazon UK/);
-    assert.equal(polished.imageUrl, "/eco-cards.svg");
+    assert.equal(polished.imageUrl, "/product-placeholder.svg");
     assert.doesNotMatch(polished.name, /B08GMBM71Q/);
   });
 
@@ -264,7 +264,7 @@ describe("Amazon catalog display polish", () => {
         "https://www.amazon.co.uk/dp/B00006JSUA?tag=forestbuddies-21",
       amazonAsin: "B00006JSUA",
     });
-    assert.equal(polished.imageUrl, "/eco-cards.svg");
+    assert.equal(polished.imageUrl, "/product-placeholder.svg");
     assert.equal(display.isRealAmazonProductImage(polished.imageUrl), false);
     assert.equal(
       display.amazonListingNeedsHydration({
