@@ -67,6 +67,8 @@ export type AdminProductInput = {
   commerceType: CommerceType;
   amazonAffiliateUrl?: string;
   imageUrl?: string;
+  /** Last known amazon.co.uk stock for affiliate rows. */
+  amazonAvailable?: boolean | null;
   /** Optional area / notes for services & rentals (legacy alias of areaServed) */
   availabilityNote?: string;
   /** Optional seller uid for first-party marketplace listings */
@@ -193,6 +195,12 @@ function toFirestorePayload(
       payload.amazonAffiliateUrl = product.amazonAffiliateUrl ?? null;
       payload.amazonUrl = product.amazonAffiliateUrl ?? null;
       payload.amazonAsin = product.amazonAsin ?? null;
+      payload.amazonAvailable =
+        product.amazonAvailable === true
+          ? true
+          : product.amazonAvailable === false
+            ? false
+            : null;
     } else {
       payload.sellerId = sellerId;
       payload.sellerUid = sellerId;
@@ -400,6 +408,14 @@ function normalizeAdminProduct(
       listingType === "product" ? amazonAffiliateUrl : undefined,
     amazonAsin:
       listingType === "product" ? amazonAsin || undefined : undefined,
+    amazonAvailable:
+      commerceType === "affiliate"
+        ? raw.amazonAvailable === true
+          ? true
+          : raw.amazonAvailable === false
+            ? false
+            : null
+        : undefined,
     availabilityNote,
     areaServed,
     sellerId,
@@ -509,6 +525,14 @@ function buildFromInput(input: AdminProductInput): AdminCatalogProduct {
     amazonAffiliateUrl:
       listingType === "product" && commerceType === "affiliate"
         ? input.amazonAffiliateUrl
+        : undefined,
+    amazonAvailable:
+      listingType === "product" && commerceType === "affiliate"
+        ? input.amazonAvailable === true
+          ? true
+          : input.amazonAvailable === false
+            ? false
+            : null
         : undefined,
     availabilityNote: areaServed,
     areaServed,

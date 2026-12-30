@@ -14,6 +14,7 @@ type HydratePayload = {
   imageUrl?: string | null;
   price?: number | null;
   description?: string | null;
+  available?: boolean | null;
 };
 
 async function fetchHydration(asin: string): Promise<HydratePayload | null> {

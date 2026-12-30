@@ -411,6 +411,10 @@ export default function AdminDashboard() {
             listingType === "product" && commerceType === "affiliate"
               ? form.amazonAffiliateUrl.trim()
               : "",
+          amazonAvailable:
+            listingType === "product" && commerceType === "affiliate"
+              ? existing?.amazonAvailable ?? null
+              : undefined,
           imageUrl: form.imageUrl.trim(),
           availabilityNote: areaServed,
           areaServed: isBookable ? areaServed : undefined,

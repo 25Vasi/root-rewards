@@ -38,6 +38,10 @@ describe("Admin Products panel consistency", () => {
     assert.match(panel, /formatCatalogPrice/);
     assert.match(panel, /AMAZON_SEE_PRICE_LABEL/);
     assert.match(panel, /text-amber-800/);
+    assert.match(panel, /amazonAdminAvailabilityStatus/);
+    assert.match(panel, /amazonAvailability/);
+    assert.match(panel, /Unavailable/);
+    assert.match(panel, /Available/);
   });
 
   it("keeps bulk Amazon rows live by default", () => {

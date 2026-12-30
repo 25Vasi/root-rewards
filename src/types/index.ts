@@ -378,6 +378,11 @@ export interface Product {
   competitorPrices?: CompetitorPrice[];
   /** Amazon ASIN for deep affiliate links (falls back to tagged search) */
   amazonAsin?: string;
+  /**
+   * Last known amazon.co.uk stock. `false` means currently unavailable —
+   * cards should not show a stored GBP amount. Omitted on first-party rows.
+   */
+  amazonAvailable?: boolean | null;
   /** Rich listing details — shown in product detail to reduce returns */
   materials?: string;
   /** Search keywords from seller listings (optional on affiliate rows) */

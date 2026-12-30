@@ -195,6 +195,8 @@ export function formatAmazonBulkSuccessMessage(opts: {
   priceFallback?: number;
   categoryDetected?: number;
   categoryFallback?: number;
+  available?: number;
+  unavailable?: number;
 }): string {
   const noun = opts.added === 1 ? "product" : "products";
   const priced =
@@ -209,7 +211,13 @@ export function formatAmazonBulkSuccessMessage(opts: {
     typeof opts.categoryFallback === "number"
       ? opts.categoryFallback
       : Math.max(0, opts.added - detected);
-  return `Added ${opts.added} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} fell back to Home.`;
+  const available =
+    typeof opts.available === "number" ? opts.available : priced;
+  const unavailable =
+    typeof opts.unavailable === "number"
+      ? opts.unavailable
+      : Math.max(0, opts.added - available);
+  return `Added ${opts.added} Amazon ${noun}. ${available} available; ${unavailable} unavailable. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} fell back to Home.`;
 }
 
 export function formatAmazonRefreshSuccessMessage(opts: {
@@ -221,6 +229,8 @@ export function formatAmazonRefreshSuccessMessage(opts: {
   priceFallback: number;
   categoryDetected?: number;
   categoryFallback?: number;
+  available?: number;
+  unavailable?: number;
 }): string {
   const noun = opts.refreshed === 1 ? "listing" : "listings";
   const detected =
@@ -229,7 +239,42 @@ export function formatAmazonRefreshSuccessMessage(opts: {
     typeof opts.categoryFallback === "number"
       ? opts.categoryFallback
       : Math.max(0, opts.refreshed - detected);
-  return `Refreshed ${opts.refreshed} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${opts.priced} with a real GBP price; ${opts.priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} kept Home or an existing category.`;
+  const available =
+    typeof opts.available === "number" ? opts.available : opts.priced;
+  const unavailable =
+    typeof opts.unavailable === "number"
+      ? opts.unavailable
+      : Math.max(0, opts.refreshed - available);
+  return `Refreshed ${opts.refreshed} Amazon ${noun}. ${available} available; ${unavailable} unavailable. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${opts.priced} with a real GBP price; ${opts.priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} kept Home or an existing category.`;
+}
+
+export const AMAZON_AVAILABLE_LABEL = "Available";
+export const AMAZON_UNAVAILABLE_LABEL = "Unavailable";
+
+/** Admin Products status for Amazon rows. First-party / service / rental return null. */
+export function amazonAdminAvailabilityStatus(product: {
+  commerceType?: CommerceType | string | null;
+  amazonAffiliateUrl?: string | null;
+  amazonAvailable?: boolean | null;
+  price?: number | string | null;
+}): "Available" | "Unavailable" | "See price on Amazon" | null {
+  if (
+    !isAffiliateProduct({
+      commerceType:
+        product.commerceType === "affiliate" ||
+        product.commerceType === "first_party"
+          ? product.commerceType
+          : undefined,
+      amazonAffiliateUrl: product.amazonAffiliateUrl ?? undefined,
+    })
+  ) {
+    return null;
+  }
+  if (product.amazonAvailable === false) return AMAZON_UNAVAILABLE_LABEL;
+  if (amazonHasListedPrice(product.price)) {
+    return AMAZON_AVAILABLE_LABEL;
+  }
+  return AMAZON_SEE_PRICE_LABEL;
 }
 
 export function amazonDisplayDescription(
@@ -307,6 +352,7 @@ export type AmazonDisplayProduct = Pick<
   | "commerceType"
   | "amazonAffiliateUrl"
   | "amazonAsin"
+  | "amazonAvailable"
   | "priceNote"
 >;
 
@@ -320,6 +366,7 @@ export function polishAmazonCatalogProduct<T extends AmazonDisplayProduct>(
     asin: product.amazonAsin,
     amazonAffiliateUrl: product.amazonAffiliateUrl,
   });
+  const unavailable = product.amazonAvailable === false;
   return {
     ...product,
     name,
@@ -329,6 +376,8 @@ export function polishAmazonCatalogProduct<T extends AmazonDisplayProduct>(
       asin: product.amazonAsin,
       amazonAffiliateUrl: product.amazonAffiliateUrl,
     }),
+    // Stale stored GBP must not show once Amazon reports the listing unavailable.
+    price: unavailable ? 0 : product.price,
   };
 }
 
@@ -339,6 +388,7 @@ export function amazonListingNeedsHydration(product: {
   commerceType?: CommerceType | string;
   amazonAffiliateUrl?: string | null;
   amazonAsin?: string | null;
+  amazonAvailable?: boolean | null;
 }): boolean {
   if (
     !isAffiliateProduct({
@@ -355,6 +405,9 @@ export function amazonListingNeedsHydration(product: {
   if (isAmazonPlaceholderTitle(product.name)) return true;
   if (!isRealAmazonProductImage(product.imageUrl)) return true;
   if (!amazonHasListedPrice(product.price)) return true;
+  // Recheck stock on priced rows that have not been marked available yet, so a
+  // listing that went out of stock does not keep showing a stale GBP amount.
+  if (product.amazonAvailable !== true) return true;
   return false;
 }
 
@@ -365,6 +418,7 @@ export function mergeHydratedAmazonDetails<T extends AmazonDisplayProduct>(
     imageUrl?: string | null;
     price?: number | null;
     description?: string | null;
+    available?: boolean | null;
   }
 ): T {
   const name = amazonDisplayTitle({
@@ -375,14 +429,26 @@ export function mergeHydratedAmazonDetails<T extends AmazonDisplayProduct>(
   const imageUrl = isRealAmazonProductImage(fetched.imageUrl)
     ? String(fetched.imageUrl)
     : product.imageUrl;
-  const price = amazonHasListedPrice(fetched.price)
-    ? Number(fetched.price)
-    : product.price;
+  const unavailable = fetched.available === false;
+  const price = unavailable
+    ? 0
+    : amazonHasListedPrice(fetched.price)
+      ? Number(fetched.price)
+      : product.amazonAvailable === false
+        ? 0
+        : product.price;
+  const amazonAvailable =
+    fetched.available === false
+      ? false
+      : fetched.available === true
+        ? true
+        : product.amazonAvailable;
   return polishAmazonCatalogProduct({
     ...product,
     name,
     imageUrl,
     price,
+    amazonAvailable,
     description: fetched.description || product.description,
   });
 }
@@ -393,6 +459,7 @@ export function formatCatalogPrice(product: {
   priceNote?: string | null;
   commerceType?: CommerceType | string;
   amazonAffiliateUrl?: string;
+  amazonAvailable?: boolean | null;
 }): string {
   const amount =
     typeof product.price === "string" ? Number(product.price) : product.price;
@@ -404,6 +471,9 @@ export function formatCatalogPrice(product: {
         : undefined,
     amazonAffiliateUrl: product.amazonAffiliateUrl,
   });
+  if (affiliate && product.amazonAvailable === false) {
+    return AMAZON_SEE_PRICE_LABEL;
+  }
   if (affiliate && !amazonHasListedPrice(amount)) {
     return AMAZON_SEE_PRICE_LABEL;
   }

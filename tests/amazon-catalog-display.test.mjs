@@ -66,6 +66,40 @@ describe("Amazon catalog display polish", () => {
     );
     assert.equal(
       display.formatCatalogPrice({
+        price: 9.99,
+        commerceType: "affiliate",
+        amazonAffiliateUrl: "https://www.amazon.co.uk/dp/B094WWSFXG",
+        amazonAvailable: false,
+      }),
+      "See price on Amazon"
+    );
+    assert.equal(
+      display.amazonAdminAvailabilityStatus({
+        commerceType: "affiliate",
+        amazonAffiliateUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q",
+        amazonAvailable: true,
+        price: 1.89,
+      }),
+      "Available"
+    );
+    assert.equal(
+      display.amazonAdminAvailabilityStatus({
+        commerceType: "affiliate",
+        amazonAffiliateUrl: "https://www.amazon.co.uk/dp/B094WWSFXG",
+        amazonAvailable: false,
+        price: 0,
+      }),
+      "Unavailable"
+    );
+    assert.equal(
+      display.amazonAdminAvailabilityStatus({
+        commerceType: "first_party",
+        price: 12,
+      }),
+      null
+    );
+    assert.equal(
+      display.formatCatalogPrice({
         price: "2.7",
         commerceType: "affiliate",
         amazonAffiliateUrl: "https://www.amazon.co.uk/dp/B08GMBM71Q",
@@ -140,7 +174,7 @@ describe("Amazon catalog display polish", () => {
         partial: 1,
         fallback: 0,
       }),
-      /2 with full details \(title, image, and price\); 1 partial; 0 fallback\. 2 with a real GBP price; 1 fell back to See price on Amazon\. 0 with a detected category; 3 fell back to Home/
+      /2 available; 1 unavailable\. 2 with full details \(title, image, and price\); 1 partial; 0 fallback\. 2 with a real GBP price; 1 fell back to See price on Amazon\. 0 with a detected category; 3 fell back to Home/
     );
     assert.match(
       display.formatAmazonRefreshSuccessMessage({
@@ -151,7 +185,7 @@ describe("Amazon catalog display polish", () => {
         priced: 1,
         priceFallback: 1,
       }),
-      /Refreshed 2 Amazon listings\. 1 with full details \(title, image, and price\); 1 partial; 0 fallback/
+      /Refreshed 2 Amazon listings\. 1 available; 1 unavailable\. 1 with full details \(title, image, and price\); 1 partial; 0 fallback/
     );
   });
 
@@ -242,6 +276,29 @@ describe("Amazon catalog display polish", () => {
       }),
       true
     );
+    assert.equal(
+      display.amazonListingNeedsHydration({
+        name: "Harbour Housewares Glass Containers",
+        price: 16.99,
+        imageUrl:
+          "https://m.media-amazon.com/images/I/81mK-4MZ-XL._AC_SL1500_.jpg",
+        commerceType: "affiliate",
+        amazonAsin: "B0DXQB6VPW",
+        amazonAvailable: true,
+      }),
+      false
+    );
+    assert.equal(
+      display.amazonListingNeedsHydration({
+        name: "Eco-Friendly Reusable Bamboo Make Up Remover and Care Gift Set",
+        price: 9.99,
+        imageUrl:
+          "https://m.media-amazon.com/images/I/71iH2iNxTZL._AC_SL1500_.jpg",
+        commerceType: "affiliate",
+        amazonAsin: "B094WWSFXG",
+      }),
+      true
+    );
     const hydrated = display.mergeHydratedAmazonDetails(polished, {
       title: "Lodge Pre-Seasoned Cast Iron Skillet",
       imageUrl:
@@ -250,6 +307,26 @@ describe("Amazon catalog display polish", () => {
     });
     assert.match(hydrated.imageUrl, /71iH2iNxTZL/);
     assert.equal(hydrated.price, 34.86);
+    const unavailableHydrated = display.mergeHydratedAmazonDetails(
+      {
+        ...polished,
+        price: 9.99,
+        name: "Eco-Friendly Reusable Bamboo Make Up Remover and Care Gift Set",
+      },
+      {
+        title: "Eco-Friendly Reusable Bamboo Make Up Remover and Care Gift Set",
+        imageUrl:
+          "https://m.media-amazon.com/images/I/71iH2iNxTZL._AC_SL1500_.jpg",
+        price: null,
+        available: false,
+      }
+    );
+    assert.equal(unavailableHydrated.price, 0);
+    assert.equal(unavailableHydrated.amazonAvailable, false);
+    assert.equal(
+      display.formatCatalogPrice(unavailableHydrated),
+      "See price on Amazon"
+    );
     assert.match(polished.description, /Sold on Amazon UK/);
     assert.equal(
       display.amazonImportQuality({
