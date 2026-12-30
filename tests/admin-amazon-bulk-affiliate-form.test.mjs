@@ -27,6 +27,11 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /Bulk add Amazon products/);
     assert.match(form, /Amazon URLs or ASINs/);
     assert.match(form, /Category for all/);
+    assert.match(form, /Auto-detect from Amazon page/);
+    assert.match(form, /optional override/);
+    assert.match(form, /AMAZON_CATEGORY_FALLBACK/);
+    assert.match(form, /categoryDetected/);
+    assert.match(form, /resolveImportCategory/);
     assert.match(form, /commerceType: "affiliate"/);
     assert.match(form, /listingType: "product"/);
     assert.match(form, /saveAdminCatalogProduct/);

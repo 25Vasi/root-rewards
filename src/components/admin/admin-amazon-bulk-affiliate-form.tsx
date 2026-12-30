@@ -33,10 +33,8 @@ import {
   isRealAmazonProductImage,
 } from "@/lib/amazon-catalog-display";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
-import {
-  AMAZON_IMPORT_CATEGORIES,
-  defaultCategoryFor,
-} from "@/lib/listing-categories";
+import { AMAZON_CATEGORY_FALLBACK } from "@/lib/amazon-category";
+import { AMAZON_IMPORT_CATEGORIES } from "@/lib/listing-categories";
 
 export type AdminAmazonBulkAffiliateFormProps = {
   onSaved: (product: AdminCatalogProduct) => void | Promise<void>;
@@ -49,6 +47,8 @@ type AmazonFetchPayload = {
   imageUrl?: string | null;
   price?: number | null;
   description?: string | null;
+  category?: string | null;
+  categoryDetected?: boolean;
   detailsFetched?: boolean;
   error?: string;
 };
@@ -82,7 +82,7 @@ export function AdminAmazonBulkAffiliateForm({
 }: AdminAmazonBulkAffiliateFormProps) {
   const { user } = useAuth();
   const [lines, setLines] = useState("");
-  const [category, setCategory] = useState(defaultCategoryFor("product"));
+  const [category, setCategory] = useState("");
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,8 +124,8 @@ export function AdminAmazonBulkAffiliateForm({
     input: string;
   }): Promise<AmazonFetchPayload> {
     const first = await fetchProductDetails(opts);
-    if (fetchLooksComplete(first)) return first;
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (fetchLooksComplete(first) && first.categoryDetected) return first;
+    await new Promise((resolve) => setTimeout(resolve, 900));
     const second = await fetchProductDetails(opts);
     if (fetchLooksComplete(second)) return second;
     const firstScore =
@@ -160,6 +160,7 @@ export function AdminAmazonBulkAffiliateForm({
   }): Promise<{
     product: AdminCatalogProduct;
     quality: ReturnType<typeof amazonImportQuality>;
+    categoryDetected: boolean;
   }> {
     const fetchedTitle = opts.fetched.title?.trim() || "";
     const usefulTitle = usefulFetchedTitle(fetchedTitle);
@@ -234,7 +235,32 @@ export function AdminAmazonBulkAffiliateForm({
         imageUrl: result.product.imageUrl,
         price: result.product.price,
       }),
+      categoryDetected: Boolean(opts.fetched.categoryDetected),
     };
+  }
+
+  function resolveImportCategory(opts: {
+    override: string;
+    fetched: AmazonFetchPayload;
+    existing?: AdminCatalogProduct;
+  }): { category: string; detected: boolean } {
+    const override = opts.override.trim();
+    if (override) return { category: override, detected: false };
+    const detected = opts.fetched.category?.trim() || "";
+    if (opts.fetched.categoryDetected && detected) {
+      const missingExisting = !opts.existing?.category?.trim();
+      if (!opts.existing || missingExisting) {
+        return { category: detected, detected: true };
+      }
+      // Re-import fills a missing category; keep a saved category unless it is empty.
+      return {
+        category: opts.existing.category,
+        detected: true,
+      };
+    }
+    const existing = opts.existing?.category?.trim();
+    if (existing) return { category: existing, detected: false };
+    return { category: AMAZON_CATEGORY_FALLBACK, detected: false };
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -249,7 +275,7 @@ export function AdminAmazonBulkAffiliateForm({
       return;
     }
 
-    const categoryValue = category.trim() || defaultCategoryFor("product");
+    const categoryOverride = category.trim();
     const nextFailures: BulkFailure[] = [];
     let added = 0;
     let full = 0;
@@ -257,6 +283,8 @@ export function AdminAmazonBulkAffiliateForm({
     let fallback = 0;
     let priced = 0;
     let priceFallback = 0;
+    let categoryDetected = 0;
+    let categoryFallback = 0;
 
     setSaving(true);
     try {
@@ -285,10 +313,16 @@ export function AdminAmazonBulkAffiliateForm({
             ? catalog.find((row) => catalogAsin(row) === parsed.asin)
             : undefined;
 
+          const resolved = resolveImportCategory({
+            override: categoryOverride,
+            fetched,
+            existing,
+          });
+
           const saved = await persistFetchedProduct({
             parsed,
             fetched,
-            categoryValue,
+            categoryValue: resolved.category,
             existing,
           });
 
@@ -300,9 +334,12 @@ export function AdminAmazonBulkAffiliateForm({
           added += 1;
           if (amazonHasListedPrice(saved.product.price)) priced += 1;
           else priceFallback += 1;
+          if (resolved.detected) categoryDetected += 1;
+          else if (!categoryOverride) categoryFallback += 1;
           if (saved.quality === "full") full += 1;
           else if (saved.quality === "partial") partial += 1;
           else fallback += 1;
+          await new Promise((resolve) => setTimeout(resolve, 800));
         } catch (err) {
           nextFailures.push({
             input: parsed.input,
@@ -322,6 +359,8 @@ export function AdminAmazonBulkAffiliateForm({
             fallback,
             priced,
             priceFallback,
+            categoryDetected,
+            categoryFallback,
           })
         );
         setLines("");
@@ -346,6 +385,8 @@ export function AdminAmazonBulkAffiliateForm({
     let fallback = 0;
     let priced = 0;
     let priceFallback = 0;
+    let categoryDetected = 0;
+    let categoryFallback = 0;
 
     try {
       const catalog = await listAdminCatalogProducts();
@@ -368,6 +409,11 @@ export function AdminAmazonBulkAffiliateForm({
             asin,
             input,
           });
+          const resolved = resolveImportCategory({
+            override: "",
+            fetched,
+            existing: row,
+          });
           const saved = await persistFetchedProduct({
             parsed: {
               affiliateUrl: row.amazonAffiliateUrl || "",
@@ -376,16 +422,19 @@ export function AdminAmazonBulkAffiliateForm({
               input,
             },
             fetched,
-            categoryValue: row.category,
+            categoryValue: resolved.category,
             existing: row,
           });
           await onSaved(saved.product);
           added += 1;
           if (amazonHasListedPrice(saved.product.price)) priced += 1;
           else priceFallback += 1;
+          if (resolved.detected) categoryDetected += 1;
+          else categoryFallback += 1;
           if (saved.quality === "full") full += 1;
           else if (saved.quality === "partial") partial += 1;
           else fallback += 1;
+          await new Promise((resolve) => setTimeout(resolve, 800));
         } catch (err) {
           nextFailures.push({
             input,
@@ -405,6 +454,8 @@ export function AdminAmazonBulkAffiliateForm({
             fallback,
             priced,
             priceFallback,
+            categoryDetected,
+            categoryFallback,
           })
         );
       }
@@ -429,12 +480,14 @@ export function AdminAmazonBulkAffiliateForm({
           Bulk add Amazon products
         </CardTitle>
         <CardDescription>
-          Paste Amazon product URLs or ASINs, one per line. Choose one category
-          for the whole batch. We fetch the UK title, product photo, and GBP
+          Paste Amazon product URLs or ASINs, one per line. Category is detected
+          from the Amazon page when possible, otherwise Home. Category for all
+          is an optional override. We fetch the UK title, product photo, and GBP
           price when Amazon allows; otherwise a finished fallback listing is
-          saved so the affiliate link still works. Re-importing an ASIN updates the existing
-          listing. Use Refresh existing Amazon listings to fill missing titles,
-          photos, and prices on products already on the marketplace.
+          saved so the affiliate link still works. Re-importing an ASIN updates
+          the existing listing and fills missing title, photo, price, and
+          category. Use Refresh existing Amazon listings to fill missing titles,
+          photos, prices, and categories on products already on the marketplace.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -469,15 +522,15 @@ export function AdminAmazonBulkAffiliateForm({
               htmlFor="amazon-bulk-category"
               className="mb-1 block text-xs font-medium text-muted-foreground"
             >
-              Category for all
+              Category for all (optional override)
             </label>
             <select
               id="amazon-bulk-category"
-              required
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm"
             >
+              <option value="">Auto-detect from Amazon page</option>
               {categories.map((c) => (
                 <option key={c} value={c}>
                   {c}

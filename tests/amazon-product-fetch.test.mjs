@@ -311,4 +311,56 @@ describe("Amazon product fetch / parse", () => {
     assert.doesNotMatch(parsed.imageUrl, /11I3kw9F0KL/);
     assert.equal(parsed.price, 20.99);
   });
+
+  it("reads extra buybox selectors and ignores a currently unavailable related price", () => {
+    const priced = fetchLib.extractPrice(`
+      <span id="productTitle">Harbour containers</span>
+      <span id="price_inside_buybox">£16.99</span>
+    `);
+    assert.equal(priced.price, 16.99);
+    assert.equal(priced.currency, "GBP");
+
+    const unavailable = fetchLib.parseAmazonProductHtml(
+      `
+        <span id="productTitle">EcoGlow makeup gift set</span>
+        Currently unavailable. We don't know when or if this item will be back in stock.
+        <span class="a-offscreen">£10.83</span>
+      `,
+      {
+        sourceUrl: "https://www.amazon.co.uk/dp/B094WWSFXG",
+        asin: "B094WWSFXG",
+      }
+    );
+    assert.equal(unavailable.detailsFetched, true);
+    assert.equal(unavailable.price, null);
+  });
+
+  it("detects Kitchen and Stationery from Amazon department titles", () => {
+    const kitchen = fetchLib.parseAmazonProductHtml(
+      `
+        <title>Harbour Housewares Glass Containers : Amazon.co.uk: Home &amp; Kitchen</title>
+        <span id="productTitle">Harbour Housewares Glass Containers</span>
+        <input type="hidden" name="items[0.base][customerVisiblePrice][displayString]" value="£16.99" />
+      `,
+      {
+        sourceUrl: "https://www.amazon.co.uk/dp/B0DXQB6VPW",
+        asin: "B0DXQB6VPW",
+      }
+    );
+    assert.equal(kitchen.category, "Kitchen");
+    assert.equal(kitchen.categoryDetected, true);
+
+    const notebook = fetchLib.parseAmazonProductHtml(
+      `
+        <title>Notes London A5 Eco Notebook : Amazon.co.uk: Stationery &amp; Office Supplies</title>
+        <span id="productTitle">Notes London A5 Eco Notebook</span>
+      `,
+      {
+        sourceUrl: "https://www.amazon.co.uk/dp/B09YS6227X",
+        asin: "B09YS6227X",
+      }
+    );
+    assert.equal(notebook.category, "Stationery");
+    assert.equal(notebook.categoryDetected, true);
+  });
 });

@@ -17,6 +17,7 @@
  * Featured buybox / one-time GBP wins. Subscribe & Save, other-seller,
  * related-product, and multi-option twister “from” amounts are ignored.
  * A selected ASIN with exactly one option may use that current from-price.
+ * Category is detected from Amazon department / breadcrumbs when possible.
  */
 
 import https from "node:https";
@@ -31,6 +32,7 @@ import {
   normalizeAmazonProductUrl,
   titleFromAmazonProductUrl,
 } from "@/lib/amazon-affiliate";
+import { detectAmazonCatalogCategory } from "@/lib/amazon-category";
 import { isWeakAmazonProductImage } from "@/lib/amazon-catalog-display";
 
 export { amazonCdnImageUrl };
@@ -44,6 +46,10 @@ export type AmazonProductDetails = {
   /** ISO-ish currency hint when known (GBP preferred for .co.uk) */
   currency: string | null;
   description: string | null;
+  /** Catalog category mapped from the Amazon page, or null when unknown. */
+  category: string | null;
+  /** True when category came from Amazon signals or the product title. */
+  categoryDetected: boolean;
   /** True when we got a real product title (not ASIN placeholder). */
   detailsFetched: boolean;
   sourceUrl: string;
@@ -51,37 +57,38 @@ export type AmazonProductDetails = {
 
 const FETCH_TIMEOUT_MS = 8_000;
 const READER_TIMEOUT_MS = 12_000;
-const RETRY_DELAY_MS = 700;
-const BLOCK_RETRY_DELAY_MS = 1_400;
+const RETRY_DELAY_MS = 1_100;
+const BLOCK_RETRY_DELAY_MS = 2_200;
 /** Keep one admin fetch inside Vercel maxDuration (60s) even when Amazon blocks. */
 const FETCH_BUDGET_MS = 48_000;
 const UK_SESSION_TTL_MS = 20 * 60 * 1000;
 
 const BROWSER_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
 const MOBILE_UA =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1";
 
 const AMAZON_HTML_HEADERS: Record<string, string> = {
   "User-Agent": BROWSER_UA,
   Accept:
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
   "Accept-Language": "en-GB,en;q=0.9",
   "Accept-Encoding": "gzip, deflate, br",
-  "Cache-Control": "no-cache",
+  "Cache-Control": "max-age=0",
   Cookie: "i18n-prefs=GBP; lc-acbuk=en_GB",
   Referer: "https://www.amazon.co.uk/",
+  DNT: "1",
   "Upgrade-Insecure-Requests": "1",
   "Sec-CH-UA":
-    '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+    '"Google Chrome";v="133", "Chromium";v="133", "Not_A Brand";v="24"',
   "Sec-CH-UA-Mobile": "?0",
   "Sec-CH-UA-Platform": '"Windows"',
   "Sec-Fetch-Dest": "document",
   "Sec-Fetch-Mode": "navigate",
-  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-Site": "same-origin",
   "Sec-Fetch-User": "?1",
-  Connection: "close",
+  Connection: "keep-alive",
 };
 
 const AMAZON_MOBILE_HEADERS: Record<string, string> = {
@@ -142,6 +149,19 @@ function looksLikeReaderInterstitial(text: string): boolean {
     /^Title:\s*Converted Content\s*$/im.test(head) ||
     (/continue shopping/i.test(head) && /conditions of use/i.test(head))
   );
+}
+
+/** True when the UK product page has no current selling offer. */
+export function amazonHtmlCurrentlyUnavailable(html: string): boolean {
+  if (!html) return false;
+  if (
+    /customerVisiblePrice\]\[displayString\]"\s+value="(?:£|&pound;|GBP)/i.test(
+      html
+    )
+  ) {
+    return false;
+  }
+  return /Currently unavailable/i.test(html);
 }
 
 function looksLikeProductHtml(html: string): boolean {
@@ -536,6 +556,12 @@ export function extractPrice(
     candidates.push({ ...parsed, rank });
   };
 
+  if (amazonHtmlCurrentlyUnavailable(html)) {
+    const asinVisible = extractVisiblePriceForAsin(html, asin);
+    if (asinVisible) return asinVisible;
+    return { price: null, currency: null };
+  }
+
   const asinVisible = extractVisiblePriceForAsin(html, asin);
   if (asinVisible) {
     candidates.push({ ...asinVisible, rank: 0 });
@@ -576,6 +602,19 @@ export function extractPrice(
   );
   if (payLabel?.[1] && !isUntrustedPriceLabel(payLabel[1])) push(payLabel[1], 0);
 
+  for (const id of [
+    "price_inside_buybox",
+    "priceblock_ourprice",
+    "priceblock_dealprice",
+    "priceblock_saleprice",
+    "apexPriceToPay",
+  ]) {
+    const block = html.match(
+      new RegExp(`id=["']${id}["'][^>]*>\\s*([^<]{0,40})`, "i")
+    );
+    if (block?.[1]) push(block[1], 0);
+  }
+
   const payBlocks = [
     ...html.matchAll(
       /(?:apex-pricetopay-value|priceToPay)[\s\S]{0,500}/gi
@@ -592,7 +631,7 @@ export function extractPrice(
   // High-confidence buybox / core price containers only
   const priceBlocks = [
     ...html.matchAll(
-      /id=["'](?:corePriceDisplay_desktop_feature_div|corePrice_feature_div|corePrice_desktop|apex_desktop|priceInsideBuyBox_feature_div|tp_price_block_total_price_ww|newBuyBoxPrice)["'][\s\S]{0,6000}/gi
+      /id=["'](?:corePriceDisplay_desktop_feature_div|corePrice_feature_div|corePrice_desktop|corePrice_mobile_feature_div|apex_desktop|apex_desktop_newAccordionRow|priceInsideBuyBox_feature_div|price_inside_buybox|priceblock_ourprice|priceblock_dealprice|priceblock_saleprice|tp_price_block_total_price_ww|newBuyBoxPrice|qualifiedBuybox|almBuyBox_feature_div)["'][\s\S]{0,6000}/gi
     ),
   ].map((m) => m[0]);
 
@@ -772,7 +811,10 @@ export function parseAmazonReaderText(
   else if (title) title = clipTitle(title);
 
   const imageUrl = pickReaderImage(raw, asin);
-  const { price, currency } = extractReaderPrice(raw);
+  const unavailable = /Currently unavailable/i.test(raw);
+  const extracted = extractReaderPrice(raw);
+  const price = unavailable ? null : extracted.price;
+  const currency = unavailable ? null : extracted.currency;
   const descMatch = raw.match(
     /(?:^|\n)(?:About this item|Product Description)\s*\n+([\s\S]{40,700}?)(?:\n#{1,3}\s|\n\* \* \*|$)/i
   );
@@ -786,6 +828,11 @@ export function parseAmazonReaderText(
     description = null;
   }
 
+  const detected = detectAmazonCatalogCategory({
+    title,
+    readerText: raw,
+  });
+
   return {
     asin,
     title,
@@ -793,6 +840,8 @@ export function parseAmazonReaderText(
     price,
     currency,
     description,
+    category: detected.detected ? detected.category : null,
+    categoryDetected: detected.detected,
     detailsFetched: Boolean(title),
     sourceUrl: opts.sourceUrl,
   };
@@ -810,6 +859,8 @@ function emptyDetails(
     price: null,
     currency: null,
     description: null,
+    category: null,
+    categoryDetected: false,
     detailsFetched: Boolean(title && !isWeakAmazonTitle(title)),
     sourceUrl,
   };
@@ -827,6 +878,14 @@ function mergeDetails(
     extra.imageUrl;
   const price = primary.price ?? extra.price;
   const currency = primary.price != null ? primary.currency : extra.currency;
+  const categoryDetected = Boolean(
+    primary.categoryDetected || extra.categoryDetected
+  );
+  const category = primary.categoryDetected
+    ? primary.category
+    : extra.categoryDetected
+      ? extra.category
+      : primary.category || extra.category;
   return {
     asin: primary.asin || extra.asin,
     title,
@@ -834,6 +893,8 @@ function mergeDetails(
     price,
     currency,
     description: primary.description || extra.description,
+    category,
+    categoryDetected,
     detailsFetched: Boolean(title),
     sourceUrl: primary.detailsFetched ? primary.sourceUrl : extra.sourceUrl,
   };
@@ -865,6 +926,8 @@ export function parseAmazonProductHtml(
       price: null,
       currency: null,
       description: null,
+      category: null,
+      categoryDetected: false,
       detailsFetched: false,
       sourceUrl: opts.sourceUrl,
     };
@@ -878,6 +941,8 @@ export function parseAmazonProductHtml(
       price: null,
       currency: null,
       description: null,
+      category: null,
+      categoryDetected: false,
       detailsFetched: false,
       sourceUrl: opts.sourceUrl,
     };
@@ -892,6 +957,7 @@ export function parseAmazonProductHtml(
     asin != null ? `Amazon product ${asin}` : "Amazon product";
   const realTitle =
     title && title !== placeholder && !isWeakAmazonTitle(title) ? title : null;
+  const detected = detectAmazonCatalogCategory({ html, title: realTitle });
 
   return {
     asin,
@@ -900,6 +966,8 @@ export function parseAmazonProductHtml(
     price,
     currency,
     description,
+    category: detected.detected ? detected.category : null,
+    categoryDetected: detected.detected,
     detailsFetched: Boolean(realTitle),
     sourceUrl: opts.sourceUrl,
   };
@@ -962,6 +1030,11 @@ export function parseAmazonSearchHtml(
     }
   }
 
+  const detected = detectAmazonCatalogCategory({
+    title: realTitle,
+    html: window,
+  });
+
   return {
     asin,
     title: realTitle,
@@ -969,6 +1042,8 @@ export function parseAmazonSearchHtml(
     price,
     currency,
     description: null,
+    category: detected.detected ? detected.category : null,
+    categoryDetected: detected.detected,
     detailsFetched: Boolean(realTitle),
     sourceUrl: opts.sourceUrl,
   };
@@ -1478,6 +1553,7 @@ function ukProductUrls(asin: string): string[] {
   return [
     // Mobile pages stay reachable after desktop /dp starts returning 503.
     `https://www.amazon.co.uk/gp/aw/d/${asin}`,
+    `https://www.amazon.co.uk/dp/${asin}?psc=1`,
     `https://www.amazon.co.uk/dp/${asin}`,
     `https://www.amazon.co.uk/gp/product/${asin}`,
   ];
@@ -1575,6 +1651,7 @@ export async function fetchAmazonProductDetails(input: {
 
   let htmlBlocks = 0;
   let notFoundHits = 0;
+  let confirmedUkUnavailable = false;
   for (let i = 0; i < htmlUrls.length; i += 1) {
     if (budgetLeft(startedAt) < 4_000) break;
     const url = htmlUrls[i]!;
@@ -1621,6 +1698,9 @@ export async function fetchAmazonProductDetails(input: {
     const parsed = parseHtml(html, url);
     mergeParsed(parsed, false);
     const ukUrl = /amazon\.co\.uk/i.test(url);
+    if (ukLocationReady && !amazonHtmlNeedsUkDelivery(html)) {
+      confirmedUkUnavailable = amazonHtmlCurrentlyUnavailable(html);
+    }
     const needsUkOffer =
       ukUrl &&
       (amazonHtmlNeedsUkDelivery(html) || parsed.price == null);
@@ -1650,18 +1730,31 @@ export async function fetchAmazonProductDetails(input: {
             relocatedParsed.price != null &&
               !amazonHtmlNeedsUkDelivery(html)
           );
+          if (!amazonHtmlNeedsUkDelivery(html)) {
+            confirmedUkUnavailable = amazonHtmlCurrentlyUnavailable(html);
+          }
         }
       }
     }
 
     if (hasFullDetails(best) && !amazonHtmlNeedsUkDelivery(html)) break;
+    if (
+      confirmedUkUnavailable &&
+      best.detailsFetched &&
+      isUsableProductImage(best.imageUrl)
+    ) {
+      // UK page has a title and photo but no current selling price.
+      break;
+    }
   }
 
   const ukNotFound = notFoundHits > 0 && !best.detailsFetched && !best.title;
+  const ukUnavailableNoPrice = confirmedUkUnavailable && best.price == null;
 
   if (
     asin &&
     !ukNotFound &&
+    !ukUnavailableNoPrice &&
     !hasFullDetails(best) &&
     budgetLeft(startedAt) >= 6_000
   ) {
@@ -1685,6 +1778,7 @@ export async function fetchAmazonProductDetails(input: {
   if (
     asin &&
     !ukNotFound &&
+    !ukUnavailableNoPrice &&
     best.price == null &&
     budgetLeft(startedAt) >= 5_000
   ) {
@@ -1729,6 +1823,17 @@ export async function fetchAmazonProductDetails(input: {
 
   if (!best.imageUrl && asin) {
     best = { ...best, imageUrl: amazonCdnImageUrl(asin) };
+  }
+
+  if (!best.categoryDetected) {
+    const detected = detectAmazonCatalogCategory({ title: best.title });
+    if (detected.detected) {
+      best = {
+        ...best,
+        category: detected.category,
+        categoryDetected: true,
+      };
+    }
   }
 
   return withGbpPrice(best);

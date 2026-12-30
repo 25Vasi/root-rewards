@@ -68,6 +68,8 @@ export async function GET(request: NextRequest) {
       price: details.price,
       currency: details.currency,
       description: details.description,
+      category: details.category,
+      categoryDetected: details.categoryDetected,
       detailsFetched: details.detailsFetched,
     };
     // Do not cache a CDN placeholder photo — a later retry often gets the real image.
@@ -88,6 +90,8 @@ export async function GET(request: NextRequest) {
         price: null,
         currency: null,
         description: null,
+        category: null,
+        categoryDetected: false,
         detailsFetched: false,
       },
       { headers: noStore }

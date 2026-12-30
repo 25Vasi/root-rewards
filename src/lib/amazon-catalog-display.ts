@@ -193,6 +193,8 @@ export function formatAmazonBulkSuccessMessage(opts: {
   fallback: number;
   priced?: number;
   priceFallback?: number;
+  categoryDetected?: number;
+  categoryFallback?: number;
 }): string {
   const noun = opts.added === 1 ? "product" : "products";
   const priced =
@@ -201,7 +203,13 @@ export function formatAmazonBulkSuccessMessage(opts: {
     typeof opts.priceFallback === "number"
       ? opts.priceFallback
       : Math.max(0, opts.added - priced);
-  return `Added ${opts.added} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon.`;
+  const detected =
+    typeof opts.categoryDetected === "number" ? opts.categoryDetected : 0;
+  const categoryFallback =
+    typeof opts.categoryFallback === "number"
+      ? opts.categoryFallback
+      : Math.max(0, opts.added - detected);
+  return `Added ${opts.added} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} fell back to Home.`;
 }
 
 export function formatAmazonRefreshSuccessMessage(opts: {
@@ -211,9 +219,17 @@ export function formatAmazonRefreshSuccessMessage(opts: {
   fallback: number;
   priced: number;
   priceFallback: number;
+  categoryDetected?: number;
+  categoryFallback?: number;
 }): string {
   const noun = opts.refreshed === 1 ? "listing" : "listings";
-  return `Refreshed ${opts.refreshed} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${opts.priced} with a real GBP price; ${opts.priceFallback} fell back to See price on Amazon.`;
+  const detected =
+    typeof opts.categoryDetected === "number" ? opts.categoryDetected : 0;
+  const categoryFallback =
+    typeof opts.categoryFallback === "number"
+      ? opts.categoryFallback
+      : Math.max(0, opts.refreshed - detected);
+  return `Refreshed ${opts.refreshed} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${opts.priced} with a real GBP price; ${opts.priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} kept Home or an existing category.`;
 }
 
 export function amazonDisplayDescription(
