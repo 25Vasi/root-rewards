@@ -52,6 +52,7 @@ type AmazonFetchPayload = {
   description?: string | null;
   category?: string | null;
   categoryDetected?: boolean;
+  available?: boolean | null;
   detailsFetched?: boolean;
   error?: string;
 };
@@ -67,6 +68,13 @@ function usefulFetchedTitle(title: string | null | undefined): boolean {
 }
 
 function fetchLooksComplete(payload: AmazonFetchPayload): boolean {
+  if (
+    payload.available === false &&
+    usefulFetchedTitle(payload.title) &&
+    isRealAmazonProductImage(payload.imageUrl)
+  ) {
+    return true;
+  }
   return (
     amazonImportQuality({
       title: payload.title,
@@ -180,16 +188,26 @@ export function AdminAmazonBulkAffiliateForm({
       !isAmazonPlaceholderTitle(opts.existing.name);
     const name = keepExistingTitle ? opts.existing!.name : incomingName;
 
-    const fetchedPrice = amazonHasListedPrice(opts.fetched.price)
-      ? Number(opts.fetched.price)
-      : 0;
+    const unavailable = opts.fetched.available === false;
+    const fetchedPrice =
+      !unavailable && amazonHasListedPrice(opts.fetched.price)
+        ? Number(opts.fetched.price)
+        : 0;
+    // Unavailable listings never keep or invent a GBP amount.
     // Keep a saved GBP price when the latest fetch has no confirmed featured amount.
-    const price =
-      fetchedPrice > 0
+    const price = unavailable
+      ? 0
+      : fetchedPrice > 0
         ? fetchedPrice
         : opts.existing && amazonHasListedPrice(opts.existing.price)
           ? opts.existing.price
           : 0;
+    const amazonAvailable =
+      opts.fetched.available === false
+        ? false
+        : opts.fetched.available === true || fetchedPrice > 0
+          ? true
+          : opts.existing?.amazonAvailable ?? null;
 
     const fetchedImage = opts.fetched.imageUrl?.trim() || "";
     const imageUrl = isRealAmazonProductImage(fetchedImage)
@@ -218,6 +236,7 @@ export function AdminAmazonBulkAffiliateForm({
         commerceType: "affiliate",
         amazonAffiliateUrl: opts.parsed.affiliateUrl,
         imageUrl,
+        amazonAvailable,
       },
       {
         adminEmail: user?.email,
@@ -295,6 +314,8 @@ export function AdminAmazonBulkAffiliateForm({
     let priceFallback = 0;
     let categoryDetected = 0;
     let categoryFallback = 0;
+    let availableCount = 0;
+    let unavailableCount = 0;
 
     setSaving(true);
     try {
@@ -344,6 +365,19 @@ export function AdminAmazonBulkAffiliateForm({
           added += 1;
           if (amazonHasListedPrice(saved.product.price)) priced += 1;
           else priceFallback += 1;
+          if (
+            saved.product.amazonAvailable === false ||
+            fetched.available === false
+          ) {
+            unavailableCount += 1;
+          } else if (
+            saved.product.amazonAvailable === true ||
+            amazonHasListedPrice(saved.product.price)
+          ) {
+            availableCount += 1;
+          } else {
+            unavailableCount += 1;
+          }
           if (resolved.detected) categoryDetected += 1;
           else if (!categoryOverride) categoryFallback += 1;
           if (saved.quality === "full") full += 1;
@@ -371,6 +405,8 @@ export function AdminAmazonBulkAffiliateForm({
             priceFallback,
             categoryDetected,
             categoryFallback,
+            available: availableCount,
+            unavailable: unavailableCount,
           })
         );
         setLines("");
@@ -397,6 +433,8 @@ export function AdminAmazonBulkAffiliateForm({
     let priceFallback = 0;
     let categoryDetected = 0;
     let categoryFallback = 0;
+    let availableCount = 0;
+    let unavailableCount = 0;
 
     try {
       const catalog = await listAdminCatalogProducts();
@@ -439,6 +477,19 @@ export function AdminAmazonBulkAffiliateForm({
           added += 1;
           if (amazonHasListedPrice(saved.product.price)) priced += 1;
           else priceFallback += 1;
+          if (
+            saved.product.amazonAvailable === false ||
+            fetched.available === false
+          ) {
+            unavailableCount += 1;
+          } else if (
+            saved.product.amazonAvailable === true ||
+            amazonHasListedPrice(saved.product.price)
+          ) {
+            availableCount += 1;
+          } else {
+            unavailableCount += 1;
+          }
           if (resolved.detected) categoryDetected += 1;
           else categoryFallback += 1;
           if (saved.quality === "full") full += 1;
@@ -466,6 +517,8 @@ export function AdminAmazonBulkAffiliateForm({
             priceFallback,
             categoryDetected,
             categoryFallback,
+            available: availableCount,
+            unavailable: unavailableCount,
           })
         );
       }
@@ -493,13 +546,15 @@ export function AdminAmazonBulkAffiliateForm({
           Paste Amazon product URLs or ASINs, one per line. Category is detected
           from the Amazon page and mapped onto a marketplace category such as
           Kitchen, Home, or Personal care / Bathroom. If detection fails, Home
-          is saved. Category for all is an optional override. We fetch the UK
-          title, product photo, and GBP price when Amazon allows; otherwise a
-          finished fallback listing is saved so the affiliate link still works.
-          Re-importing an ASIN updates the existing listing and fills missing
-          title, photo, price, and category. Use Refresh existing Amazon
-          listings to fill missing titles, photos, prices, and mapped
-          categories on products already on the marketplace.
+          is saved. Category for all is an optional override. We first check
+          that the UK listing is available, then fetch the title, product photo,
+          and GBP price only when Amazon shows a current offer. Unavailable
+          products are still saved, marked Unavailable, and shown as See price
+          on Amazon — no price is invented. Re-importing an ASIN updates the
+          existing listing and fills missing title, photo, price, and category.
+          Use Refresh existing Amazon listings to fill missing titles, photos,
+          prices, availability, and mapped categories on products already on
+          the marketplace.
         </CardDescription>
       </CardHeader>
       <CardContent>

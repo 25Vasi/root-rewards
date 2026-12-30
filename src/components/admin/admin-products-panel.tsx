@@ -34,6 +34,7 @@ import {
 import { isAffiliateProduct } from "@/lib/commerce-type";
 import {
   AMAZON_SEE_PRICE_LABEL,
+  amazonAdminAvailabilityStatus,
   amazonDisplayTitle,
   formatCatalogPrice,
 } from "@/lib/amazon-catalog-display";
@@ -63,6 +64,7 @@ type ProductRow = {
   metaLine: string;
   detailLine: string;
   amazonLine?: string;
+  amazonAvailability?: "Available" | "Unavailable" | "See price on Amazon" | null;
   lowStock: boolean;
   shopName?: string;
   shopUid?: string;
@@ -173,6 +175,7 @@ function catalogMeta(product: AdminCatalogProduct) {
     amazonLine: amazonUrl
       ? `${product.amazonAsin ? `${product.amazonAsin} · ` : ""}${truncateLine(amazonUrl, 88)}`
       : undefined,
+    amazonAvailability: amazonAdminAvailabilityStatus(product),
     lowStock:
       listingType === "product" &&
       product.commerceType !== "affiliate" &&
@@ -274,6 +277,7 @@ function buildProductRows(
         product.description ?? "",
         product.amazonAffiliateUrl ?? "",
         product.amazonAsin ?? "",
+        amazonAdminAvailabilityStatus(product) ?? "",
       ],
       catalog: product,
       sellerProduct: hit?.product,
@@ -571,6 +575,7 @@ export function AdminProductsPanel({
               commerceType: row.catalog.commerceType,
               amazonAffiliateUrl: row.catalog.amazonAffiliateUrl,
               priceNote: row.catalog.priceNote,
+              amazonAvailable: row.catalog.amazonAvailable,
             });
             return (
               <div
@@ -603,6 +608,19 @@ export function AdminProductsPanel({
                       <AdminStatusBadge label={badge.label} tone={badge.tone} />
                       <Badge variant="outline">{row.category}</Badge>
                       <Badge className={row.sourceClassName}>{row.sourceLabel}</Badge>
+                      {row.amazonAvailability ? (
+                        <Badge
+                          className={
+                            row.amazonAvailability === "Unavailable"
+                              ? "bg-amber-200 text-amber-950"
+                              : row.amazonAvailability === "Available"
+                                ? "bg-emerald-100 text-emerald-950"
+                                : "bg-amber-100 text-amber-950"
+                          }
+                        >
+                          {row.amazonAvailability}
+                        </Badge>
+                      ) : null}
                       {row.providerLine ? (
                         <Badge variant="outline" className="font-normal">
                           {row.providerLine}

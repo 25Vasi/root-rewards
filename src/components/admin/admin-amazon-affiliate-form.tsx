@@ -110,6 +110,7 @@ export function AdminAmazonAffiliateForm({
           commerceType: "affiliate",
           amazonAffiliateUrl,
           imageUrl,
+          amazonAvailable: null,
         },
         { adminEmail: user?.email }
       );

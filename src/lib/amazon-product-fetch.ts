@@ -17,6 +17,8 @@
  * Featured buybox / one-time GBP wins. Subscribe & Save, other-seller,
  * related-product, and multi-option twister “from” amounts are ignored.
  * A selected ASIN with exactly one option may use that current from-price.
+ * Fetch order: confirm the UK page loaded and is available, then title and
+ * main image, then GBP price only if available, then category.
  * Category is detected from Amazon department / breadcrumbs when possible.
  */
 
@@ -50,6 +52,11 @@ export type AmazonProductDetails = {
   category: string | null;
   /** True when category came from Amazon signals or the product title. */
   categoryDetected: boolean;
+  /**
+   * UK stock. `false` = currently unavailable (do not save a price).
+   * `true` = in stock / buyable. `null` = page did not confirm either way.
+   */
+  available: boolean | null;
   /** True when we got a real product title (not ASIN placeholder). */
   detailsFetched: boolean;
   sourceUrl: string;
@@ -151,17 +158,115 @@ function looksLikeReaderInterstitial(text: string): boolean {
   );
 }
 
+const UNAVAILABLE_COPY_RE =
+  /currently unavailable|temporarily out of stock|\bout of stock\b|we don't know when or if this item will be back in stock|we do not know when or if this item will be back in stock|this item is currently unavailable/i;
+
+function amazonHtmlHasFeaturedGbpPrice(html: string): boolean {
+  return /customerVisiblePrice\]\[displayString\]"\s+value="(?:£|&pound;|GBP)/i.test(
+    html
+  );
+}
+
+/** True when the UK page still offers Add to basket / Buy now. */
+export function amazonHtmlHasBuyBox(html: string): boolean {
+  if (!html) return false;
+  return (
+    /id=["']add-to-cart-button["']/i.test(html) ||
+    /name=["']submit\.add-to-cart["']/i.test(html) ||
+    /id=["']buy-now-button["']/i.test(html) ||
+    /id=["']submit\.buy-now["']/i.test(html)
+  );
+}
+
+function amazonAvailabilityRegion(html: string): string {
+  return [
+    html.match(/id=["']availability["'][\s\S]{0,1400}/i)?.[0],
+    html.match(/id=["']outOfStock["'][\s\S]{0,900}/i)?.[0],
+    html.match(/id=["']buybox["'][\s\S]{0,2800}/i)?.[0],
+    html.match(/id=["']desktop_buybox["'][\s\S]{0,2800}/i)?.[0],
+    html.match(/id=["']qualifiedBuybox["'][\s\S]{0,2800}/i)?.[0],
+    html.match(/id=["']availability_feature_div["'][\s\S]{0,1400}/i)?.[0],
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function jsonLdStock(html: string): "in" | "out" | null {
+  for (const m of html.matchAll(
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  )) {
+    const raw = m[1] || "";
+    if (/OutOfStock|Discontinued|SoldOut/i.test(raw)) return "out";
+    if (/InStock|LimitedAvailability|PreOrder/i.test(raw)) return "in";
+  }
+  return null;
+}
+
+/**
+ * Read UK availability before title, image, or price.
+ * Featured GBP / buy box wins over related-item copy. Missing buy box on a
+ * full product page with an availability widget is treated as unavailable.
+ */
+export function detectAmazonProductAvailability(html: string): {
+  available: boolean | null;
+} {
+  if (!html || looksLikeNotFoundHtml(html) || looksLikeBlockedHtml(html)) {
+    return { available: null };
+  }
+  if (!looksLikeProductHtml(html) && html.length < 400) {
+    return { available: null };
+  }
+
+  if (amazonHtmlHasFeaturedGbpPrice(html)) return { available: true };
+
+  const region = amazonAvailabilityRegion(html);
+  if (region && UNAVAILABLE_COPY_RE.test(region)) return { available: false };
+  if (/id=["']outOfStock["']/i.test(html)) return { available: false };
+
+  const stock = jsonLdStock(html);
+  if (stock === "out") return { available: false };
+
+  if (
+    /we don't know when or if this item will be back in stock/i.test(html) ||
+    /Currently unavailable/i.test(html)
+  ) {
+    return { available: false };
+  }
+
+  if (amazonHtmlHasBuyBox(html) || stock === "in") return { available: true };
+
+  const looksFullPage =
+    html.length > 20_000 ||
+    /id=["'](?:availability|buybox|desktop_buybox|qualifiedBuybox|outOfStock|availability_feature_div)["']/i.test(
+      html
+    );
+  if (
+    looksFullPage &&
+    looksLikeProductHtml(html) &&
+    !amazonHtmlHasBuyBox(html) &&
+    !amazonHtmlHasFeaturedGbpPrice(html) &&
+    (/id=["']availability["']/i.test(html) ||
+      /see all buying options/i.test(html))
+  ) {
+    return { available: false };
+  }
+
+  return { available: null };
+}
+
 /** True when the UK product page has no current selling offer. */
 export function amazonHtmlCurrentlyUnavailable(html: string): boolean {
   if (!html) return false;
-  if (
-    /customerVisiblePrice\]\[displayString\]"\s+value="(?:£|&pound;|GBP)/i.test(
-      html
-    )
-  ) {
+  if (amazonHtmlHasFeaturedGbpPrice(html)) return false;
+  return detectAmazonProductAvailability(html).available === false;
+}
+
+export function amazonReaderCurrentlyUnavailable(text: string): boolean {
+  if (!text) return false;
+  if (/"displayPrice"\s*:\s*"(?:£|GBP)/i.test(text) && !UNAVAILABLE_COPY_RE.test(text)) {
     return false;
   }
-  return /Currently unavailable/i.test(html);
+  return UNAVAILABLE_COPY_RE.test(text);
 }
 
 function looksLikeProductHtml(html: string): boolean {
@@ -556,9 +661,9 @@ export function extractPrice(
     candidates.push({ ...parsed, rank });
   };
 
+  // Availability is checked before any price extraction. Related-item or
+  // leftover hidden amounts must not become a catalog price.
   if (amazonHtmlCurrentlyUnavailable(html)) {
-    const asinVisible = extractVisiblePriceForAsin(html, asin);
-    if (asinVisible) return asinVisible;
     return { price: null, currency: null };
   }
 
@@ -810,11 +915,13 @@ export function parseAmazonReaderText(
   if (isWeakAmazonTitle(title)) title = null;
   else if (title) title = clipTitle(title);
 
+  const unavailable = amazonReaderCurrentlyUnavailable(raw);
   const imageUrl = pickReaderImage(raw, asin);
-  const unavailable = /Currently unavailable/i.test(raw);
-  const extracted = extractReaderPrice(raw);
-  const price = unavailable ? null : extracted.price;
-  const currency = unavailable ? null : extracted.currency;
+  const extracted = unavailable
+    ? { price: null, currency: null }
+    : extractReaderPrice(raw);
+  const price = extracted.price;
+  const currency = extracted.currency;
   const descMatch = raw.match(
     /(?:^|\n)(?:About this item|Product Description)\s*\n+([\s\S]{40,700}?)(?:\n#{1,3}\s|\n\* \* \*|$)/i
   );
@@ -842,6 +949,7 @@ export function parseAmazonReaderText(
     description,
     category: detected.detected ? detected.category : null,
     categoryDetected: detected.detected,
+    available: unavailable ? false : price != null ? true : null,
     detailsFetched: Boolean(title),
     sourceUrl: opts.sourceUrl,
   };
@@ -861,6 +969,7 @@ function emptyDetails(
     description: null,
     category: null,
     categoryDetected: false,
+    available: null,
     detailsFetched: Boolean(title && !isWeakAmazonTitle(title)),
     sourceUrl,
   };
@@ -876,8 +985,20 @@ function mergeDetails(
     (isUsableProductImage(extra.imageUrl) && extra.imageUrl) ||
     primary.imageUrl ||
     extra.imageUrl;
-  const price = primary.price ?? extra.price;
-  const currency = primary.price != null ? primary.currency : extra.currency;
+  const available =
+    primary.available === true || extra.available === true
+      ? true
+      : primary.available === false || extra.available === false
+        ? false
+        : (primary.available ?? extra.available ?? null);
+  const price =
+    available === false ? null : (primary.price ?? extra.price);
+  const currency =
+    available === false
+      ? null
+      : primary.price != null
+        ? primary.currency
+        : extra.currency;
   const categoryDetected = Boolean(
     primary.categoryDetected || extra.categoryDetected
   );
@@ -895,6 +1016,7 @@ function mergeDetails(
     description: primary.description || extra.description,
     category,
     categoryDetected,
+    available,
     detailsFetched: Boolean(title),
     sourceUrl: primary.detailsFetched ? primary.sourceUrl : extra.sourceUrl,
   };
@@ -928,6 +1050,7 @@ export function parseAmazonProductHtml(
       description: null,
       category: null,
       categoryDetected: false,
+      available: null,
       detailsFetched: false,
       sourceUrl: opts.sourceUrl,
     };
@@ -943,20 +1066,32 @@ export function parseAmazonProductHtml(
       description: null,
       category: null,
       categoryDetected: false,
+      available: null,
       detailsFetched: false,
       sourceUrl: opts.sourceUrl,
     };
   }
 
+  // 1. Availability before title, image, or price.
+  const availability = detectAmazonProductAvailability(html);
+  const unavailable = availability.available === false;
+
+  // 2. Title and main image, even when the listing is unavailable.
   const title = extractTitle(html);
   const imageUrl = extractImage(html, asin);
-  const { price, currency } = extractPrice(html, asin);
+
+  // 3. GBP price only when the product is available.
+  const { price, currency } = unavailable
+    ? { price: null, currency: null }
+    : extractPrice(html, asin);
   const description = extractDescription(html);
 
   const placeholder =
     asin != null ? `Amazon product ${asin}` : "Amazon product";
   const realTitle =
     title && title !== placeholder && !isWeakAmazonTitle(title) ? title : null;
+
+  // 4. Category after the listing details.
   const detected = detectAmazonCatalogCategory({ html, title: realTitle });
 
   return {
@@ -968,6 +1103,7 @@ export function parseAmazonProductHtml(
     description,
     category: detected.detected ? detected.category : null,
     categoryDetected: detected.detected,
+    available: unavailable ? false : price != null ? true : availability.available,
     detailsFetched: Boolean(realTitle),
     sourceUrl: opts.sourceUrl,
   };
@@ -998,6 +1134,7 @@ export function parseAmazonSearchHtml(
   }
 
   const window = html.slice(hit.index, hit.index + 5_000);
+  const unavailable = UNAVAILABLE_COPY_RE.test(window);
   const titleMatch =
     window.match(/<h2[^>]*>[\s\S]{0,400}?<span[^>]*>\s*([^<]{8,200})/i) ||
     window.match(/aria-label=["']([^"']{8,200})["']/i);
@@ -1019,14 +1156,16 @@ export function parseAmazonSearchHtml(
 
   let price: number | null = null;
   let currency: string | null = null;
-  for (const m of window.matchAll(
-    /<span class=["']a-offscreen["']>\s*([^<]+)/gi
-  )) {
-    const parsed = parseMoneyToken(m[1] || "");
-    if (parsed && parsed.currency === "GBP" && parsed.price > 0) {
-      price = parsed.price;
-      currency = "GBP";
-      break;
+  if (!unavailable) {
+    for (const m of window.matchAll(
+      /<span class=["']a-offscreen["']>\s*([^<]+)/gi
+    )) {
+      const parsed = parseMoneyToken(m[1] || "");
+      if (parsed && parsed.currency === "GBP" && parsed.price > 0) {
+        price = parsed.price;
+        currency = "GBP";
+        break;
+      }
     }
   }
 
@@ -1044,6 +1183,7 @@ export function parseAmazonSearchHtml(
     description: null,
     category: detected.detected ? detected.category : null,
     categoryDetected: detected.detected,
+    available: unavailable ? false : price != null ? true : null,
     detailsFetched: Boolean(realTitle),
     sourceUrl: opts.sourceUrl,
   };
@@ -1537,7 +1677,13 @@ async function convertAmountToGbp(
 async function withGbpPrice(
   details: AmazonProductDetails
 ): Promise<AmazonProductDetails> {
-  if (details.price == null) return { ...details, currency: details.currency };
+  if (details.available === false || details.price == null) {
+    return {
+      ...details,
+      price: details.available === false ? null : details.price,
+      currency: details.available === false ? null : details.currency,
+    };
+  }
   const converted = await convertAmountToGbp(details.price, details.currency);
   if (!converted) {
     // Catalog cards always render £ — drop non-GBP amounts we could not convert.
@@ -1699,7 +1845,8 @@ export async function fetchAmazonProductDetails(input: {
     mergeParsed(parsed, false);
     const ukUrl = /amazon\.co\.uk/i.test(url);
     if (ukLocationReady && !amazonHtmlNeedsUkDelivery(html)) {
-      confirmedUkUnavailable = amazonHtmlCurrentlyUnavailable(html);
+      confirmedUkUnavailable =
+        parsed.available === false || amazonHtmlCurrentlyUnavailable(html);
     }
     const needsUkOffer =
       ukUrl &&
@@ -1731,7 +1878,9 @@ export async function fetchAmazonProductDetails(input: {
               !amazonHtmlNeedsUkDelivery(html)
           );
           if (!amazonHtmlNeedsUkDelivery(html)) {
-            confirmedUkUnavailable = amazonHtmlCurrentlyUnavailable(html);
+            confirmedUkUnavailable =
+              relocatedParsed.available === false ||
+              amazonHtmlCurrentlyUnavailable(html);
           }
         }
       }
@@ -1834,6 +1983,17 @@ export async function fetchAmazonProductDetails(input: {
         categoryDetected: true,
       };
     }
+  }
+
+  if (confirmedUkUnavailable || best.available === false) {
+    best = {
+      ...best,
+      available: false,
+      price: null,
+      currency: null,
+    };
+  } else if (best.price != null) {
+    best = { ...best, available: true };
   }
 
   return withGbpPrice(best);

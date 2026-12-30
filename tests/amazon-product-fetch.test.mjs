@@ -333,6 +333,46 @@ describe("Amazon product fetch / parse", () => {
     );
     assert.equal(unavailable.detailsFetched, true);
     assert.equal(unavailable.price, null);
+    assert.equal(unavailable.available, false);
+    assert.match(unavailable.title, /makeup gift set/i);
+  });
+
+  it("checks availability before extracting a price", () => {
+    const outOfStock = fetchLib.parseAmazonProductHtml(
+      `
+        <span id="productTitle">QiEco reusable metal drinking straw set</span>
+        <div id="availability">Out of stock</div>
+        <div id="corePrice_feature_div"><span class="a-offscreen">£12.49</span></div>
+      `,
+      {
+        sourceUrl: "https://www.amazon.co.uk/dp/B08VGN9TQL",
+        asin: "B08VGN9TQL",
+      }
+    );
+    assert.equal(outOfStock.available, false);
+    assert.equal(outOfStock.price, null);
+    assert.match(outOfStock.title, /QiEco/i);
+
+    const missingBuyBox = fetchLib.detectAmazonProductAvailability(`
+      <span id="productTitle">Bamboogaloo bamboo toothbrushes</span>
+      <div id="availability">Currently unavailable.</div>
+      <div id="desktop_buybox"></div>
+    `);
+    assert.equal(missingBuyBox.available, false);
+
+    const inStock = fetchLib.parseAmazonProductHtml(
+      `
+        <span id="productTitle">Harbour Housewares Glass Containers</span>
+        <input type="hidden" name="items[0.base][customerVisiblePrice][displayString]" value="£16.99" />
+        <input id="add-to-cart-button" />
+      `,
+      {
+        sourceUrl: "https://www.amazon.co.uk/dp/B0DXQB6VPW",
+        asin: "B0DXQB6VPW",
+      }
+    );
+    assert.equal(inStock.available, true);
+    assert.equal(inStock.price, 16.99);
   });
 
   it("detects Kitchen and Stationery from Amazon department titles", () => {

@@ -70,6 +70,7 @@ export async function GET(request: NextRequest) {
       description: details.description,
       category: details.category,
       categoryDetected: details.categoryDetected,
+      available: details.available,
       detailsFetched: details.detailsFetched,
     };
     // Do not cache a CDN placeholder photo — a later retry often gets the real image.
@@ -92,6 +93,7 @@ export async function GET(request: NextRequest) {
         description: null,
         category: null,
         categoryDetected: false,
+        available: null,
         detailsFetched: false,
       },
       { headers: noStore }
