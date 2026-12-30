@@ -29,11 +29,12 @@ import {
 import {
   AMAZON_SEE_PRICE_LABEL,
   formatCatalogPrice,
+  polishAmazonCatalogProduct,
 } from "@/lib/amazon-catalog-display";
 import type { Product } from "@/types";
 
 export function MarketplaceProductDetail({
-  product,
+  product: incomingProduct,
   onClose,
   onAdd,
   addedLabel,
@@ -45,6 +46,7 @@ export function MarketplaceProductDetail({
   addedLabel?: string;
   addLabel?: string;
 }) {
+  const product = polishAmazonCatalogProduct(incomingProduct);
   const isService = isServiceListing(product);
   const isRental = isRentalListing(product);
   const isAffiliate = isAffiliateProduct(product);

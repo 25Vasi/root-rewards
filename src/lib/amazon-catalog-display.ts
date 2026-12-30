@@ -5,7 +5,6 @@
  */
 
 import {
-  amazonCdnImageUrl,
   AMAZON_FALLBACK_DISPLAY_NAME,
   extractAsinFromAmazonUrl,
   titleFromAmazonProductUrl,
@@ -20,7 +19,7 @@ export const AMAZON_FALLBACK_DESCRIPTION =
   "Sold on Amazon UK. Open the listing for the current price and delivery options.";
 
 const PLACEHOLDER_TITLE_RE =
-  /^(?:amazon(?:\s+uk)?\s+product)(?:\s+[A-Z0-9]{8,10})?$/i;
+  /^(?:amazon(?:\s+uk)?\s+(?:product|listing))(?:\s+[A-Z0-9]{8,10})?$/i;
 
 export function isAmazonPlaceholderTitle(
   name: string | null | undefined
@@ -202,7 +201,19 @@ export function formatAmazonBulkSuccessMessage(opts: {
     typeof opts.priceFallback === "number"
       ? opts.priceFallback
       : Math.max(0, opts.added - priced);
-  return `Added ${opts.added} Amazon ${noun} (${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon; ${opts.full} with full details: title, image, and price; ${opts.partial} partial; ${opts.fallback} ASIN fallback).`;
+  return `Added ${opts.added} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon.`;
+}
+
+export function formatAmazonRefreshSuccessMessage(opts: {
+  refreshed: number;
+  full: number;
+  partial: number;
+  fallback: number;
+  priced: number;
+  priceFallback: number;
+}): string {
+  const noun = opts.refreshed === 1 ? "listing" : "listings";
+  return `Refreshed ${opts.refreshed} Amazon ${noun}. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${opts.priced} with a real GBP price; ${opts.priceFallback} fell back to See price on Amazon.`;
 }
 
 export function amazonDisplayDescription(
@@ -235,7 +246,9 @@ export function amazonDisplayDescription(
     /find the biggest selection of products/i.test(d) ||
     /great prices on .{0,80}home brands/i.test(d) ||
     /free next day delivery on prime/i.test(d) ||
-    /^amazon\.co\.uk[:\s]/i.test(d)
+    /^amazon\.co\.uk[:\s]/i.test(d) ||
+    /:\s*amazon\.co\.uk\b/i.test(d) ||
+    /\bamazon\.co\.uk\s*:/i.test(d)
   ) {
     return AMAZON_FALLBACK_DESCRIPTION;
   }
@@ -245,7 +258,12 @@ export function amazonDisplayDescription(
     .toLowerCase();
   if (cleanTitle.length >= 16) {
     const head = d.toLowerCase();
-    if (head === cleanTitle || head.startsWith(cleanTitle.slice(0, 48))) {
+    const titleHead = cleanTitle.slice(0, 48);
+    if (
+      head === cleanTitle ||
+      head.startsWith(titleHead) ||
+      head.includes(titleHead)
+    ) {
       return AMAZON_FALLBACK_DESCRIPTION;
     }
   }
@@ -258,18 +276,10 @@ export function amazonDisplayImageUrl(opts: {
   amazonAffiliateUrl?: string | null;
 }): string {
   const current = String(opts.imageUrl ?? "").trim();
-  const asin =
-    opts.asin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
-    extractAsinFromAmazonUrl(opts.amazonAffiliateUrl) ||
-    null;
-  const placeholder =
-    !current ||
-    current === "/eco-cards.svg" ||
-    current === "/eco-tote.svg" ||
-    current === "/eco-tent.svg";
-  if (!placeholder) return current;
-  if (asin && asin.length >= 8) return amazonCdnImageUrl(asin);
-  return current || "/eco-cards.svg";
+  if (isRealAmazonProductImage(current)) return current;
+  // Neutral catalog placeholder when no real product photo is available.
+  // Amazon CDN /images/P/ crops are not treated as finished card photos.
+  return "/eco-cards.svg";
 }
 
 export type AmazonDisplayProduct = Pick<

@@ -57,6 +57,7 @@ import {
 import {
   AMAZON_SEE_PRICE_LABEL,
   formatCatalogPrice,
+  polishAmazonCatalogProduct,
 } from "@/lib/amazon-catalog-display";
 import { hydrateAmazonMarketplaceProducts } from "@/lib/amazon-catalog-hydrate";
 import { hasProductSpecs } from "@/lib/product-details";
@@ -287,7 +288,9 @@ function MarketplaceClientInner({
     const seeded = (initialPublicRef.current?.products ?? []) as Product[];
     // Keep the server snapshot in the list. Replacing it with this device's
     // localStorage hides a shop that was approved on another phone.
-    const immediate = mergeCatalogProducts([sellerNow, seeded]);
+    const immediate = mergeCatalogProducts([sellerNow, seeded]).map((product) =>
+      polishAmazonCatalogProduct(product)
+    );
     if (!stale() && immediate.length > 0) {
       setCatalog(immediate);
       setCatalogLoading(false);
@@ -310,7 +313,7 @@ function MarketplaceClientInner({
           live,
           durableProducts,
         ]);
-        const base =
+        const mergedBase =
           merged.length > 0
             ? merged
             : durableProducts.length > 0
@@ -318,6 +321,9 @@ function MarketplaceClientInner({
               : live.length > 0
                 ? live
                 : sellerNow;
+        const base = mergedBase.map((product) =>
+          polishAmazonCatalogProduct(product)
+        );
         setCatalog(base);
         const hydrated = await hydrateAmazonMarketplaceProducts(base);
         if (!stale()) setCatalog(hydrated);
@@ -336,8 +342,11 @@ function MarketplaceClientInner({
         } catch {
           fallback = mergeCatalogProducts([sellerNow, seeded]);
         }
-        setCatalog(fallback);
-        const next = await withLeaValleyHires(fallback);
+        const polishedFallback = fallback.map((product) =>
+          polishAmazonCatalogProduct(product)
+        );
+        setCatalog(polishedFallback);
+        const next = await withLeaValleyHires(polishedFallback);
         if (!stale()) setCatalog(next);
       })
       .finally(() => {
@@ -1560,7 +1569,7 @@ function ListingGrid({
                 <span
                   className={
                     formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
-                      ? "min-w-0 text-sm font-semibold text-primary sm:text-base"
+                      ? "min-w-0 text-base font-semibold leading-snug text-primary sm:text-lg"
                       : "text-lg font-semibold tabular-nums text-primary sm:text-xl"
                   }
                 >

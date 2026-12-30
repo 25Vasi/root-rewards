@@ -34,6 +34,7 @@ import {
 import { isAffiliateProduct } from "@/lib/commerce-type";
 import {
   AMAZON_SEE_PRICE_LABEL,
+  amazonDisplayTitle,
   formatCatalogPrice,
 } from "@/lib/amazon-catalog-display";
 import { listingTypeLabel } from "@/lib/listing-categories";
@@ -244,10 +245,17 @@ function buildProductRows(
     const amazonAffiliate =
       product.commerceType === "affiliate" ||
       Boolean(product.amazonAffiliateUrl?.trim());
+    const displayName = amazonAffiliate
+      ? amazonDisplayTitle({
+          name: product.name,
+          asin: product.amazonAsin,
+          amazonAffiliateUrl: product.amazonAffiliateUrl,
+        })
+      : product.name;
     rows.push({
       key: product.id,
       id: product.id,
-      name: product.name,
+      name: displayName,
       description: product.description,
       category: product.category,
       price: product.price,
@@ -257,6 +265,7 @@ function buildProductRows(
       shopName: hit?.shop.shopName,
       shopUid: hit?.shop.uid,
       searchFields: [
+        displayName,
         product.name,
         product.category,
         listingTypeLabel(product.listingType),

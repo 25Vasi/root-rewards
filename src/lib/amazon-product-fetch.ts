@@ -1719,7 +1719,8 @@ export async function fetchAmazonProductDetails(input: {
     !best.title &&
     slugTitle &&
     !/^Amazon product /i.test(slugTitle) &&
-    slugTitle !== "Amazon UK product"
+    slugTitle !== "Amazon UK product" &&
+    slugTitle !== "Amazon UK listing"
   ) {
     // Keep detailsFetched false so bulk UI still counts this as ASIN/slug fallback,
     // but surface the slug so callers can show a human title if they choose.
