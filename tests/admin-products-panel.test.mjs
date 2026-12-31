@@ -27,6 +27,7 @@ describe("Admin Products panel consistency", () => {
     assert.match(panel, /amazonDisplayTitle/);
     assert.match(panel, /Search name, description, ASIN, or Amazon URL/);
     assert.match(panel, /ASIN \{row\.amazonAsin\}/);
+    assert.match(panel, /font-mono text-sm font-semibold tracking-wide text-primary/);
     assert.match(panel, /Possible duplicate/);
     assert.match(panel, /catalogAmazonAsin/);
     assert.doesNotMatch(panel, /row\.status !== "live"/);

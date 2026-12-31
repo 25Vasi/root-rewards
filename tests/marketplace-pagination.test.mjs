@@ -113,6 +113,23 @@ describe("marketplace listing UI uses batches", () => {
     assert.doesNotMatch(client, /items=\{filteredListings\}/);
   });
 
+  it("shows Amazon price or See price on Amazon in the normal price area", () => {
+    const client = read("src/app/(marketing)/marketplace/MarketplaceClient.tsx");
+    const detail = read("src/components/marketplace/marketplace-product-detail.tsx");
+    assert.match(client, /formatCatalogPrice\(product\)/);
+    assert.match(client, /AMAZON_SEE_PRICE_LABEL/);
+    assert.match(client, /Shop Amazon UK|ProductPartnerLinks/);
+    assert.doesNotMatch(
+      client,
+      /rounded-lg border border-primary\/20 bg-primary\/5/
+    );
+    assert.doesNotMatch(
+      detail,
+      /rounded-lg border border-primary\/20 bg-primary\/5/
+    );
+    assert.match(client, /min-h-12 px-4 text-sm sm:min-h-11/);
+  });
+
   it("leaves the admin product list unpaged", () => {
     const admin = read("src/components/admin/admin-products-panel.tsx");
     assert.doesNotMatch(admin, /MARKETPLACE_BATCH_SIZE/);

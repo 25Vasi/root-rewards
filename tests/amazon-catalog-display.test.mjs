@@ -170,11 +170,58 @@ describe("Amazon catalog display polish", () => {
     assert.match(
       display.formatAmazonBulkSuccessMessage({
         added: 3,
+        created: 3,
+        skipped: 0,
         full: 2,
         partial: 1,
         fallback: 0,
       }),
-      /Newly added 3\. Already listed: 0 \(0 updated, 0 skipped\)\. Failed: 0\. Unavailable: 1\. 2 available\. 2 with full details \(title, image, and price\); 1 partial; 0 fallback\. 2 with a real GBP price; 1 fell back to See price on Amazon\. 0 with a detected category; 3 fell back to Home/
+      /Added 3 new products\. Failed: 0\. Unavailable: 1\. 2 available\. 2 with full details \(title, image, and price\); 1 partial; 0 fallback\. 2 with a real GBP price; 1 fell back to See price on Amazon\. 0 with a detected category; 3 fell back to Home/
+    );
+    assert.equal(
+      display.formatAmazonBulkSuccessMessage({
+        added: 3,
+        created: 3,
+        skipped: 2,
+        skippedProducts: ["Harbour Housewares Glass Containers", "B08GMBM71Q"],
+        full: 2,
+        partial: 1,
+        fallback: 0,
+        failed: 0,
+        available: 2,
+        unavailable: 1,
+        priced: 2,
+        priceFallback: 1,
+        categoryDetected: 0,
+        categoryFallback: 3,
+      }),
+      "Added 3 new products. 2 already existed and were skipped: Harbour Housewares Glass Containers, B08GMBM71Q. Failed: 0. Unavailable: 1. 2 available. 2 with full details (title, image, and price); 1 partial; 0 fallback. 2 with a real GBP price; 1 fell back to See price on Amazon. 0 with a detected category; 3 fell back to Home."
+    );
+    assert.equal(
+      display.formatAmazonBulkSuccessMessage({
+        added: 0,
+        created: 0,
+        skipped: 1,
+        skippedProducts: ["Humble Bamboo Toothbrush"],
+        full: 0,
+        partial: 0,
+        fallback: 0,
+      }),
+      "Added 0 new products. 1 already existed and was skipped: Humble Bamboo Toothbrush."
+    );
+    assert.equal(
+      display.amazonExistingListingLabel({
+        name: "Amazon product B08GMBM71Q",
+        asin: "B08GMBM71Q",
+      }),
+      "B08GMBM71Q"
+    );
+    assert.equal(
+      display.amazonExistingListingLabel({
+        name: "Humble Bamboo Toothbrush",
+        asin: "B08GMBM71Q",
+      }),
+      "Humble Bamboo Toothbrush"
     );
     assert.match(
       display.formatAmazonRefreshSuccessMessage({

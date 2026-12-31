@@ -635,7 +635,7 @@ export function AdminProductsPanel({
                         </Badge>
                       ) : null}
                       {row.amazonAsin ? (
-                        <Badge variant="outline" className="font-mono font-normal">
+                        <Badge className="bg-stone-100 font-mono text-xs font-semibold text-stone-900">
                           ASIN {row.amazonAsin}
                         </Badge>
                       ) : null}
@@ -655,6 +655,11 @@ export function AdminProductsPanel({
                         </Badge>
                       ) : null}
                     </div>
+                    {row.amazonAsin ? (
+                      <p className="mt-1 font-mono text-sm font-semibold tracking-wide text-primary">
+                        ASIN {row.amazonAsin}
+                      </p>
+                    ) : null}
                     {row.detailLine ? (
                       <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
                         {row.detailLine}

@@ -1745,12 +1745,14 @@ function ListingGrid({
                 <span className="text-sm font-medium text-muted-foreground">
                   Details to book
                 </span>
-              ) : formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL ? (
-                <span className="inline-flex min-h-9 max-w-full items-center rounded-lg border border-primary/20 bg-primary/5 px-2.5 py-1.5 text-sm font-medium leading-snug text-primary">
-                  {AMAZON_SEE_PRICE_LABEL}
-                </span>
               ) : (
-                <span className="text-lg font-semibold tabular-nums text-primary sm:text-xl">
+                <span
+                  className={
+                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
+                      ? "text-base font-semibold leading-snug text-primary sm:text-lg"
+                      : "text-lg font-semibold tabular-nums text-primary sm:text-xl"
+                  }
+                >
                   {formatCatalogPrice(product)}
                 </span>
               )}

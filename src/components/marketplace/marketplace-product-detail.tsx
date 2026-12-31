@@ -141,15 +141,15 @@ export function MarketplaceProductDetail({
             />
             <div className="min-w-0 flex-1">
               {!isService ? (
-                formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL ? (
-                  <p className="inline-flex items-center rounded-lg border border-primary/20 bg-primary/5 px-2.5 py-1.5 font-heading text-base font-medium text-primary sm:text-lg">
-                    {AMAZON_SEE_PRICE_LABEL}
-                  </p>
-                ) : (
-                  <p className="font-heading text-3xl font-semibold tabular-nums text-primary">
-                    {formatCatalogPrice(product)}
-                  </p>
-                )
+                <p
+                  className={
+                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
+                      ? "font-heading text-xl font-semibold leading-snug text-primary sm:text-2xl"
+                      : "font-heading text-3xl font-semibold tabular-nums text-primary"
+                  }
+                >
+                  {formatCatalogPrice(product)}
+                </p>
               ) : null}
               <div className="mt-2 flex flex-wrap gap-2">
                 <Badge variant="outline">{product.category}</Badge>
