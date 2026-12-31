@@ -31,6 +31,8 @@ import {
   type AdminProductStatus,
   type AdminProductStatusFilter,
 } from "@/lib/admin-queue-filters";
+import { catalogAmazonAsin } from "@/lib/amazon-affiliate";
+import { amazonAsinDuplicateCounts } from "@/lib/amazon-duplicate";
 import { isAffiliateProduct } from "@/lib/commerce-type";
 import {
   AMAZON_SEE_PRICE_LABEL,
@@ -64,6 +66,8 @@ type ProductRow = {
   metaLine: string;
   detailLine: string;
   amazonLine?: string;
+  amazonAsin?: string;
+  amazonDuplicate?: boolean;
   amazonAvailability?: "Available" | "Unavailable" | "See price on Amazon" | null;
   lowStock: boolean;
   shopName?: string;
@@ -159,6 +163,7 @@ function catalogMeta(product: AdminCatalogProduct) {
           ? "Stock N/A"
           : `${product.stock ?? 0} in stock`;
   const amazonUrl = product.amazonAffiliateUrl?.trim();
+  const amazonAsin = catalogAmazonAsin(product) ?? undefined;
   return {
     listingType,
     typeLabel: listingTypeLabel(product.listingType),
@@ -172,9 +177,12 @@ function catalogMeta(product: AdminCatalogProduct) {
       : amazonUrl
         ? truncateLine(amazonUrl, 90)
         : "",
+    amazonAsin,
     amazonLine: amazonUrl
-      ? `${product.amazonAsin ? `${product.amazonAsin} · ` : ""}${truncateLine(amazonUrl, 88)}`
-      : undefined,
+      ? `${amazonAsin ? `${amazonAsin} · ` : ""}${truncateLine(amazonUrl, 88)}`
+      : amazonAsin
+        ? amazonAsin
+        : undefined,
     amazonAvailability: amazonAdminAvailabilityStatus(product),
     lowStock:
       listingType === "product" &&
@@ -238,6 +246,7 @@ function buildProductRows(
 
   const rows: ProductRow[] = [];
   const seen = new Set<string>();
+  const asinCounts = amazonAsinDuplicateCounts(catalog);
 
   for (const product of catalog) {
     const hit = sellerById.get(product.id);
@@ -277,11 +286,15 @@ function buildProductRows(
         product.description ?? "",
         product.amazonAffiliateUrl ?? "",
         product.amazonAsin ?? "",
+        meta.amazonAsin ?? "",
         amazonAdminAvailabilityStatus(product) ?? "",
       ],
       catalog: product,
       sellerProduct: hit?.product,
       sellerUid: hit?.shop.uid,
+      amazonDuplicate: Boolean(
+        meta.amazonAsin && (asinCounts.get(meta.amazonAsin) ?? 0) > 1
+      ),
       ...meta,
     });
   }
@@ -506,7 +519,7 @@ export function AdminProductsPanel({
             type="search"
             value={productQuery}
             onChange={(e) => setProductQuery(e.target.value)}
-            placeholder="Search name, description, or Amazon URL"
+            placeholder="Search name, description, ASIN, or Amazon URL"
             autoComplete="off"
             className="h-11 w-full rounded-lg border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:max-w-md sm:text-sm"
           />
@@ -619,6 +632,16 @@ export function AdminProductsPanel({
                           }
                         >
                           {row.amazonAvailability}
+                        </Badge>
+                      ) : null}
+                      {row.amazonAsin ? (
+                        <Badge variant="outline" className="font-mono font-normal">
+                          ASIN {row.amazonAsin}
+                        </Badge>
+                      ) : null}
+                      {row.amazonDuplicate ? (
+                        <Badge className="bg-amber-200 text-amber-950">
+                          Possible duplicate
                         </Badge>
                       ) : null}
                       {row.providerLine ? (

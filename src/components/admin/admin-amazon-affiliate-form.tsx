@@ -17,6 +17,12 @@ import {
   saveAdminCatalogProduct,
   type AdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
+import {
+  extractAsinFromAmazonUrl,
+  isAmazonShortLink,
+  isBareAmazonAsin,
+} from "@/lib/amazon-affiliate";
+import { formatAmazonDuplicateSaveMessage } from "@/lib/amazon-duplicate";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
   AMAZON_IMPORT_CATEGORIES,
@@ -98,6 +104,30 @@ export function AdminAmazonAffiliateForm({
 
     setSaving(true);
     try {
+      let amazonAsin =
+        extractAsinFromAmazonUrl(amazonAffiliateUrl) ||
+        (isBareAmazonAsin(amazonAffiliateUrl)
+          ? amazonAffiliateUrl.trim().toUpperCase()
+          : null);
+      if (!amazonAsin && isAmazonShortLink(amazonAffiliateUrl) && user?.email) {
+        try {
+          const res = await fetch("/api/admin/amazon-product", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-admin-email": user.email,
+            },
+            body: JSON.stringify({ url: amazonAffiliateUrl }),
+          });
+          if (res.ok) {
+            const payload = (await res.json()) as { asin?: string | null };
+            amazonAsin = payload.asin?.trim() || null;
+          }
+        } catch {
+          amazonAsin = amazonAsin;
+        }
+      }
+
       const result = await saveAdminCatalogProduct(
         {
           name,
@@ -109,6 +139,7 @@ export function AdminAmazonAffiliateForm({
           listingType: "product",
           commerceType: "affiliate",
           amazonAffiliateUrl,
+          amazonAsin: amazonAsin || undefined,
           imageUrl,
           amazonAvailable: null,
         },
@@ -123,12 +154,16 @@ export function AdminAmazonAffiliateForm({
 
       await onSaved(result.product);
       setForm(emptyForm());
+      const duplicateCopy = formatAmazonDuplicateSaveMessage({
+        action: result.duplicateAction ?? "created",
+        name: result.product.name,
+      });
       setSuccess(
         result.persist === "firestore"
-          ? `“${result.product.name}” is live on Marketplace (Shop Amazon).`
+          ? duplicateCopy
           : result.warning
-            ? `“${result.product.name}” saved. ${result.warning}`
-            : `“${result.product.name}” saved on this device.`
+            ? `${duplicateCopy} ${result.warning}`
+            : `${duplicateCopy} Saved on this device.`
       );
     } catch (err) {
       setError(

@@ -28,6 +28,7 @@ import zlib from "node:zlib";
 
 import {
   amazonCdnImageUrl,
+  extractAsinFromAmazonHtml,
   extractAsinFromAmazonUrl,
   getAmazonHost,
   isBareAmazonAsin,
@@ -1038,7 +1039,8 @@ export function parseAmazonProductHtml(
 ): AmazonProductDetails {
   const asin =
     opts.asin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
-    extractAsinFromAmazonUrl(opts.sourceUrl);
+    extractAsinFromAmazonUrl(opts.sourceUrl) ||
+    extractAsinFromAmazonHtml(html);
 
   if (looksLikeNotFoundHtml(html) || /<title[^>]*>\s*Page Not Found/i.test(html)) {
     return {
@@ -1994,6 +1996,16 @@ export async function fetchAmazonProductDetails(input: {
     };
   } else if (best.price != null) {
     best = { ...best, available: true };
+  }
+
+  if (!best.asin) {
+    best = {
+      ...best,
+      asin:
+        extractAsinFromAmazonUrl(best.sourceUrl) ||
+        extractAsinFromAmazonUrl(sourceUrl) ||
+        null,
+    };
   }
 
   return withGbpPrice(best);

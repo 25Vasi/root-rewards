@@ -50,8 +50,10 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(display, /fallback/);
     assert.match(display, /real GBP price/);
     assert.match(display, /fell back to See price on Amazon/);
-    assert.match(display, /available; /);
-    assert.match(display, /unavailable/);
+    assert.match(display, /Newly added/);
+    assert.match(display, /Already listed/);
+    assert.match(display, /Failed:/);
+    assert.match(display, /Unavailable:/);
     assert.match(form, /priceFallback/);
     assert.match(form, /fetched\.price|opts\.fetched\.price/);
     assert.match(form, /\/product-placeholder\.svg/);
@@ -65,7 +67,11 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /Refresh existing Amazon listings/);
     assert.match(form, /fill missing titles/);
     assert.match(form, /listAdminCatalogProducts/);
-    assert.match(form, /catalogAsin\(row\) === parsed\.asin/);
+    assert.match(form, /findCatalogProductByAsin/);
+    assert.match(form, /resolvedAsin/);
+    assert.match(form, /created/);
+    assert.match(form, /updated/);
+    assert.match(form, /skipped/);
     assert.match(form, /existing/);
     assert.match(form, /Keep a saved GBP price when the latest fetch has no confirmed featured amount/);
     assert.match(form, /Unavailable listings never keep or invent a GBP amount/);
