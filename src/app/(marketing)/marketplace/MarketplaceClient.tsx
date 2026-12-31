@@ -60,6 +60,7 @@ import {
   polishAmazonCatalogProduct,
 } from "@/lib/amazon-catalog-display";
 import { hydrateAmazonMarketplaceProducts } from "@/lib/amazon-catalog-hydrate";
+import { dedupeAmazonMarketplaceProducts } from "@/lib/amazon-duplicate";
 import { hasProductSpecs } from "@/lib/product-details";
 import { mergeLeaValleyHires, isLeaValleyHireListing } from "@/lib/lea-valley-guest";
 import { isStudioOrganicTee, STUDIO_TEE_ECO } from "@/lib/studio-listing";
@@ -295,8 +296,10 @@ function MarketplaceClientInner({
     const seeded = (initialPublicRef.current?.products ?? []) as Product[];
     // Keep the server snapshot in the list. Replacing it with this device's
     // localStorage hides a shop that was approved on another phone.
-    const immediate = mergeCatalogProducts([sellerNow, seeded]).map((product) =>
-      polishAmazonCatalogProduct(product)
+    const immediate = dedupeAmazonMarketplaceProducts(
+      mergeCatalogProducts([sellerNow, seeded]).map((product) =>
+        polishAmazonCatalogProduct(product)
+      )
     );
     if (!stale() && immediate.length > 0) {
       setCatalog(immediate);
@@ -328,13 +331,17 @@ function MarketplaceClientInner({
               : live.length > 0
                 ? live
                 : sellerNow;
-        const base = mergedBase.map((product) =>
-          polishAmazonCatalogProduct(product)
+        const base = dedupeAmazonMarketplaceProducts(
+          mergedBase.map((product) => polishAmazonCatalogProduct(product))
         );
         setCatalog(base);
-        const hydrated = await hydrateAmazonMarketplaceProducts(base);
+        const hydrated = dedupeAmazonMarketplaceProducts(
+          await hydrateAmazonMarketplaceProducts(base)
+        );
         if (!stale()) setCatalog(hydrated);
-        const next = await withLeaValleyHires(hydrated);
+        const next = dedupeAmazonMarketplaceProducts(
+          await withLeaValleyHires(hydrated)
+        );
         if (!stale()) setCatalog(next);
       })
       .catch(async (err) => {
@@ -349,11 +356,13 @@ function MarketplaceClientInner({
         } catch {
           fallback = mergeCatalogProducts([sellerNow, seeded]);
         }
-        const polishedFallback = fallback.map((product) =>
-          polishAmazonCatalogProduct(product)
+        const polishedFallback = dedupeAmazonMarketplaceProducts(
+          fallback.map((product) => polishAmazonCatalogProduct(product))
         );
         setCatalog(polishedFallback);
-        const next = await withLeaValleyHires(polishedFallback);
+        const next = dedupeAmazonMarketplaceProducts(
+          await withLeaValleyHires(polishedFallback)
+        );
         if (!stale()) setCatalog(next);
       })
       .finally(() => {

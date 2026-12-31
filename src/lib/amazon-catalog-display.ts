@@ -201,8 +201,18 @@ export function formatAmazonBulkSuccessMessage(opts: {
   categoryFallback?: number;
   available?: number;
   unavailable?: number;
+  created?: number;
+  updated?: number;
+  skipped?: number;
+  failed?: number;
 }): string {
-  const noun = opts.added === 1 ? "product" : "products";
+  const created =
+    typeof opts.created === "number" ? opts.created : opts.added;
+  const updated = typeof opts.updated === "number" ? opts.updated : 0;
+  const skipped = typeof opts.skipped === "number" ? opts.skipped : 0;
+  const failed = typeof opts.failed === "number" ? opts.failed : 0;
+  const saved = created + updated + skipped;
+  const noun = saved === 1 ? "product" : "products";
   const priced =
     typeof opts.priced === "number" ? opts.priced : opts.full;
   const priceFallback =
@@ -221,7 +231,8 @@ export function formatAmazonBulkSuccessMessage(opts: {
     typeof opts.unavailable === "number"
       ? opts.unavailable
       : Math.max(0, opts.added - available);
-  return `Added ${opts.added} Amazon ${noun}. ${available} available; ${unavailable} unavailable. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} fell back to Home.`;
+  const already = updated + skipped;
+  return `Newly added ${created}. Already listed: ${already} (${updated} updated, ${skipped} skipped). Failed: ${failed}. Unavailable: ${unavailable}. ${available} available. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} fell back to Home. ${saved} Amazon ${noun} processed.`;
 }
 
 export function formatAmazonRefreshSuccessMessage(opts: {

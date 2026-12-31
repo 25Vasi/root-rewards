@@ -11,11 +11,19 @@ import {
 
 import { isAdminUser } from "@/lib/admin";
 import {
+  catalogAmazonAsin,
   ensureAmazonAffiliateTag,
   extractAsinFromAmazonUrl,
   isValidAmazonAffiliateUrl,
+  normalizeAmazonAsin,
   normalizeAmazonProductUrl,
 } from "@/lib/amazon-affiliate";
+import {
+  dedupeAmazonMarketplaceProducts,
+  findCatalogProductByAsin,
+  mergeAmazonDuplicateFields,
+  type AmazonDuplicateAction,
+} from "@/lib/amazon-duplicate";
 import {
   PRODUCT_PLACEHOLDER_IMAGE,
   polishAmazonCatalogProduct,
@@ -69,6 +77,7 @@ export type AdminProductInput = {
   listingType: ListingType;
   commerceType: CommerceType;
   amazonAffiliateUrl?: string;
+  amazonAsin?: string;
   imageUrl?: string;
   /** Last known amazon.co.uk stock for affiliate rows. */
   amazonAvailable?: boolean | null;
@@ -101,6 +110,8 @@ export type SaveAdminProductResult = {
   persist: "firestore" | "local";
   /** Only set when Firebase is unavailable (local-only mode) */
   warning?: string;
+  /** Amazon add: created a new row, updated an existing ASIN, or skipped. */
+  duplicateAction?: AmazonDuplicateAction;
 };
 
 function loadLocal(): AdminCatalogProduct[] {
@@ -529,6 +540,12 @@ function buildFromInput(input: AdminProductInput): AdminCatalogProduct {
       listingType === "product" && commerceType === "affiliate"
         ? input.amazonAffiliateUrl
         : undefined,
+    amazonAsin:
+      listingType === "product" && commerceType === "affiliate"
+        ? normalizeAmazonAsin(input.amazonAsin) ||
+          extractAsinFromAmazonUrl(input.amazonAffiliateUrl) ||
+          undefined
+        : undefined,
     amazonAvailable:
       listingType === "product" && commerceType === "affiliate"
         ? input.amazonAvailable === true
@@ -689,7 +706,7 @@ export async function listLiveMarketplaceProducts(): Promise<Product[]> {
   } catch (err) {
     console.warn("[products] Studio shop was not added", err);
   }
-  return catalog;
+  return dedupeAmazonMarketplaceProducts(catalog);
 }
 
 function withStudioProducts(catalog: Product[], extra: Product[]): Product[] {
@@ -734,11 +751,57 @@ export async function saveAdminCatalogProduct(
     throw new Error("Not authorized to save products.");
   }
 
-  const product = buildFromInput(input);
+  let product = buildFromInput(input);
   if (opts.existingCreatedAt) {
     product.createdAt = opts.existingCreatedAt;
   }
   product.updatedAt = new Date().toISOString();
+
+  let duplicateAction: AmazonDuplicateAction | undefined;
+  const addingAmazon =
+    product.commerceType === "affiliate" &&
+    (product.listingType ?? "product") === "product" &&
+    !input.id?.trim();
+  if (addingAmazon) {
+    const asin =
+      catalogAmazonAsin(product) ||
+      normalizeAmazonAsin(input.amazonAsin) ||
+      extractAsinFromAmazonUrl(input.amazonAffiliateUrl);
+    if (asin) {
+      product.amazonAsin = asin;
+      let catalog: AdminCatalogProduct[] = [];
+      try {
+        catalog = await listAdminCatalogProducts();
+      } catch (err) {
+        throw new Error(
+          err instanceof Error
+            ? `Could not check existing Amazon listings: ${err.message}`
+            : "Could not check existing Amazon listings."
+        );
+      }
+      const existing = findCatalogProductByAsin(catalog, asin);
+      if (existing) {
+        const merged = mergeAmazonDuplicateFields(existing, product);
+        if (!merged.changed) {
+          return {
+            product: existing,
+            persist: isFirebaseClientConfigured() ? "firestore" : "local",
+            duplicateAction: "skipped",
+          };
+        }
+        product = {
+          ...existing,
+          ...merged.product,
+          id: existing.id,
+          createdAt: existing.createdAt ?? product.createdAt,
+          updatedAt: new Date().toISOString(),
+        };
+        duplicateAction = "updated";
+      } else {
+        duplicateAction = "created";
+      }
+    }
+  }
 
   if (isFirebaseClientConfigured()) {
     const db = getFirebaseFirestore();
@@ -751,7 +814,7 @@ export async function saveAdminCatalogProduct(
       await setDoc(doc(db, "products", product.id), toFirestorePayload(product));
       upsertLocal(product);
       notifyCatalogUpdated();
-      return { product, persist: "firestore" };
+      return { product, persist: "firestore", duplicateAction };
     } catch (e) {
       console.error("[products] Firestore save/update failed", e);
       throw new Error(firestoreErrorMessage(e));
@@ -766,6 +829,7 @@ export async function saveAdminCatalogProduct(
     persist: "local",
     warning:
       "Firebase is not configured — product saved on this device only.",
+    duplicateAction,
   };
 }
 

@@ -18,10 +18,12 @@ import {
   type AdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
 import {
+  catalogAmazonAsin,
   extractAsinFromAmazonUrl,
   parseAmazonBulkLine,
   splitAmazonBulkLines,
 } from "@/lib/amazon-affiliate";
+import { findCatalogProductByAsin } from "@/lib/amazon-duplicate";
 import {
   amazonDisplayDescription,
   amazonDisplayTitle,
@@ -46,6 +48,7 @@ export type AdminAmazonBulkAffiliateFormProps = {
 type BulkFailure = { input: string; reason: string };
 
 type AmazonFetchPayload = {
+  asin?: string | null;
   title?: string | null;
   imageUrl?: string | null;
   price?: number | null;
@@ -151,11 +154,7 @@ export function AdminAmazonBulkAffiliateForm({
   }
 
   function catalogAsin(product: AdminCatalogProduct): string | null {
-    return (
-      product.amazonAsin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
-      extractAsinFromAmazonUrl(product.amazonAffiliateUrl) ||
-      null
-    );
+    return catalogAmazonAsin(product);
   }
 
   async function persistFetchedProduct(opts: {
@@ -235,6 +234,7 @@ export function AdminAmazonBulkAffiliateForm({
         listingType: "product",
         commerceType: "affiliate",
         amazonAffiliateUrl: opts.parsed.affiliateUrl,
+        amazonAsin: opts.parsed.asin || undefined,
         imageUrl,
         amazonAvailable,
       },
@@ -307,6 +307,9 @@ export function AdminAmazonBulkAffiliateForm({
     const categoryOverride = category.trim();
     const nextFailures: BulkFailure[] = [];
     let added = 0;
+    let created = 0;
+    let updated = 0;
+    const skipped = 0;
     let full = 0;
     let partial = 0;
     let fallback = 0;
@@ -322,8 +325,13 @@ export function AdminAmazonBulkAffiliateForm({
       let catalog: AdminCatalogProduct[] = [];
       try {
         catalog = await listAdminCatalogProducts();
-      } catch {
-        catalog = [];
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? `Could not check existing Amazon listings: ${err.message}`
+            : "Could not check existing Amazon listings."
+        );
+        return;
       }
 
       for (const line of rawLines) {
@@ -340,8 +348,15 @@ export function AdminAmazonBulkAffiliateForm({
             input: parsed.input,
           });
 
-          const existing = parsed.asin
-            ? catalog.find((row) => catalogAsin(row) === parsed.asin)
+          const resolvedAsin =
+            parsed.asin ||
+            fetched.asin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
+            extractAsinFromAmazonUrl(parsed.affiliateUrl) ||
+            null;
+          const parsedWithAsin = { ...parsed, asin: resolvedAsin };
+
+          const existing = resolvedAsin
+            ? findCatalogProductByAsin(catalog, resolvedAsin)
             : undefined;
 
           const resolved = resolveImportCategory({
@@ -351,7 +366,7 @@ export function AdminAmazonBulkAffiliateForm({
           });
 
           const saved = await persistFetchedProduct({
-            parsed,
+            parsed: parsedWithAsin,
             fetched,
             categoryValue: resolved.category,
             existing,
@@ -363,6 +378,8 @@ export function AdminAmazonBulkAffiliateForm({
             ...catalog.filter((row) => row.id !== saved.product.id),
           ];
           added += 1;
+          if (existing) updated += 1;
+          else created += 1;
           if (amazonHasListedPrice(saved.product.price)) priced += 1;
           else priceFallback += 1;
           if (
@@ -394,10 +411,14 @@ export function AdminAmazonBulkAffiliateForm({
       }
 
       setFailures(nextFailures);
-      if (added > 0) {
+      if (added > 0 || skipped > 0) {
         setSuccessMessage(
           formatAmazonBulkSuccessMessage({
             added,
+            created,
+            updated,
+            skipped,
+            failed: nextFailures.length,
             full,
             partial,
             fallback,
@@ -411,7 +432,7 @@ export function AdminAmazonBulkAffiliateForm({
         );
         setLines("");
       }
-      if (added === 0 && nextFailures.length === 0) {
+      if (added === 0 && skipped === 0 && nextFailures.length === 0) {
         setError("Nothing was added.");
       }
     } finally {
@@ -550,8 +571,10 @@ export function AdminAmazonBulkAffiliateForm({
           that the UK listing is available, then fetch the title, product photo,
           and GBP price only when Amazon shows a current offer. Unavailable
           products are still saved, marked Unavailable, and shown as See price
-          on Amazon — no price is invented. Re-importing an ASIN updates the
-          existing listing and fills missing title, photo, price, and category.
+          on Amazon — no price is invented.           Re-importing an ASIN updates the
+          existing listing instead of creating a duplicate, and fills missing
+          title, photo, price, and category. The summary reports newly added,
+          already listed, failed, and unavailable counts.
           Use Refresh existing Amazon listings to fill missing titles, photos,
           prices, availability, and mapped categories on products already on
           the marketplace.

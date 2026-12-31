@@ -28,6 +28,9 @@ describe("Admin Amazon affiliate form", () => {
     assert.match(form, /listingType: "product"/);
     assert.match(form, /saveAdminCatalogProduct/);
     assert.match(form, /Image URL is required/);
+    assert.match(form, /extractAsinFromAmazonUrl/);
+    assert.match(form, /Updated existing product|formatAmazonDuplicateSaveMessage/);
+    assert.match(form, /isAmazonShortLink/);
   });
 
   it("is mounted on the admin Products tab", () => {

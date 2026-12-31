@@ -65,6 +65,11 @@ import {
 } from "@/lib/admin-catalog-products";
 import { countAmazonAffiliateListings } from "@/lib/admin-platform-finances";
 import { countAmazonImportQuality } from "@/lib/amazon-catalog-display";
+import { formatAmazonDuplicateSaveMessage } from "@/lib/amazon-duplicate";
+import {
+  extractAsinFromAmazonUrl,
+  isAmazonShortLink,
+} from "@/lib/amazon-affiliate";
 import { isFirebaseClientConfigured } from "@/lib/firebase/config";
 import {
   adminListingKindFromProduct,
@@ -394,6 +399,38 @@ export default function AdminDashboard() {
       const areaServed =
         form.areaServed.trim() || form.availabilityNote.trim();
 
+      const amazonAffiliateUrl =
+        listingType === "product" && commerceType === "affiliate"
+          ? form.amazonAffiliateUrl.trim()
+          : "";
+      let amazonAsin =
+        listingType === "product" && commerceType === "affiliate"
+          ? extractAsinFromAmazonUrl(amazonAffiliateUrl)
+          : null;
+      if (
+        !amazonAsin &&
+        amazonAffiliateUrl &&
+        isAmazonShortLink(amazonAffiliateUrl) &&
+        user?.email
+      ) {
+        try {
+          const res = await fetch("/api/admin/amazon-product", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-admin-email": user.email,
+            },
+            body: JSON.stringify({ url: amazonAffiliateUrl }),
+          });
+          if (res.ok) {
+            const payload = (await res.json()) as { asin?: string | null };
+            amazonAsin = payload.asin?.trim() || null;
+          }
+        } catch {
+          amazonAsin = amazonAsin;
+        }
+      }
+
       const result = await saveAdminCatalogProduct(
         {
           id: editingId ?? undefined,
@@ -408,10 +445,8 @@ export default function AdminDashboard() {
           description: form.description.trim(),
           listingType,
           commerceType,
-          amazonAffiliateUrl:
-            listingType === "product" && commerceType === "affiliate"
-              ? form.amazonAffiliateUrl.trim()
-              : "",
+          amazonAffiliateUrl,
+          amazonAsin: amazonAsin || undefined,
           amazonAvailable:
             listingType === "product" && commerceType === "affiliate"
               ? existing?.amazonAvailable ?? null
@@ -487,7 +522,13 @@ export default function AdminDashboard() {
             : " Saved to Firestore products — Add to cart on Marketplace.";
       const base = editingId
         ? `Updated “${result.product.name}”.`
-        : `Created “${result.product.name}”.`;
+        : result.duplicateAction === "updated" ||
+            result.duplicateAction === "skipped"
+          ? formatAmazonDuplicateSaveMessage({
+              action: result.duplicateAction,
+              name: result.product.name,
+            })
+          : `Created “${result.product.name}”.`;
       setProductSaveSuccess(
         result.persist === "firestore"
           ? `${base}${shopHint}`

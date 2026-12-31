@@ -19,7 +19,27 @@ export const AMAZON_ASSOCIATE_TAG_UK = "forestbuddies-21";
 export const AMAZON_ASSOCIATE_TAG = AMAZON_ASSOCIATE_TAG_US;
 
 /** Official Amazon product hosts + common short-link hosts we accept in Admin. */
-const AMAZON_SHORT_HOSTS = new Set(["amzn.to", "a.co", "amzn.com"]);
+const AMAZON_SHORT_HOSTS = new Set([
+  "amzn.to",
+  "a.co",
+  "amzn.com",
+  "amzn.eu",
+  "amzn.asia",
+  "amzn.in",
+]);
+
+const ASIN_TOKEN_RE = /^[A-Z0-9]{8,}$/i;
+
+/** Canonical ASIN token, or null when the value is not an ASIN. */
+export function normalizeAmazonAsin(
+  raw: string | null | undefined
+): string | null {
+  const clean = String(raw ?? "")
+    .replace(/[^A-Za-z0-9]/g, "")
+    .toUpperCase();
+  if (!ASIN_TOKEN_RE.test(clean)) return null;
+  return clean;
+}
 
 export function getAmazonMarketplace(): AmazonMarketplace {
   const raw = (
@@ -97,26 +117,84 @@ export function readAmazonTagFromUrl(raw: string): string | null {
   }
 }
 
-/** Pull ASIN from common Amazon product URL shapes. */
+/**
+ * Pull ASIN from common Amazon product URL shapes, including marketplace
+ * paths, query params, and short-link paths that already embed the ASIN.
+ */
 export function extractAsinFromAmazonUrl(
   raw: string | null | undefined
 ): string | null {
   if (!raw?.trim()) return null;
+  const trimmed = raw.trim();
+  const bare = normalizeAmazonAsin(trimmed);
+  if (bare && isBareAmazonAsin(trimmed)) return bare;
+
   try {
-    const url = new URL(normalizeAmazonProductUrl(raw));
+    const url = new URL(normalizeAmazonProductUrl(trimmed));
     const host = url.hostname.replace(/^www\./, "").toLowerCase();
-    if (AMAZON_SHORT_HOSTS.has(host)) return null;
-    if (!host.includes("amazon.")) return null;
-    const dp = url.pathname.match(
-      /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{8,})/i
+    const amazonHost =
+      host.includes("amazon.") || AMAZON_SHORT_HOSTS.has(host);
+    if (!amazonHost) return null;
+
+    const path = url.pathname;
+    const dp = path.match(
+      /\/(?:dp|gp\/product|gp\/aw\/d|gp\/offer-listing|exec\/obidos\/ASIN|product)\/([A-Z0-9]{8,})(?:[/?]|$)/i
     );
     if (dp?.[1]) return dp[1].toUpperCase();
-    const asinParam = url.searchParams.get("asin");
-    if (asinParam && /^[A-Z0-9]{8,}$/i.test(asinParam)) {
-      return asinParam.toUpperCase();
+
+    for (const key of ["asin", "ASIN", "pd_rd_i"]) {
+      const value = url.searchParams.get(key);
+      const fromQuery = normalizeAmazonAsin(value);
+      if (fromQuery) return fromQuery;
+    }
+
+    // Short links sometimes encode the destination ASIN in the path.
+    if (AMAZON_SHORT_HOSTS.has(host)) {
+      const shortPath = path.match(/\/(?:d\/)?([A-Z0-9]{10})(?:[/?]|$)/i);
+      if (shortPath?.[1] && /^B0/i.test(shortPath[1])) {
+        return shortPath[1].toUpperCase();
+      }
+      return null;
+    }
+
+    const segments = path.split("/").filter(Boolean);
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      const segment = segments[i] ?? "";
+      if (/^B0[A-Z0-9]{8}$/i.test(segment)) return segment.toUpperCase();
     }
   } catch {
     return null;
+  }
+  return null;
+}
+
+/** Best-effort ASIN from Amazon product HTML when the URL itself has none. */
+export function extractAsinFromAmazonHtml(
+  html: string | null | undefined
+): string | null {
+  const raw = String(html ?? "");
+  if (!raw) return null;
+  const canonical =
+    raw.match(
+      /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i
+    )?.[1] ||
+    raw.match(
+      /href=["']([^"']+)["'][^>]+rel=["']canonical["']/i
+    )?.[1];
+  const fromCanonical = extractAsinFromAmazonUrl(canonical);
+  if (fromCanonical) return fromCanonical;
+
+  const patterns = [
+    /id=["']ASIN["'][^>]*value=["']([A-Z0-9]{8,10})["']/i,
+    /name=["']ASIN["'][^>]*value=["']([A-Z0-9]{8,10})["']/i,
+    /["']asin["']\s*[:=]\s*["']([A-Z0-9]{8,10})["']/i,
+    /data-asin=["'](B0[A-Z0-9]{8})["']/i,
+    /\/dp\/(B0[A-Z0-9]{8})(?:[/?"]|$)/i,
+  ];
+  for (const pattern of patterns) {
+    const hit = raw.match(pattern)?.[1];
+    const asin = normalizeAmazonAsin(hit);
+    if (asin) return asin;
   }
   return null;
 }
@@ -212,6 +290,20 @@ export function buildAmazonAffiliateUrl(opts: {
 /** Bare ASIN paste (no URL) — Amazon ASINs are typically 10 chars. */
 export function isBareAmazonAsin(raw: string): boolean {
   return /^[A-Z0-9]{8,10}$/i.test(raw.trim());
+}
+
+/** ASIN from a stored catalog row: saved field first, then the affiliate URL. */
+export function catalogAmazonAsin(product: {
+  amazonAsin?: string | null;
+  amazonAffiliateUrl?: string | null;
+  amazonUrl?: string | null;
+}): string | null {
+  return (
+    normalizeAmazonAsin(product.amazonAsin) ||
+    extractAsinFromAmazonUrl(product.amazonAffiliateUrl) ||
+    extractAsinFromAmazonUrl(product.amazonUrl) ||
+    null
+  );
 }
 
 /** Public CDN image URL for an ASIN (works even when product HTML is blocked). */

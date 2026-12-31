@@ -25,7 +25,10 @@ describe("Admin Products panel consistency", () => {
     assert.match(panel, /row\.status === "pending"/);
     assert.match(panel, /amazonAffiliateUrl/);
     assert.match(panel, /amazonDisplayTitle/);
-    assert.match(panel, /Search name, description, or Amazon URL/);
+    assert.match(panel, /Search name, description, ASIN, or Amazon URL/);
+    assert.match(panel, /ASIN \{row\.amazonAsin\}/);
+    assert.match(panel, /Possible duplicate/);
+    assert.match(panel, /catalogAmazonAsin/);
     assert.doesNotMatch(panel, /row\.status !== "live"/);
     assert.doesNotMatch(panel, /row\.status !== "rejected"/);
   });
