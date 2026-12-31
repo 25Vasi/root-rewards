@@ -31,6 +31,7 @@ import {
   amazonExistingListingLabel,
   amazonHasListedPrice,
   amazonImportQuality,
+  catalogProductCount,
   formatAmazonBulkSuccessMessage,
   formatAmazonRefreshSuccessMessage,
   isAmazonPlaceholderTitle,
@@ -458,6 +459,12 @@ export function AdminAmazonBulkAffiliateForm({
 
       setFailures(nextFailures);
       if (added > 0 || skipped > 0) {
+        let totalProducts = catalogProductCount(catalog);
+        try {
+          totalProducts = catalogProductCount(await listAdminCatalogProducts());
+        } catch {
+          totalProducts = catalogProductCount(catalog);
+        }
         setSuccessMessage(
           formatAmazonBulkSuccessMessage({
             added,
@@ -476,6 +483,7 @@ export function AdminAmazonBulkAffiliateForm({
             categoryFallback,
             available: availableCount,
             unavailable: unavailableCount,
+            totalProducts,
           })
         );
         setLines("");

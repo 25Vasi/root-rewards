@@ -1596,6 +1596,13 @@ function ListingGrid({
         const isRental = isRentalListing(product);
         const studioTee = isStudioOrganicTee(product);
         const showAddToCart = studioTee || canAddProductToCart(product);
+        const isAmazonCard =
+          !isService &&
+          !isRental &&
+          isAffiliateProduct(product) &&
+          !studioTee;
+        const priceLabel = formatCatalogPrice(product);
+        const seePrice = priceLabel === AMAZON_SEE_PRICE_LABEL;
         const ecoScore =
           studioTee && product.sustainabilityScore <= 0
             ? STUDIO_TEE_ECO
@@ -1604,7 +1611,7 @@ function ListingGrid({
         return (
           <Card
             key={product.id}
-            className={`relative flex flex-col ${
+            className={`@container relative flex flex-col ${
               comparison?.isBestDeal
                 ? "border-gold/60 bg-gold/5 shadow-sm"
                 : "border-border/80"
@@ -1739,8 +1746,18 @@ function ListingGrid({
                 )}
             </CardContent>
 
-            <CardFooter className="mt-auto flex flex-col gap-3 border-t px-5 pt-4 pb-5 sm:px-6 sm:pb-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
+            <CardFooter
+              className={`mt-auto flex flex-col gap-3 border-t pt-4 pb-5 sm:pb-4 ${
+                isAmazonCard ? "px-4 sm:px-4" : "px-5 sm:px-6"
+              }`}
+            >
+              <div
+                className={
+                  isAmazonCard
+                    ? "flex flex-col gap-3 sm:@min-[19rem]:flex-row sm:@min-[19rem]:flex-nowrap sm:@min-[19rem]:items-end sm:@min-[19rem]:justify-between sm:@min-[19rem]:gap-2"
+                    : "flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2"
+                }
+              >
               {isService ? (
                 <span className="text-sm font-medium text-muted-foreground">
                   Details to book
@@ -1748,15 +1765,23 @@ function ListingGrid({
               ) : (
                 <span
                   className={
-                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
-                      ? "text-base font-semibold leading-snug text-primary sm:text-lg"
+                    isAmazonCard
+                      ? seePrice
+                        ? "min-w-0 flex-1 text-lg font-semibold leading-snug text-primary sm:text-xl sm:@min-[19rem]:text-sm sm:@min-[19rem]:whitespace-normal"
+                        : "shrink-0 text-lg font-semibold tabular-nums text-primary sm:text-xl"
                       : "text-lg font-semibold tabular-nums text-primary sm:text-xl"
                   }
                 >
-                  {formatCatalogPrice(product)}
+                  {priceLabel}
                 </span>
               )}
-              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+              <div
+                className={
+                  isAmazonCard
+                    ? "flex w-full flex-nowrap items-center gap-1.5 sm:@min-[19rem]:w-auto sm:@min-[19rem]:shrink-0"
+                    : "flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0"
+                }
+              >
                 <Button
                   size="sm"
                   variant={
@@ -1765,7 +1790,9 @@ function ListingGrid({
                       ? "outline"
                       : "default"
                   }
-                  className="min-h-12 px-4 text-sm sm:min-h-11"
+                  className={`min-h-12 text-sm sm:min-h-11 ${
+                    isAmazonCard ? "px-3" : "px-4"
+                  }`}
                   onClick={() => onDetail(product)}
                 >
                   Details
@@ -1784,14 +1811,11 @@ function ListingGrid({
                         : t("marketplace.add")}
                   </Button>
                 )}
-                {!isService &&
-                  !isRental &&
-                  isAffiliateProduct(product) &&
-                  !studioTee && (
+                {isAmazonCard && (
                     <ProductPartnerLinks
                       product={product}
                       compact
-                      className="[&_button]:min-h-12 [&_button]:bg-emerald-800 [&_button]:px-3.5 [&_button]:text-sm [&_button]:text-white sm:[&_button]:min-h-11"
+                      className="shrink-0 [&_button]:min-h-12 [&_button]:bg-emerald-800 [&_button]:px-2 [&_button]:text-sm [&_button]:text-white sm:[&_button]:min-h-11 [&_svg]:hidden"
                     />
                   )}
               </div>

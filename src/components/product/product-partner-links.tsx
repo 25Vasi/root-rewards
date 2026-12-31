@@ -34,8 +34,8 @@ export function ProductPartnerLinks({
   // Dedicated Amazon affiliate SKU — only Shop Amazon with saved URL
   if (affiliateListing && savedAmazonUrl) {
     return (
-      <div className={`space-y-1.5 ${className}`}>
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className={`${compact ? "" : "space-y-1.5"} ${className}`.trim()}>
+        <div className={`flex items-center gap-1.5 ${compact ? "flex-nowrap" : "flex-wrap"}`}>
           <PartnerOutboundButton
             platformId="amazon"
             productId={product.id}
