@@ -77,6 +77,9 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /updatedProducts/);
     assert.match(form, /amazonExistingListingLabel/);
     assert.match(form, /amazonBulkExistingListingChanged/);
+    assert.match(form, /catalogProductCount/);
+    assert.match(form, /totalProducts/);
+    assert.match(display, /Catalog now has/);
     assert.match(form, /existing/);
     assert.match(form, /If an ASIN is already listed/);
     assert.match(display, /already existed and \$\{auxiliary\} \$\{verb\}/);

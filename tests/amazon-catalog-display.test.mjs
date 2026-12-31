@@ -196,20 +196,35 @@ describe("Amazon catalog display polish", () => {
         priceFallback: 1,
         categoryDetected: 0,
         categoryFallback: 3,
+        totalProducts: 50,
       }),
-      "Added 2 new products. 1 already existed and was updated: Harbour Housewares Glass Containers. 1 already existed and was skipped: Humble Bamboo Toothbrush. Failed: 0. Unavailable: 1. 2 available. 2 with full details (title, image, and price); 1 partial; 0 fallback. 2 with a real GBP price; 1 fell back to See price on Amazon. 0 with a detected category; 3 fell back to Home."
+      "Added 2 new products. 1 already existed and was updated: Harbour Housewares Glass Containers. 1 already existed and was skipped: Humble Bamboo Toothbrush. Failed: 0. Unavailable: 1. 2 available. 2 with full details (title, image, and price); 1 partial; 0 fallback. 2 with a real GBP price; 1 fell back to See price on Amazon. 0 with a detected category; 3 fell back to Home. Catalog now has 50 products."
     );
     assert.equal(
       display.formatAmazonBulkSuccessMessage({
         added: 0,
         created: 0,
-        skipped: 1,
-        skippedProducts: ["Humble Bamboo Toothbrush"],
+        skipped: 3,
+        skippedProducts: [
+          "Humble Bamboo Toothbrush",
+          "Harbour Housewares Glass Containers",
+          "B08N5WRWNW",
+        ],
         full: 0,
         partial: 0,
         fallback: 0,
+        totalProducts: 50,
       }),
-      "Added 0 new products. 1 already existed and was skipped: Humble Bamboo Toothbrush."
+      "Added 0 new products. 3 already existed and were skipped: Humble Bamboo Toothbrush, Harbour Housewares Glass Containers, B08N5WRWNW. Catalog now has 50 products."
+    );
+    assert.equal(
+      display.catalogProductCount([
+        { listingType: "product" },
+        { listingType: "service" },
+        { listingType: "rental" },
+        {},
+      ]),
+      2
     );
     assert.equal(
       display.amazonBulkExistingListingChanged(

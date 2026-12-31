@@ -55,7 +55,6 @@ import {
   listingTypeLabel,
 } from "@/lib/listing-categories";
 import {
-  AMAZON_SEE_PRICE_LABEL,
   formatCatalogPrice,
   polishAmazonCatalogProduct,
 } from "@/lib/amazon-catalog-display";
@@ -1739,24 +1738,17 @@ function ListingGrid({
                 )}
             </CardContent>
 
-            <CardFooter className="mt-auto flex flex-col gap-3 border-t px-5 pt-4 pb-5 sm:px-6 sm:pb-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
+            <CardFooter className="mt-auto flex flex-col items-stretch gap-3 border-t px-4 pt-4 pb-5 sm:px-5 sm:pb-4">
               {isService ? (
-                <span className="text-sm font-medium text-muted-foreground">
+                <span className="flex min-h-7 items-center text-sm font-medium text-muted-foreground">
                   Details to book
                 </span>
               ) : (
-                <span
-                  className={
-                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
-                      ? "text-base font-semibold leading-snug text-primary sm:text-lg"
-                      : "text-lg font-semibold tabular-nums text-primary sm:text-xl"
-                  }
-                >
+                <span className="flex min-h-7 items-center whitespace-nowrap text-lg font-semibold tabular-nums text-primary sm:text-xl">
                   {formatCatalogPrice(product)}
                 </span>
               )}
-              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+              <div className="flex w-full flex-nowrap items-center gap-2">
                 <Button
                   size="sm"
                   variant={
@@ -1765,7 +1757,7 @@ function ListingGrid({
                       ? "outline"
                       : "default"
                   }
-                  className="min-h-12 px-4 text-sm sm:min-h-11"
+                  className="min-h-12 shrink-0 px-4 text-sm sm:min-h-11"
                   onClick={() => onDetail(product)}
                 >
                   Details
@@ -1791,10 +1783,9 @@ function ListingGrid({
                     <ProductPartnerLinks
                       product={product}
                       compact
-                      className="[&_button]:min-h-12 [&_button]:bg-emerald-800 [&_button]:px-3.5 [&_button]:text-sm [&_button]:text-white sm:[&_button]:min-h-11"
+                      className="shrink-0 [&_button]:min-h-12 [&_button]:bg-emerald-800 [&_button]:px-2 [&_button]:text-sm [&_button]:text-white sm:[&_button]:min-h-11"
                     />
                   )}
-              </div>
               </div>
               {isRental ? (
                 <p className="w-full text-xs text-muted-foreground">

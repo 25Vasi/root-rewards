@@ -117,7 +117,6 @@ describe("marketplace listing UI uses batches", () => {
     const client = read("src/app/(marketing)/marketplace/MarketplaceClient.tsx");
     const detail = read("src/components/marketplace/marketplace-product-detail.tsx");
     assert.match(client, /formatCatalogPrice\(product\)/);
-    assert.match(client, /AMAZON_SEE_PRICE_LABEL/);
     assert.match(client, /Shop Amazon UK|ProductPartnerLinks/);
     assert.doesNotMatch(
       client,
@@ -127,7 +126,13 @@ describe("marketplace listing UI uses batches", () => {
       detail,
       /rounded-lg border border-primary\/20 bg-primary\/5/
     );
-    assert.match(client, /min-h-12 px-4 text-sm sm:min-h-11/);
+    assert.match(client, /min-h-12 shrink-0 px-4 text-sm sm:min-h-11/);
+    assert.match(client, /whitespace-nowrap text-lg font-semibold tabular-nums/);
+    assert.match(client, /flex w-full flex-nowrap items-center gap-2/);
+    assert.doesNotMatch(
+      client,
+      /sm:flex-row sm:flex-wrap sm:items-center sm:justify-between/
+    );
   });
 
   it("leaves the admin product list unpaged", () => {

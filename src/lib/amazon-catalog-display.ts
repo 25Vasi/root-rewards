@@ -284,6 +284,7 @@ export function formatAmazonBulkSuccessMessage(opts: {
   failed?: number;
   skippedProducts?: readonly string[];
   updatedProducts?: readonly string[];
+  totalProducts?: number;
 }): string {
   const created =
     typeof opts.created === "number" ? opts.created : opts.added;
@@ -318,7 +319,21 @@ export function formatAmazonBulkSuccessMessage(opts: {
   } else if (failed > 0) {
     message += ` Failed: ${failed}.`;
   }
+  if (typeof opts.totalProducts === "number" && opts.totalProducts >= 0) {
+    const totalNoun = opts.totalProducts === 1 ? "product" : "products";
+    message += ` Catalog now has ${opts.totalProducts} ${totalNoun}.`;
+  }
   return message;
+}
+
+/** Product rows only — services and rentals are excluded from the product total. */
+export function catalogProductCount(
+  rows: readonly { listingType?: string | null }[]
+): number {
+  return rows.filter((row) => {
+    const type = String(row.listingType ?? "product").trim() || "product";
+    return type !== "service" && type !== "rental";
+  }).length;
 }
 
 export function formatAmazonRefreshSuccessMessage(opts: {

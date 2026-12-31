@@ -27,7 +27,6 @@ import {
   listingTypeLabel,
 } from "@/lib/listing-categories";
 import {
-  AMAZON_SEE_PRICE_LABEL,
   formatCatalogPrice,
   polishAmazonCatalogProduct,
 } from "@/lib/amazon-catalog-display";
@@ -141,13 +140,7 @@ export function MarketplaceProductDetail({
             />
             <div className="min-w-0 flex-1">
               {!isService ? (
-                <p
-                  className={
-                    formatCatalogPrice(product) === AMAZON_SEE_PRICE_LABEL
-                      ? "font-heading text-xl font-semibold leading-snug text-primary sm:text-2xl"
-                      : "font-heading text-3xl font-semibold tabular-nums text-primary"
-                  }
-                >
+                <p className="font-heading text-3xl font-semibold tabular-nums text-primary">
                   {formatCatalogPrice(product)}
                 </p>
               ) : null}
