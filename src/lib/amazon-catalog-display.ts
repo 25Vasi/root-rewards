@@ -190,6 +190,83 @@ export function amazonImportQuality(opts: {
   return "fallback";
 }
 
+/** Title for duplicate feedback, or the ASIN when the saved name is a placeholder. */
+export function amazonExistingListingLabel(opts: {
+  name?: string | null;
+  asin?: string | null;
+  amazonAffiliateUrl?: string | null;
+}): string {
+  const asin =
+    opts.asin?.replace(/[^A-Za-z0-9]/g, "").toUpperCase() ||
+    extractAsinFromAmazonUrl(opts.amazonAffiliateUrl) ||
+    null;
+  const title = amazonDisplayTitle({
+    name: opts.name,
+    asin,
+    amazonAffiliateUrl: opts.amazonAffiliateUrl,
+  });
+  if (
+    title &&
+    title !== AMAZON_FALLBACK_DISPLAY_NAME &&
+    !isAmazonPlaceholderTitle(title)
+  ) {
+    return title;
+  }
+  return asin || title || "Amazon product";
+}
+
+function formatNamedProductList(labels: readonly string[] | undefined): string {
+  const unique = [
+    ...new Set(
+      (labels ?? []).map((label) => label.replace(/\s+/g, " ").trim()).filter(Boolean)
+    ),
+  ];
+  if (unique.length === 0) return "";
+  if (unique.length <= 8) return unique.join(", ");
+  return `${unique.slice(0, 8).join(", ")}, and ${unique.length - 8} more`;
+}
+
+function alreadyExistedSentence(
+  count: number,
+  verb: "updated" | "skipped",
+  labels: readonly string[] | undefined
+): string {
+  if (count <= 0) return "";
+  const auxiliary = count === 1 ? "was" : "were";
+  const list = formatNamedProductList(labels);
+  return ` ${count} already existed and ${auxiliary} ${verb}${list ? `: ${list}` : ""}.`;
+}
+
+/** True when a bulk re-save improved title, image, price, category, or availability. */
+export function amazonBulkExistingListingChanged(
+  existing: {
+    name?: string | null;
+    imageUrl?: string | null;
+    price?: number | string | null;
+    category?: string | null;
+    amazonAvailable?: boolean | null;
+  },
+  next: {
+    name?: string | null;
+    imageUrl?: string | null;
+    price?: number | string | null;
+    category?: string | null;
+    amazonAvailable?: boolean | null;
+  }
+): boolean {
+  const existingPrice = amazonHasListedPrice(existing.price)
+    ? Number(existing.price)
+    : 0;
+  const nextPrice = amazonHasListedPrice(next.price) ? Number(next.price) : 0;
+  return (
+    String(existing.name ?? "").trim() !== String(next.name ?? "").trim() ||
+    String(existing.imageUrl ?? "").trim() !== String(next.imageUrl ?? "").trim() ||
+    existingPrice !== nextPrice ||
+    String(existing.category ?? "").trim() !== String(next.category ?? "").trim() ||
+    (existing.amazonAvailable ?? null) !== (next.amazonAvailable ?? null)
+  );
+}
+
 export function formatAmazonBulkSuccessMessage(opts: {
   added: number;
   full: number;
@@ -205,34 +282,43 @@ export function formatAmazonBulkSuccessMessage(opts: {
   updated?: number;
   skipped?: number;
   failed?: number;
+  skippedProducts?: readonly string[];
+  updatedProducts?: readonly string[];
 }): string {
   const created =
     typeof opts.created === "number" ? opts.created : opts.added;
   const updated = typeof opts.updated === "number" ? opts.updated : 0;
   const skipped = typeof opts.skipped === "number" ? opts.skipped : 0;
   const failed = typeof opts.failed === "number" ? opts.failed : 0;
-  const saved = created + updated + skipped;
-  const noun = saved === 1 ? "product" : "products";
+  const processed = created + updated;
+  const createdNoun = created === 1 ? "product" : "products";
   const priced =
     typeof opts.priced === "number" ? opts.priced : opts.full;
   const priceFallback =
     typeof opts.priceFallback === "number"
       ? opts.priceFallback
-      : Math.max(0, opts.added - priced);
+      : Math.max(0, processed - priced);
   const detected =
     typeof opts.categoryDetected === "number" ? opts.categoryDetected : 0;
   const categoryFallback =
     typeof opts.categoryFallback === "number"
       ? opts.categoryFallback
-      : Math.max(0, opts.added - detected);
+      : Math.max(0, processed - detected);
   const available =
     typeof opts.available === "number" ? opts.available : priced;
   const unavailable =
     typeof opts.unavailable === "number"
       ? opts.unavailable
-      : Math.max(0, opts.added - available);
-  const already = updated + skipped;
-  return `Newly added ${created}. Already listed: ${already} (${updated} updated, ${skipped} skipped). Failed: ${failed}. Unavailable: ${unavailable}. ${available} available. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} fell back to Home. ${saved} Amazon ${noun} processed.`;
+      : Math.max(0, processed - available);
+  let message = `Added ${created} new ${createdNoun}.`;
+  message += alreadyExistedSentence(updated, "updated", opts.updatedProducts);
+  message += alreadyExistedSentence(skipped, "skipped", opts.skippedProducts);
+  if (processed > 0) {
+    message += ` Failed: ${failed}. Unavailable: ${unavailable}. ${available} available. ${opts.full} with full details (title, image, and price); ${opts.partial} partial; ${opts.fallback} fallback. ${priced} with a real GBP price; ${priceFallback} fell back to See price on Amazon. ${detected} with a detected category; ${categoryFallback} fell back to Home.`;
+  } else if (failed > 0) {
+    message += ` Failed: ${failed}.`;
+  }
+  return message;
 }
 
 export function formatAmazonRefreshSuccessMessage(opts: {

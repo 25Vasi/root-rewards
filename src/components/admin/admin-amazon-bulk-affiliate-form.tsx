@@ -27,6 +27,8 @@ import { findCatalogProductByAsin } from "@/lib/amazon-duplicate";
 import {
   amazonDisplayDescription,
   amazonDisplayTitle,
+  amazonBulkExistingListingChanged,
+  amazonExistingListingLabel,
   amazonHasListedPrice,
   amazonImportQuality,
   formatAmazonBulkSuccessMessage,
@@ -171,6 +173,7 @@ export function AdminAmazonBulkAffiliateForm({
     product: AdminCatalogProduct;
     quality: ReturnType<typeof amazonImportQuality>;
     categoryDetected: boolean;
+    duplicateAction?: "created" | "updated" | "skipped";
   }> {
     const fetchedTitle = opts.fetched.title?.trim() || "";
     const usefulTitle = usefulFetchedTitle(fetchedTitle);
@@ -222,6 +225,28 @@ export function AdminAmazonBulkAffiliateForm({
       name
     );
 
+    if (
+      opts.existing &&
+      !amazonBulkExistingListingChanged(opts.existing, {
+        name,
+        imageUrl,
+        price,
+        category: opts.categoryValue,
+        amazonAvailable,
+      })
+    ) {
+      return {
+        product: opts.existing,
+        quality: amazonImportQuality({
+          title: opts.existing.name,
+          imageUrl: opts.existing.imageUrl,
+          price: opts.existing.price,
+        }),
+        categoryDetected: Boolean(opts.fetched.categoryDetected),
+        duplicateAction: "skipped",
+      };
+    }
+
     const result = await saveAdminCatalogProduct(
       {
         id: opts.existing?.id,
@@ -258,6 +283,9 @@ export function AdminAmazonBulkAffiliateForm({
         price: result.product.price,
       }),
       categoryDetected: Boolean(opts.fetched.categoryDetected),
+      duplicateAction: opts.existing
+        ? "updated"
+        : result.duplicateAction ?? "created",
     };
   }
 
@@ -309,7 +337,9 @@ export function AdminAmazonBulkAffiliateForm({
     let added = 0;
     let created = 0;
     let updated = 0;
-    const skipped = 0;
+    let skipped = 0;
+    const skippedProducts: string[] = [];
+    const updatedProducts: string[] = [];
     let full = 0;
     let partial = 0;
     let fallback = 0;
@@ -377,9 +407,25 @@ export function AdminAmazonBulkAffiliateForm({
             saved.product,
             ...catalog.filter((row) => row.id !== saved.product.id),
           ];
-          added += 1;
-          if (existing) updated += 1;
-          else created += 1;
+          const existingLabel = amazonExistingListingLabel({
+            name: saved.product.name,
+            asin: resolvedAsin,
+            amazonAffiliateUrl: saved.product.amazonAffiliateUrl,
+          });
+          if (saved.duplicateAction === "skipped") {
+            skipped += 1;
+            skippedProducts.push(existingLabel);
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            continue;
+          }
+          if (existing || saved.duplicateAction === "updated") {
+            updated += 1;
+            updatedProducts.push(existingLabel);
+            added += 1;
+          } else {
+            created += 1;
+            added += 1;
+          }
           if (amazonHasListedPrice(saved.product.price)) priced += 1;
           else priceFallback += 1;
           if (
@@ -418,6 +464,8 @@ export function AdminAmazonBulkAffiliateForm({
             created,
             updated,
             skipped,
+            skippedProducts,
+            updatedProducts,
             failed: nextFailures.length,
             full,
             partial,
@@ -571,13 +619,13 @@ export function AdminAmazonBulkAffiliateForm({
           that the UK listing is available, then fetch the title, product photo,
           and GBP price only when Amazon shows a current offer. Unavailable
           products are still saved, marked Unavailable, and shown as See price
-          on Amazon — no price is invented.           Re-importing an ASIN updates the
-          existing listing instead of creating a duplicate, and fills missing
-          title, photo, price, and category. The summary reports newly added,
-          already listed, failed, and unavailable counts.
-          Use Refresh existing Amazon listings to fill missing titles, photos,
-          prices, availability, and mapped categories on products already on
-          the marketplace.
+          on Amazon — no price is invented. If an ASIN is already listed, the
+          existing product is updated when a better title, photo, price, or
+          category is available, and skipped when nothing changed. The success
+          message names those products and reports how many were newly added
+          versus already existing. Refresh existing Amazon listings remains a
+          separate action to fill missing titles, photos, prices, availability,
+          and mapped categories on products already on the marketplace.
         </CardDescription>
       </CardHeader>
       <CardContent>
