@@ -181,9 +181,11 @@ describe("Amazon catalog display polish", () => {
     assert.equal(
       display.formatAmazonBulkSuccessMessage({
         added: 3,
-        created: 3,
-        skipped: 2,
-        skippedProducts: ["Harbour Housewares Glass Containers", "B08GMBM71Q"],
+        created: 2,
+        updated: 1,
+        skipped: 1,
+        updatedProducts: ["Harbour Housewares Glass Containers"],
+        skippedProducts: ["Humble Bamboo Toothbrush"],
         full: 2,
         partial: 1,
         fallback: 0,
@@ -195,7 +197,7 @@ describe("Amazon catalog display polish", () => {
         categoryDetected: 0,
         categoryFallback: 3,
       }),
-      "Added 3 new products. 2 already existed and were skipped: Harbour Housewares Glass Containers, B08GMBM71Q. Failed: 0. Unavailable: 1. 2 available. 2 with full details (title, image, and price); 1 partial; 0 fallback. 2 with a real GBP price; 1 fell back to See price on Amazon. 0 with a detected category; 3 fell back to Home."
+      "Added 2 new products. 1 already existed and was updated: Harbour Housewares Glass Containers. 1 already existed and was skipped: Humble Bamboo Toothbrush. Failed: 0. Unavailable: 1. 2 available. 2 with full details (title, image, and price); 1 partial; 0 fallback. 2 with a real GBP price; 1 fell back to See price on Amazon. 0 with a detected category; 3 fell back to Home."
     );
     assert.equal(
       display.formatAmazonBulkSuccessMessage({
@@ -208,6 +210,42 @@ describe("Amazon catalog display polish", () => {
         fallback: 0,
       }),
       "Added 0 new products. 1 already existed and was skipped: Humble Bamboo Toothbrush."
+    );
+    assert.equal(
+      display.amazonBulkExistingListingChanged(
+        {
+          name: "Amazon UK listing",
+          imageUrl: "/product-placeholder.svg",
+          price: 0,
+          category: "Home",
+        },
+        {
+          name: "Humble Bamboo Toothbrush",
+          imageUrl: "https://m.media-amazon.com/images/I/616S6AKDcbL.jpg",
+          price: 1.89,
+          category: "Personal care / Bathroom",
+        }
+      ),
+      true
+    );
+    assert.equal(
+      display.amazonBulkExistingListingChanged(
+        {
+          name: "Humble Bamboo Toothbrush",
+          imageUrl: "https://m.media-amazon.com/images/I/616S6AKDcbL.jpg",
+          price: 1.89,
+          category: "Personal care / Bathroom",
+          amazonAvailable: true,
+        },
+        {
+          name: "Humble Bamboo Toothbrush",
+          imageUrl: "https://m.media-amazon.com/images/I/616S6AKDcbL.jpg",
+          price: 1.89,
+          category: "Personal care / Bathroom",
+          amazonAvailable: true,
+        }
+      ),
+      false
     );
     assert.equal(
       display.amazonExistingListingLabel({

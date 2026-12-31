@@ -74,10 +74,13 @@ describe("Admin Amazon bulk affiliate form", () => {
     assert.match(form, /updated/);
     assert.match(form, /skipped/);
     assert.match(form, /skippedProducts/);
+    assert.match(form, /updatedProducts/);
     assert.match(form, /amazonExistingListingLabel/);
-    assert.match(form, /alreadyListed/);
+    assert.match(form, /amazonBulkExistingListingChanged/);
     assert.match(form, /existing/);
     assert.match(form, /If an ASIN is already listed/);
+    assert.match(display, /already existed and \$\{auxiliary\} \$\{verb\}/);
+    assert.match(display, /updatedProducts/);
     assert.match(form, /Keep a saved GBP price when the latest fetch has no confirmed featured amount/);
     assert.match(form, /Unavailable listings never keep or invent a GBP amount/);
     assert.match(form, /amazonAvailable/);
